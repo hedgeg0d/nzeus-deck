@@ -301,11 +301,13 @@ def classify(pk, contents, image_pkgs, stats=None):
     for name in sorted(pk):
         files = contents.get(name, set())
         commands = pick_command(files)
-        if commands and not NOT_APPS.search(name):
-            kind = "prog"
-        elif (not commands and name.startswith("python3-")
-              and not NOT_PY_LIBS.search(name) and pick_module(name, files)):
+        # A python3-* package with a module under dist-packages is a library,
+        # even if it also ships a command. Otherwise a bin command makes it a program.
+        if (name.startswith("python3-") and not NOT_PY_LIBS.search(name)
+                and pick_module(name, files)):
             kind = "lib"
+        elif commands and not NOT_APPS.search(name):
+            kind = "prog"
         else:
             continue
         stats["candidates " + kind] += 1

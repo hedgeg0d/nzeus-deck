@@ -102,6 +102,14 @@ class ClassifyTests(unittest.TestCase):
         c = got["python3-serial"]
         self.assertEqual((c[1], c[2], c[5]), ("lib", "python", "serial"))
 
+    def test_python_library_with_command_is_still_lib(self):
+        pk = world(pkg("python3-serial", section="python"))
+        got = run(pk, {"python3-serial": {
+            "usr/bin/pyserial-miniterm",
+            "usr/lib/python3/dist-packages/serial/__init__.py"}})
+        c = got["python3-serial"]
+        self.assertEqual((c[1], c[2], c[5]), ("lib", "python", "serial"))
+
     def test_python_library_without_files_is_out(self):
         pk = world(pkg("python3-empty", section="python"))
         self.assertNotIn("python3-empty", run(pk, {}))

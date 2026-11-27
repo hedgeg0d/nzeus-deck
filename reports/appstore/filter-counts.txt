@@ -1,22 +1,23 @@
 App Store filter counts (loose screen rule, Debian 12 bookworm main mipsel)
 packages in Packages.xz: 60889
 image packages (not counted in size): 222
-written to catalog: 10193
+written to catalog: 10195
 
-candidates lib                                     3433
-candidates prog                                   12473
-final lib                                          2950
-final prog                                         7243
-out: background service (prog)                      791
-out: blocked (lib)                                   69
-out: blocked (prog)                                 239
-out: heavy runtime (lib)                             11
-out: heavy runtime (prog)                           473
-out: missing (lib)                                    9
-out: missing (prog)                                  85
-out: needs a desktop screen (lib)                   159
-out: needs a desktop screen (prog)                 3016
-out: over 300 MB (lib)                              235
-out: over 300 MB (prog)                             626
-pass loose rule lib                                3196
-pass loose rule prog                               9133
+candidates lib                                     4027
+candidates prog                                   11882
+final lib                                          3423
+final prog                                         6772
+out: background service (lib)                         1
+out: background service (prog)                      790
+out: blocked (lib)                                  113
+out: blocked (prog)                                 195
+out: heavy runtime (lib)                             12
+out: heavy runtime (prog)                           472
+out: missing (lib)                                   10
+out: missing (prog)                                  84
+out: needs a desktop screen (lib)                   166
+out: needs a desktop screen (prog)                 3009
+out: over 300 MB (lib)                              302
+out: over 300 MB (prog)                             560
+pass loose rule lib                                3738
+pass loose rule prog                               8594
