@@ -98,6 +98,7 @@ mounted_below() { awk -v r="$1" 'index($2, r "/") == 1 || $2 == r { f = 1 } END 
 # stop every process whose root folder is this folder (a postinst can leave one behind)
 kill_in_root() {
     local p
+    pkill -KILL -f "emulator_enter.py.* $1( |$)" 2> /dev/null
     for p in /proc/[0-9]*; do
         if test "$(readlink "$p/root" 2>/dev/null)" = "$1"; then kill -9 "${p#/proc/}" 2>/dev/null; fi
     done
@@ -139,7 +140,10 @@ new_copy() {
     # Every command runs through emulator_enter.py in its own new mount + PID world: it
     # mounts its own (partly covered) /proc, pivots into the copy and detaches the PC's
     # root (no /mnt/c, no real /dev), and drops mount/mknod/chroot/rawio/module/boot powers.
-    NSCH=(unshare --mount --pid --fork --kill-child python3 "$HERE/emulator_enter.py" "$M")
+    # NSCH_NET keeps the PC's network (only the apt download uses it); NSCH has its own
+    # empty network world with just the loopback: package scripts cannot reach any network.
+    NSCH_NET=(unshare --mount --pid --ipc --uts --fork --kill-child python3 "$HERE/emulator_enter.py" "$M")
+    NSCH=(unshare --mount --pid --ipc --uts --net --fork --kill-child python3 "$HERE/emulator_enter.py" --lo "$M")
     # No /sys at all (the empty folder stays), and a small private /dev with only the
     # six harmless device nodes plus its own devpts: a package script running as root
     # can then never reach the real devices or disks of this PC.
@@ -164,9 +168,18 @@ new_copy() {
     printf '#!/bin/sh\nexit 101\n' > "$M/usr/sbin/policy-rc.d"; chmod 755 "$M/usr/sbin/policy-rc.d"
 }
 
+# The sandbox itself could not be built (emulator_enter.py exit 213): stop the WHOLE run.
+# This must never be mistaken for a package that failed to install.
+fatal_setup() {
+    echo "the sandbox could not be set up (see $1)" > "$CACHE/setup-failed"
+    kill -TERM $$   # $$ is the main script even inside a worker
+}
 in_copy() {
     "${NSCH[@]}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/games HOME=/root LANG=C.UTF-8 \
-        TERM=xterm DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true "$@"
+        TERM=xterm DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true "$@" < /dev/null
+    local r=$?
+    if test $r -eq 213; then fatal_setup in_copy; fi
+    return $r
 }
 APT_OPTS=(-y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
           -o Dpkg::Options::=--force-unsafe-io -o Acquire::Retries=3)
@@ -175,10 +188,15 @@ APT_OPTS=(-y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confo
 # test_package WORKER NAME KIND COMMAND VERSION
 # Prints the result word on the last line of stdout ("ok", ..., or "retry").
 CHILD=
-run_waiting() {  # run a command in the background and wait, so a stop signal acts at once
-    "$@" & CHILD=$!
+# run_waiting OUTFILE COMMAND...: run in the background and wait (a stop signal then acts
+# at once). Output goes through a pipe into OUTFILE, so the package code never holds a
+# file of the PC's disk as its standard output.
+run_waiting() {
+    local out=$1; shift
+    ( "$@" < /dev/null 2>&1 | cat > "$out"; exit "${PIPESTATUS[0]}" ) & CHILD=$!
     wait "$CHILD"; local rc=$?
     CHILD=
+    if test $rc -eq 213; then fatal_setup "$out"; fi
     return $rc
 }
 NETWORK_ERRORS='Could not resolve|Temporary failure|Failed to fetch|Connection (timed out|failed|refused)|Unable to connect|Hash Sum mismatch|Bad header|Err:[0-9]+ http|Undetermined Error|Reading from server'
@@ -190,14 +208,25 @@ test_package() {
     echo "package $name $ver ($kind, command $cmd)" >> "$log"
     new_copy "$w" >> "$log" 2>&1 || { echo "could not set up the test copy" >> "$log"; RESULT=retry; return; }
     # a worker starts with a copy of the package lists made once in main
-    run_waiting timeout -k 30 "$INSTALL_TIMEOUT" "${NSCH[@]}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
+    # 1. download only (no package code runs; this is the only step with the network)
+    run_waiting "$WD/dl.out" timeout -k 30 "$INSTALL_TIMEOUT" "${NSCH_NET[@]}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
         LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true \
-        apt-get "${APT_OPTS[@]}" install "$name" > "$WD/apt.out" 2>&1
+        apt-get "${APT_OPTS[@]}" install --download-only "$name"
+    rc=$?
+    if test $rc -ne 0; then
+        tail -n 30 "$WD/dl.out" >> "$log"
+        if grep -Eq "$NETWORK_ERRORS" "$WD/dl.out"; then echo "network problem: not recorded" >> "$log"; RESULT=retry; return; fi
+        echo "apt-get download failed (exit $rc)" >> "$log"
+        RESULT=install-failed; return
+    fi
+    # 2. the real install, offline: the package scripts run in a network world of their own
+    run_waiting "$WD/apt.out" timeout -k 30 "$INSTALL_TIMEOUT" "${NSCH[@]}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
+        LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true \
+        apt-get "${APT_OPTS[@]}" install "$name"
     rc=$?
     tail -n 60 "$WD/apt.out" >> "$log"
     if test $rc -ne 0; then
-        if grep -Eq "$NETWORK_ERRORS" "$WD/apt.out"; then echo "network problem: not recorded" >> "$log"; RESULT=retry; return; fi
-        echo "apt-get install failed (exit $rc)" >> "$log"
+        echo "apt-get install failed (exit $rc); a package script that needs the network fails here on purpose" >> "$log"
         RESULT=install-failed; return
     fi
     for bad in systemd systemd-sysv udev dbus; do
@@ -208,8 +237,8 @@ test_package() {
 
     if test "$kind" = lib; then
         # a Python library: it must import
-        run_waiting timeout -k 2 $((START_TIMEOUT * 6)) "${NSCH[@]}" /usr/bin/env -i PATH=/usr/bin:/bin HOME=/root LANG=C.UTF-8 \
-            python3 -c "import $cmd" > "$WD/run.out" 2>&1
+        run_waiting "$WD/run.out" timeout -k 2 $((START_TIMEOUT * 6)) "${NSCH[@]}" /usr/bin/env -i PATH=/usr/bin:/bin HOME=/root LANG=C.UTF-8 \
+            python3 -c "import $cmd"
         rc=$?
         tail -n 20 "$WD/run.out" >> "$log"
         echo "import $cmd: exit $rc" >> "$log"
@@ -221,13 +250,13 @@ test_package() {
     fi
 
     # a program: it has to exist, then one of three flags must run and exit
-    if ! in_copy sh -c "command -v $cmd" > "$WD/which.out" 2>&1; then
+    if ! in_copy sh -c "command -v $cmd" > /dev/null 2>&1; then
         echo "command $cmd not found after the install" >> "$log"; RESULT=install-failed; return
     fi
     seen_lib=0; seen_crash=0; seen_hang=0; verdict=
     for flag in --version --help -h; do
-        run_waiting timeout -k 2 "$START_TIMEOUT" "${NSCH[@]}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/games \
-            HOME=/root LANG=C.UTF-8 TERM=xterm "$cmd" "$flag" < /dev/null > "$WD/run.out" 2>&1
+        run_waiting "$WD/run.out" timeout -k 2 "$START_TIMEOUT" "${NSCH[@]}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/games \
+            HOME=/root LANG=C.UTF-8 TERM=xterm "$cmd" "$flag"
         rc=$?
         { echo "--- $cmd $flag: exit $rc"; head -c 600 "$WD/run.out" | tr -cd '[:print:][:space:]'; echo; } >> "$log"
         if grep -Eq 'error while loading shared libraries|cannot open shared object' "$WD/run.out"; then
@@ -259,41 +288,43 @@ test_package() {
 # NZ_APPTEST_PROBE=1: make one test copy, show what a package script could see in it, exit.
 if test "${NZ_APPTEST_PROBE:-0}" = 1; then
     new_copy 1 || die "cannot make a test copy"
+    SELF=(unshare --mount --pid --ipc --uts --net --fork --kill-child python3 "$HERE/emulator_enter.py" --lo --selftest "$M")
     echo "== what is visible"
-    echo "ls /:";         in_copy ls -A / | tr '
-' ' '; echo
+    echo "ls /:";         in_copy ls -A / | tr -s '[:space:]' ' '; echo
     echo "ls /mnt:";      in_copy ls -A /mnt
-    echo "ls /dev:";      in_copy ls -A /dev | tr '
-' ' '; echo
+    echo "ls /dev:";      in_copy ls -A /dev | tr -s '[:space:]' ' '; echo
     echo "ls /sys:";      in_copy ls -A /sys
-    echo "ls /proc (process numbers):"; in_copy sh -c 'ls /proc | grep -E "^[0-9]+$" | tr "
-" " "'; echo
+    echo "ls /proc (process numbers):"; in_copy sh -c 'ls /proc | grep -E "^[0-9]+$" | tr -s "[:space:]" " "'; echo
     echo "/proc/1/root/mnt/c exists?"; in_copy sh -c 'test -e /proc/1/root/mnt/c && echo YES-LEAK || echo no'
     echo "block devices visible:"; in_copy sh -c 'ls /dev/sd* /dev/nvme* 2>&1 | head -2'
-    echo "capability bounding set (CapBnd):"; in_copy grep CapBnd /proc/self/status
+    echo "capabilities of a package script (CapInh CapPrm CapEff CapBnd CapAmb):"
+    in_copy sh -c 'grep "^Cap" /proc/self/status'
+    echo "open files of a package script (the listing itself shows one more):"
+    in_copy sh -c 'ls /proc/self/fd | tr -s "[:space:]" " "'; echo
+    echo "network of a package script (only lo; the route table has only its header line):"
+    in_copy sh -c 'tail -n +3 /proc/net/dev | cut -d: -f1; wc -l < /proc/net/route'
     echo "== escape attempts (each must fail)"
     echo "1. chroot break (needs CAP_SYS_CHROOT):"
-    in_copy sh -c 'mkdir /tmp/x && chroot /tmp/x /bin/true; echo "exit $?"; ls -A / | tr "
-" " "; echo'
+    in_copy sh -c 'mkdir /tmp/x && chroot /tmp/x /bin/true; echo "exit $?"; ls -A / | tr -s "[:space:]" " "; echo'
     echo "2. mknod a block device + mount it:"
-    in_copy sh -c 'mknod /dev/x b 8 16; echo "mknod exit $?"; mkdir -p /tmp/m; mount /dev/x /tmp/m; echo "mount exit $?"; ls -A / | tr "
-" " "; echo'
+    in_copy sh -c 'mknod /dev/x b 8 16; echo "mknod exit $?"; mkdir -p /tmp/m; mount /dev/x /tmp/m; echo "mount exit $?"; ls -A / | tr -s "[:space:]" " "; echo'
     echo "3. mount -t sysfs:"
     in_copy sh -c 'mount -t sysfs sysfs /sys; echo "exit $?"; ls -A /sys | wc -l'
     echo "4. /proc/sysrq-trigger (device must be /dev/null = 1:3; the write is only done then):"
     in_copy sh -c 'd=$(stat -c %t:%T /proc/sysrq-trigger); echo "device $d"; if test "$d" = 1:3; then echo b > /proc/sysrq-trigger && echo "write went to /dev/null, nothing happened"; else echo "NOT covered - write skipped"; fi'
     echo "5. write /proc/sys (read-only?):"
     in_copy sh -c 'echo 1 > /proc/sys/kernel/panic; echo "exit $?"'
-    echo "6. kernel modules, reboot, raw disk: check the powers are gone from the bounding set"
-    echo "   (insmod itself cannot show it: qemu answers it the same with all powers):"
+    echo "6. the controlling terminal (TIOCSTI): /dev/tty must not open:"
+    in_copy sh -c 'cat /dev/tty; echo "exit $?"'
+    echo "7. run a Windows program through WSL interop:"
     in_copy python3 -c "
-bnd = int([l for l in open('/proc/self/status') if l.startswith('CapBnd')][0].split()[1], 16)
-names = {16: 'sys_module', 17: 'sys_rawio', 18: 'sys_chroot', 21: 'sys_admin', 22: 'sys_boot', 27: 'mknod', 19: 'sys_ptrace'}
-for n, name in sorted(names.items()):
-    print('  %-11s %s' % (name, 'STILL THERE' if bnd >> n & 1 else 'dropped'))"
-    echo "7. mount of the real disk by name:"
-    in_copy sh -c 'ls /dev/sd* /mnt/c /mnt/d 2>&1 | head -3; ls -A / | tr "
-" " "; echo'
+import os
+open('/tmp/x.exe', 'wb').write(b'MZ' + bytes(200))
+os.chmod('/tmp/x.exe', 0o755)"
+    in_copy sh -c '/tmp/x.exe; echo "x.exe exit $?"; /mnt/c/Windows/System32/cmd.exe /c ver; echo "cmd.exe exit $?"; ls /init /run/WSL 2>&1 | head -3'
+    echo "8. the same attacks natively (x86-64 helper inside the finished sandbox; the"
+    echo "   'control' line shows the inode-number attack WORKS before the powers are dropped):"
+    "${SELF[@]}" < /dev/null 2>&1 | cat
     cleanup_work_dir "$WD"
     exit 0
 fi
@@ -306,7 +337,10 @@ prepare_lists() {
     new_copy 0 || die "cannot make the first test copy"
     local wd=$WD
     # shares the lists folder of worker 0; workers copy it into their own
-    if ! timeout 600 "${NSCH[@]}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 \
+    # preflight: both kinds of sandbox must start (a broken sandbox stops the run here)
+    "${NSCH[@]}" /bin/true < /dev/null || die "the offline sandbox does not start (unshare/python3/pivot_root problem)"
+    "${NSCH_NET[@]}" /bin/true < /dev/null || die "the sandbox does not start"
+    if ! timeout 600 "${NSCH_NET[@]}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 \
             DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 update > "$LOGS/_apt-update.log" 2>&1; then
         tail -n 20 "$LOGS/_apt-update.log"
         cleanup_work_dir "$wd"
@@ -371,7 +405,8 @@ worker() {
 }
 
 echo "$$" > "$CACHE/run.pid"
-trap 'trap "" INT TERM; say "stopping, cleaning up ..."; kill $(jobs -p) 2>/dev/null; wait; exit 130' INT TERM
+rm -f "$CACHE/setup-failed"
+trap 'trap "" INT TERM; say "stopping, cleaning up ..."; kill $(jobs -p) 2>/dev/null; wait; if test -e "$CACHE/setup-failed"; then echo "emulator_test: STOPPED: $(cat "$CACHE/setup-failed")" >&2; exit 3; fi; exit 130' INT TERM
 for ((i = 1; i <= JOBS; i++)); do
     worker "$i" &
 done
