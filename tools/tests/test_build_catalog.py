@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "appstore"))
 
 import build_catalog as bc  # noqa: E402
+import emulator_results as er  # noqa: E402
 
 
 def pkg(name, depends="", section="utils", size=100, desc="A test package", version="1.0"):
@@ -227,6 +228,63 @@ class FileTests(unittest.TestCase):
         got = bc.apply_results(cands, {"a": "ok", "b": {"result": "fail"}})
         self.assertEqual([c[0] for c in got], ["a"])
 
+
+class ResultsCacheTests(unittest.TestCase):
+    """tools/appstore/emulator_results.py: the emulator test's results cache."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "emulator-results.json")
+
+    def tearDown(self):
+        for n in os.listdir(self.dir):
+            os.remove(os.path.join(self.dir, n))
+        os.rmdir(self.dir)
+
+    def test_needs_test_new_name(self):
+        self.assertTrue(er.needs_test({}, "ninvaders", "0.1"))
+        self.assertTrue(er.needs_test({"other": {"result": "ok", "version": "1"}}, "ninvaders", "0.1"))
+
+    def test_needs_test_new_version(self):
+        results = {"ninvaders": {"result": "ok", "version": "0.1", "seconds": 3}}
+        self.assertTrue(er.needs_test(results, "ninvaders", "0.2"))
+
+    def test_cached_ok_skipped(self):
+        results = {"ninvaders": {"result": "ok", "version": "0.1", "seconds": 3}}
+        self.assertFalse(er.needs_test(results, "ninvaders", "0.1"))
+        # a failure of the same version is cached too
+        results["ninvaders"]["result"] = "crash"
+        self.assertFalse(er.needs_test(results, "ninvaders", "0.1"))
+
+    def test_record_survives_reload(self):
+        self.assertEqual(er.load(self.path), {})  # no file yet
+        er.record(self.path, "ninvaders", "0.1", "ok", 12.5)
+        er.record(self.path, "cmatrix", "2.0", "crash", 3)
+        again = er.load(self.path)
+        self.assertEqual(again["ninvaders"], {"result": "ok", "version": "0.1", "seconds": 12.5})
+        self.assertEqual(again["cmatrix"]["result"], "crash")
+        self.assertFalse(er.needs_test(again, "ninvaders", "0.1"))
+
+    def test_record_replaces_old_version(self):
+        er.record(self.path, "ninvaders", "0.1", "install-failed", 1)
+        er.record(self.path, "ninvaders", "0.2", "ok", 2)
+        self.assertEqual(er.load(self.path)["ninvaders"]["version"], "0.2")
+
+    def test_todo_lists_only_untested(self):
+        cat = os.path.join(self.dir, "c.tsv")
+        with open(cat, "w", newline="\n") as f:
+            f.write("#nzeus-appstore 1 built=2026-11-28 debian=12.15\n"
+                    "a\ttools\tprog\tS\t1\t1.0\ta\t\tx\n"
+                    "b\ttools\tlib\tS\t1\t2.0\tbmod\t\ty\n")
+        er.record(self.path, "a", "1.0", "ok", 1)
+        rows = er.todo(cat, er.load(self.path))
+        self.assertEqual(rows, [("b", "lib", "bmod", "2.0")])
+
+    def test_bad_results_file_is_an_error(self):
+        with open(self.path, "w", newline="\n") as f:
+            f.write("{not json")
+        with self.assertRaises(ValueError):
+            er.load(self.path)
 
 if __name__ == "__main__":
     unittest.main()
