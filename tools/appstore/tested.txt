@@ -1,0 +1,5 @@
+# NZEUS App Store: programs tried on a real console (hand-kept).
+# One line per program, columns separated by a TAB:
+#   name  command  keys  description  date
+# keys is empty or button overrides like: A=space Y=q
+# description is optional (empty = use the Debian summary). date = YYYY-MM-DD.

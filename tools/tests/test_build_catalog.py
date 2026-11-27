@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""Tests for tools/appstore/build_catalog.py (run: python3 tools/tests/test_build_catalog.py)."""
+import gzip
+import lzma
+import os
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "appstore"))
+
+import build_catalog as bc  # noqa: E402
+
+
+def pkg(name, depends="", section="utils", size=100, desc="A test package", version="1.0"):
+    """One fake Packages entry."""
+    p = {"Package": name, "Section": section, "Installed-Size": str(size),
+         "Description": desc, "Version": version}
+    if depends:
+        p["Depends"] = depends
+    return p
+
+
+def world(*entries):
+    """Turn entries into the dict that load_packages returns."""
+    return {e["Package"]: e for e in entries}
+
+
+def run(pk, contents, image=()):
+    """classify() and return {name: Candidate}."""
+    return {c[0]: c for c in bc.classify(pk, contents, set(image))}
+
+
+class ClassifyTests(unittest.TestCase):
+    def test_keeps_terminal_program(self):
+        pk = world(pkg("ninvaders", "libc6, libncurses6", section="games"),
+                   pkg("libc6"), pkg("libncurses6", "libc6"))
+        got = run(pk, {"ninvaders": {"usr/games/ninvaders"}})
+        self.assertIn("ninvaders", got)
+        name, kind, cat, size, version, command, summary = got["ninvaders"]
+        self.assertEqual((kind, cat, command), ("prog", "games", "ninvaders"))
+
+    def test_drops_direct_gui_dependency(self):
+        pk = world(pkg("supertux", "libsdl2-2.0-0", section="games"), pkg("libsdl2-2.0-0"))
+        self.assertNotIn("supertux", run(pk, {"supertux": {"usr/games/supertux"}}))
+
+    def test_drops_gui_section(self):
+        pk = world(pkg("someapp", section="x11"))
+        self.assertNotIn("someapp", run(pk, {"someapp": {"usr/bin/someapp"}}))
+
+    def test_keeps_deep_x_library(self):
+        pk = world(pkg("mpg123", "libaudio2", section="sound"),
+                   pkg("libaudio2", "libxt6"), pkg("libxt6", "libx11-6"), pkg("libx11-6"))
+        self.assertIn("mpg123", run(pk, {"mpg123": {"usr/bin/mpg123"}}))
+
+    def test_drops_blocked_by_pin(self):
+        pk = world(pkg("i2c-tools", "udev"), pkg("udev"),
+                   pkg("alt-ok", "a | udev"), pkg("a"))
+        got = run(pk, {"i2c-tools": {"usr/sbin/i2cdetect"}, "alt-ok": {"usr/bin/alt-ok"}})
+        self.assertNotIn("i2c-tools", got)
+        self.assertIn("alt-ok", got)
+
+    def test_drops_blocked_deep(self):
+        pk = world(pkg("tool", "helper"), pkg("helper", "dbus"), pkg("dbus"))
+        self.assertNotIn("tool", run(pk, {"tool": {"usr/bin/tool"}}))
+
+    def test_drops_service(self):
+        pk = world(pkg("foo"))
+        got = run(pk, {"foo": {"usr/sbin/foo", "etc/init.d/foo"}})
+        self.assertNotIn("foo", got)
+
+    def test_drops_heavy(self):
+        pk = world(pkg("javaprog", "default-jre-headless"), pkg("default-jre-headless"),
+                   pkg("bigprog", "bigdata", size=10), pkg("bigdata", size=301 * 1024))
+        got = run(pk, {"javaprog": {"usr/bin/javaprog"}, "bigprog": {"usr/bin/bigprog"}})
+        self.assertNotIn("javaprog", got)
+        self.assertNotIn("bigprog", got)
+
+    def test_drops_missing_dependency(self):
+        pk = world(pkg("lonely", "does-not-exist"))
+        self.assertNotIn("lonely", run(pk, {"lonely": {"usr/bin/lonely"}}))
+
+    def test_virtual_and_alternatives(self):
+        # "mail-transport-agent" is a virtual name provided by a good package
+        good = pkg("exim")
+        good["Provides"] = "mail-transport-agent (= 1)"
+        pk = world(pkg("mailer", "mail-transport-agent"), good)
+        self.assertIn("mailer", run(pk, {"mailer": {"usr/bin/mailer"}}))
+        # a loop a -> b -> a must not crash
+        pk = world(pkg("a", "b"), pkg("b", "a"))
+        got = run(pk, {"a": {"usr/bin/a"}, "b": {"usr/bin/b"}})
+        self.assertIn("a", got)
+
+    def test_python_library(self):
+        pk = world(pkg("python3-serial", "python3", section="python", size=420),
+                   pkg("python3"))
+        got = run(pk, {"python3-serial": {
+            "usr/lib/python3/dist-packages/serial/__init__.py",
+            "usr/lib/python3/dist-packages/pyserial-3.5.egg-info/PKG-INFO"}})
+        self.assertIn("python3-serial", got)
+        c = got["python3-serial"]
+        self.assertEqual((c[1], c[2], c[5]), ("lib", "python", "serial"))
+
+    def test_python_library_without_files_is_out(self):
+        pk = world(pkg("python3-empty", section="python"))
+        self.assertNotIn("python3-empty", run(pk, {}))
+
+    def test_not_apps(self):
+        names = ["libfoo1", "foo-dev", "foo-doc", "fonts-bar"]
+        pk = world(*[pkg(n) for n in names])
+        contents = {n: {"usr/bin/" + n} for n in names}
+        self.assertEqual(run(pk, contents), {})
+
+    def test_size_excludes_image_packages(self):
+        pk = world(pkg("tool", "libc6, extra", size=10), pkg("libc6", size=3000),
+                   pkg("extra", size=5))
+        got = run(pk, {"tool": {"usr/bin/tool"}}, image=["libc6"])
+        self.assertEqual(got["tool"][3], 15)
+        got = run(pk, {"tool": {"usr/bin/tool"}})
+        self.assertEqual(got["tool"][3], 3015)
+
+    def test_command_choice(self):
+        pk = world(pkg("alpha"), pkg("beta"))
+        got = run(pk, {"alpha": {"usr/bin/zzz", "usr/bin/alpha"},
+                       "beta": {"usr/bin/yy", "usr/sbin/aa"}})
+        self.assertEqual(got["alpha"][5], "alpha")
+        self.assertEqual(got["beta"][5], "aa")
+
+    def test_category_mapping(self):
+        self.assertEqual(bc.CATEGORY_OF_SECTION["hamradio"], "electronics")
+        self.assertEqual(bc.CATEGORY_OF_SECTION["vcs"], "programming")
+        pk = world(pkg("odd", section="weird"), pkg("git", section="vcs"))
+        got = run(pk, {"odd": {"usr/bin/odd"}, "git": {"usr/bin/git"}})
+        self.assertEqual(got["odd"][2], "tools")
+        self.assertEqual(got["git"][2], "programming")
+        for cat in bc.CATEGORY_OF_SECTION.values():
+            self.assertIn(cat, bc.CATEGORIES)
+
+
+class FileTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def path(self, name):
+        return os.path.join(self.dir, name)
+
+    def test_load_packages_plain_and_xz(self):
+        text = ("Package: foo\nSection: utils\nDepends: bar (>= 1)\nDescription: First line\n"
+                " more description\n\nPackage: bar\nSection: libs\n")
+        with open(self.path("Packages"), "w", newline="\n") as f:
+            f.write(text)
+        with lzma.open(self.path("Packages.xz"), "wt", encoding="utf-8") as f:
+            f.write(text)
+        for name in ("Packages", "Packages.xz"):
+            pk = bc.load_packages(self.path(name))
+            self.assertEqual(sorted(pk), ["bar", "foo"])
+            self.assertEqual(pk["foo"]["Description"], "First line")
+
+    def test_load_contents(self):
+        lines = ("FILE LOCATION\n"
+                 "usr/games/ninvaders      games/ninvaders\n"
+                 "usr/share/doc/x/readme   doc/x\n"
+                 "usr/lib/python3/dist-packages/serial/__init__.py  python/python3-serial\n"
+                 "etc/init.d/foo           admin/foo,admin/foo-extra\n"
+                 "usr/bin/two words        utils/odd\n")
+        with gzip.open(self.path("Contents-mipsel.gz"), "wt", encoding="utf-8") as f:
+            f.write(lines)
+        got = bc.load_contents([self.path("Contents-mipsel.gz")])
+        self.assertEqual(got["ninvaders"], {"usr/games/ninvaders"})
+        self.assertNotIn("x", got)
+        self.assertIn("usr/lib/python3/dist-packages/serial/__init__.py", got["python3-serial"])
+        self.assertEqual(got["foo"], {"etc/init.d/foo"})
+        self.assertEqual(got["foo-extra"], {"etc/init.d/foo"})
+
+    def test_load_image_packages(self):
+        with open(self.path("m.txt"), "w", newline="\n") as f:
+            f.write("header\nsuite=bookworm\n\ninstalled packages (name version arch size):\n"
+                    "  adduser 3.134 all 686\n  libc6 2.36 mipsel 12000\n\nother section\n")
+        self.assertEqual(bc.load_image_packages(self.path("m.txt")), {"adduser", "libc6"})
+
+    def test_write_catalog_and_tested_merge(self):
+        cands = [("zed", "prog", "tools", 5, "1.0", "zed", "Zed\tthe\neditor"),
+                 ("ninvaders", "prog", "games", 180, "0.1", "ninvaders", "x" * 100),
+                 ("python3-serial", "lib", "python", 420, "3.5", "serial", "Serial")]
+        tested = {"ninvaders": {"command": "ninvaders-run", "keys": "A=space",
+                                "description": "", "date": "2026-11-28"}}
+        out = self.path("catalog.tsv")
+        bc.write_catalog(out, cands, tested, "12.15")
+        with open(out, "rb") as f:
+            raw = f.read()
+        self.assertNotIn(b"\r", raw)
+        lines = raw.decode("utf-8").split("\n")
+        self.assertTrue(lines[0].startswith("#nzeus-appstore 1 built="))
+        self.assertTrue(lines[0].endswith(" debian=12.15"))
+        self.assertEqual(lines[-1], "")
+        rows = [l.split("\t") for l in lines[1:-1]]
+        self.assertEqual([r[0] for r in rows], ["ninvaders", "python3-serial", "zed"])
+        for r in rows:
+            self.assertEqual(len(r), 9)
+        n = rows[0]
+        self.assertEqual(n[1:8], ["games", "prog", "T", "180", "0.1", "ninvaders-run", "A=space"])
+        self.assertEqual(len(n[8]), 60)
+        self.assertEqual(rows[1][3], "S")
+        self.assertEqual(rows[1][7], "")
+        self.assertEqual(rows[2][8], "Zed the editor")
+
+    def test_load_tested(self):
+        with open(self.path("tested.txt"), "w", newline="\n") as f:
+            f.write("# comment\n\nninvaders\tninvaders\tA=space\tNice\t2026-11-28\n"
+                    "htop\thtop\t\t\t2026-11-29\n")
+        t = bc.load_tested(self.path("tested.txt"))
+        self.assertEqual(t["ninvaders"]["keys"], "A=space")
+        self.assertEqual(t["htop"]["keys"], "")
+        self.assertEqual(sorted(t), ["htop", "ninvaders"])
+
+    def test_results_filter(self):
+        cands = [("a", "prog", "tools", 1, "1", "a", ""), ("b", "prog", "tools", 1, "1", "b", "")]
+        got = bc.apply_results(cands, {"a": "ok", "b": {"result": "fail"}})
+        self.assertEqual([c[0] for c in got], ["a"])
+
+
+if __name__ == "__main__":
+    unittest.main()

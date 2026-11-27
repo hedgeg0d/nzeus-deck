@@ -179,10 +179,13 @@ size comes from apt at install time (6.4).
 **`catalog.tsv`**: one line per program, tab-separated, UTF-8, sorted by name:
 
 ```
-name             category  kind  label  size_kb  version  command  summary
-2048             games     prog  T      180      0.20...  2048     Slide tiles to reach 2048
-python3-serial   python    lib   T      420      3.5...   serial   Serial port access for Python
+name             category  kind  label  size_kb  version  command  keys   summary
+2048             games     prog  T      180      0.20...  2048     A=up   Slide tiles to reach 2048
+python3-serial   python    lib   T      420      3.5...   serial          Serial port access for Python
 ```
+
+The first line is `#nzeus-appstore 1 built=YYYY-MM-DD debian=12.15`. Category keys, in screen
+order: `games tools internet programming python electronics science media`.
 
 - `kind`: `prog` = a program you open; `lib` = a Python library (then `command`
   holds the module name to `import`).
