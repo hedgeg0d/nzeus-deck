@@ -55,7 +55,7 @@ case "$ROOTFS" in /mnt/*) die "ROOTFS must be on the Linux disk, not $ROOTFS" ;;
 if test "$(id -u)" != 0; then
     exec sudo -E bash "$0" "$CATALOG" "$ROOTFS" "$RESULTS" "$JOBS"
 fi
-# Run in a private mount namespace: the bind mounts of /dev and /dev/pts below must
+# Run in a private mount namespace: the mounts below must
 # never leak into (or be unmounted from) the real system, even with many workers.
 if test "${NZ_APPTEST_NS:-0}" != 1; then
     command -v unshare > /dev/null || die "missing tool: unshare"
@@ -68,12 +68,13 @@ test -x "$QEMU" || die "missing $QEMU (sudo apt install qemu-user-static binfmt-
 test -e /proc/sys/fs/binfmt_misc/qemu-mipsel || die "binfmt for qemu-mipsel is not registered"
 grep -q overlay /proc/filesystems || die "this kernel has no overlay file system"
 
-CACHE=${NZ_APPTEST_CACHE:-/var/tmp/nzeus-apptest-cache}
+CACHE=$(readlink -m "${NZ_APPTEST_CACHE:-/var/tmp/nzeus-apptest-cache}")
 LOGS=${NZ_APPTEST_LOGS:-$(dirname "$RESULTS")/emulator-logs}
 START_TIMEOUT=${NZ_APPTEST_TIMEOUT:-10}
 INSTALL_TIMEOUT=${NZ_APPTEST_INSTALL_TIMEOUT:-1800}
 TOOL=$HERE/emulator_results.py
 case "$CACHE" in
+    /var/tmp/nzeus-apptest-?*/*|*..*) die "NZ_APPTEST_CACHE must be directly under /var/tmp" ;;
     /var/tmp/nzeus-apptest-?*) ;;
     *) die "NZ_APPTEST_CACHE must be a folder named /var/tmp/nzeus-apptest-SOMETHING" ;;
 esac
@@ -87,7 +88,7 @@ flock -n 9 || die "another emulator_test.sh is already running"
 # Work folders are only ever made by mktemp -d under /var/tmp/nzeus-apptest-*.
 is_work_dir() {
     case "$1" in
-        /var/tmp/nzeus-apptest-?*) test -d "$1" && test "$(dirname "$1")" = /var/tmp ;;
+        /var/tmp/nzeus-apptest-?*) test "$(readlink -f "$1")" != "$CACHE" && test -d "$1" && test "$(dirname "$1")" = /var/tmp ;;
         *) return 1 ;;
     esac
 }
@@ -118,7 +119,7 @@ cleanup_work_dir() {
 
 # Leftovers of an earlier run that was killed hard: clean them up first.
 for d in /var/tmp/nzeus-apptest-*; do
-    test "$d" = "$CACHE" && continue
+    test "$(readlink -f "$d")" = "$CACHE" && continue
     if is_work_dir "$d"; then say "cleaning leftover $d"; cleanup_work_dir "$d" || true; fi
 done
 
@@ -134,10 +135,18 @@ new_copy() {
     mkdir "$WD/upper" "$WD/work" "$WD/merged"
     M=$WD/merged
     mount -t overlay overlay -o "lowerdir=$ROOTFS,upperdir=$WD/upper,workdir=$WD/work" "$M" || return 1
-    mount -t proc proc "$M/proc" || return 1
-    mount -t sysfs sysfs "$M/sys" || return 1
-    mount --bind /dev "$M/dev" || return 1
-    mkdir -p "$M/dev/pts"; mount --bind /dev/pts "$M/dev/pts" || return 1
+    # /proc is mounted by every command inside its own PID namespace (see NSCH), so the
+    # package scripts only see their own processes, never /proc/1/root of the host.
+    NSCH=(unshare --pid --fork --kill-child "--mount-proc=$M/proc" chroot "$M")
+    # No /sys at all (the empty folder stays), and a small private /dev with only the
+    # six harmless device nodes plus its own devpts: a package script running as root
+    # can then never reach the real devices or disks of this PC.
+    mount -t tmpfs -o mode=755,size=4m tmpfs "$M/dev" || return 1
+    mknod -m 666 "$M/dev/null" c 1 3 && mknod -m 666 "$M/dev/zero" c 1 5         && mknod -m 666 "$M/dev/full" c 1 7 && mknod -m 666 "$M/dev/random" c 1 8         && mknod -m 666 "$M/dev/urandom" c 1 9 && mknod -m 666 "$M/dev/tty" c 5 0 || return 1
+    mkdir "$M/dev/pts"
+    mount -t devpts -o newinstance,ptmxmode=0666,mode=0620 devpts "$M/dev/pts" || return 1
+    ln -s pts/ptmx "$M/dev/ptmx"
+    ln -s /proc/self/fd "$M/dev/fd"
     mkdir -p "$CACHE/worker-$w/archives/partial" "$CACHE/worker-$w/lists"
     mount --bind "$CACHE/worker-$w/archives" "$M/var/cache/apt/archives" || return 1
     mount --bind "$CACHE/worker-$w/lists" "$M/var/lib/apt/lists" || return 1
@@ -154,7 +163,7 @@ new_copy() {
 }
 
 in_copy() {
-    chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/games HOME=/root LANG=C.UTF-8 \
+    "${NSCH[@]}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/games HOME=/root LANG=C.UTF-8 \
         TERM=xterm DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true "$@"
 }
 APT_OPTS=(-y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
@@ -179,7 +188,7 @@ test_package() {
     echo "package $name $ver ($kind, command $cmd)" >> "$log"
     new_copy "$w" >> "$log" 2>&1 || { echo "could not set up the test copy" >> "$log"; RESULT=retry; return; }
     # a worker starts with a copy of the package lists made once in main
-    run_waiting timeout "$INSTALL_TIMEOUT" chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
+    run_waiting timeout -k 30 "$INSTALL_TIMEOUT" "${NSCH[@]}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
         LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true \
         apt-get "${APT_OPTS[@]}" install "$name" > "$WD/apt.out" 2>&1
     rc=$?
@@ -197,7 +206,7 @@ test_package() {
 
     if test "$kind" = lib; then
         # a Python library: it must import
-        run_waiting timeout -k 2 $((START_TIMEOUT * 6)) chroot "$M" /usr/bin/env -i PATH=/usr/bin:/bin HOME=/root LANG=C.UTF-8 \
+        run_waiting timeout -k 2 $((START_TIMEOUT * 6)) "${NSCH[@]}" /usr/bin/env -i PATH=/usr/bin:/bin HOME=/root LANG=C.UTF-8 \
             python3 -c "import $cmd" > "$WD/run.out" 2>&1
         rc=$?
         tail -n 20 "$WD/run.out" >> "$log"
@@ -215,7 +224,7 @@ test_package() {
     fi
     seen_lib=0; seen_crash=0; seen_hang=0; verdict=
     for flag in --version --help -h; do
-        run_waiting timeout -k 2 "$START_TIMEOUT" chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/games \
+        run_waiting timeout -k 2 "$START_TIMEOUT" "${NSCH[@]}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/games \
             HOME=/root LANG=C.UTF-8 TERM=xterm "$cmd" "$flag" < /dev/null > "$WD/run.out" 2>&1
         rc=$?
         { echo "--- $cmd $flag: exit $rc"; head -c 600 "$WD/run.out" | tr -cd '[:print:][:space:]'; echo; } >> "$log"
@@ -244,6 +253,23 @@ test_package() {
     else RESULT=hang; fi
 }
 
+# ------------------------------------------------------------ isolation self-check
+# NZ_APPTEST_PROBE=1: make one test copy, show what a package script could see in it, exit.
+if test "${NZ_APPTEST_PROBE:-0}" = 1; then
+    new_copy 1 || die "cannot make a test copy"
+    echo "ls /mnt:";      in_copy ls -A /mnt
+    echo "ls /dev:";      in_copy ls -A /dev | tr '
+' ' '; echo
+    echo "ls /sys:";      in_copy ls -A /sys
+    echo "ls /proc (process numbers):"; in_copy sh -c 'ls /proc | grep -E "^[0-9]+$" | tr "
+" " "'; echo
+    echo "/proc/1/root/mnt/c exists?"; in_copy sh -c 'test -e /proc/1/root/mnt/c && echo YES-LEAK || echo no'
+    echo "/proc/1/root/etc/hostname is the test copy's own?"; in_copy sh -c 'ls -ld /proc/1/root/mnt /proc/1/root/home'
+    echo "block devices visible:"; in_copy sh -c 'ls /dev/sd* /dev/nvme* 2>&1 | head -2'
+    cleanup_work_dir "$WD"
+    exit 0
+fi
+
 # ------------------------------------------------------------ the package lists (once)
 # apt-get update once, in a throw-away copy; every worker starts from these lists.
 MASTER=$CACHE/lists-master
@@ -252,7 +278,7 @@ prepare_lists() {
     new_copy 0 || die "cannot make the first test copy"
     local wd=$WD
     # shares the lists folder of worker 0; workers copy it into their own
-    if ! timeout 600 chroot "$M" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 \
+    if ! timeout 600 "${NSCH[@]}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 \
             DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 update > "$LOGS/_apt-update.log" 2>&1; then
         tail -n 20 "$LOGS/_apt-update.log"
         cleanup_work_dir "$wd"
