@@ -64,6 +64,7 @@ fi
 for t in chroot mount umount flock timeout python3 awk; do
     command -v "$t" > /dev/null || die "missing tool: $t"
 done
+test -f "$HERE/emulator_enter.py" || die "missing emulator_enter.py"
 test -x "$QEMU" || die "missing $QEMU (sudo apt install qemu-user-static binfmt-support)"
 test -e /proc/sys/fs/binfmt_misc/qemu-mipsel || die "binfmt for qemu-mipsel is not registered"
 grep -q overlay /proc/filesystems || die "this kernel has no overlay file system"
@@ -135,13 +136,14 @@ new_copy() {
     mkdir "$WD/upper" "$WD/work" "$WD/merged"
     M=$WD/merged
     mount -t overlay overlay -o "lowerdir=$ROOTFS,upperdir=$WD/upper,workdir=$WD/work" "$M" || return 1
-    # /proc is mounted by every command inside its own PID namespace (see NSCH), so the
-    # package scripts only see their own processes, never /proc/1/root of the host.
-    NSCH=(unshare --pid --fork --kill-child "--mount-proc=$M/proc" chroot "$M")
+    # Every command runs through emulator_enter.py in its own new mount + PID world: it
+    # mounts its own (partly covered) /proc, pivots into the copy and detaches the PC's
+    # root (no /mnt/c, no real /dev), and drops mount/mknod/chroot/rawio/module/boot powers.
+    NSCH=(unshare --mount --pid --fork --kill-child python3 "$HERE/emulator_enter.py" "$M")
     # No /sys at all (the empty folder stays), and a small private /dev with only the
     # six harmless device nodes plus its own devpts: a package script running as root
     # can then never reach the real devices or disks of this PC.
-    mount -t tmpfs -o mode=755,size=4m tmpfs "$M/dev" || return 1
+    mount -t tmpfs -o mode=755,size=4m,nosuid,noexec tmpfs "$M/dev" || return 1
     mknod -m 666 "$M/dev/null" c 1 3 && mknod -m 666 "$M/dev/zero" c 1 5         && mknod -m 666 "$M/dev/full" c 1 7 && mknod -m 666 "$M/dev/random" c 1 8         && mknod -m 666 "$M/dev/urandom" c 1 9 && mknod -m 666 "$M/dev/tty" c 5 0 || return 1
     mkdir "$M/dev/pts"
     mount -t devpts -o newinstance,ptmxmode=0666,mode=0620 devpts "$M/dev/pts" || return 1
@@ -257,6 +259,9 @@ test_package() {
 # NZ_APPTEST_PROBE=1: make one test copy, show what a package script could see in it, exit.
 if test "${NZ_APPTEST_PROBE:-0}" = 1; then
     new_copy 1 || die "cannot make a test copy"
+    echo "== what is visible"
+    echo "ls /:";         in_copy ls -A / | tr '
+' ' '; echo
     echo "ls /mnt:";      in_copy ls -A /mnt
     echo "ls /dev:";      in_copy ls -A /dev | tr '
 ' ' '; echo
@@ -264,8 +269,31 @@ if test "${NZ_APPTEST_PROBE:-0}" = 1; then
     echo "ls /proc (process numbers):"; in_copy sh -c 'ls /proc | grep -E "^[0-9]+$" | tr "
 " " "'; echo
     echo "/proc/1/root/mnt/c exists?"; in_copy sh -c 'test -e /proc/1/root/mnt/c && echo YES-LEAK || echo no'
-    echo "/proc/1/root/etc/hostname is the test copy's own?"; in_copy sh -c 'ls -ld /proc/1/root/mnt /proc/1/root/home'
     echo "block devices visible:"; in_copy sh -c 'ls /dev/sd* /dev/nvme* 2>&1 | head -2'
+    echo "capability bounding set (CapBnd):"; in_copy grep CapBnd /proc/self/status
+    echo "== escape attempts (each must fail)"
+    echo "1. chroot break (needs CAP_SYS_CHROOT):"
+    in_copy sh -c 'mkdir /tmp/x && chroot /tmp/x /bin/true; echo "exit $?"; ls -A / | tr "
+" " "; echo'
+    echo "2. mknod a block device + mount it:"
+    in_copy sh -c 'mknod /dev/x b 8 16; echo "mknod exit $?"; mkdir -p /tmp/m; mount /dev/x /tmp/m; echo "mount exit $?"; ls -A / | tr "
+" " "; echo'
+    echo "3. mount -t sysfs:"
+    in_copy sh -c 'mount -t sysfs sysfs /sys; echo "exit $?"; ls -A /sys | wc -l'
+    echo "4. /proc/sysrq-trigger (device must be /dev/null = 1:3; the write is only done then):"
+    in_copy sh -c 'd=$(stat -c %t:%T /proc/sysrq-trigger); echo "device $d"; if test "$d" = 1:3; then echo b > /proc/sysrq-trigger && echo "write went to /dev/null, nothing happened"; else echo "NOT covered - write skipped"; fi'
+    echo "5. write /proc/sys (read-only?):"
+    in_copy sh -c 'echo 1 > /proc/sys/kernel/panic; echo "exit $?"'
+    echo "6. kernel modules, reboot, raw disk: check the powers are gone from the bounding set"
+    echo "   (insmod itself cannot show it: qemu answers it the same with all powers):"
+    in_copy python3 -c "
+bnd = int([l for l in open('/proc/self/status') if l.startswith('CapBnd')][0].split()[1], 16)
+names = {16: 'sys_module', 17: 'sys_rawio', 18: 'sys_chroot', 21: 'sys_admin', 22: 'sys_boot', 27: 'mknod', 19: 'sys_ptrace'}
+for n, name in sorted(names.items()):
+    print('  %-11s %s' % (name, 'STILL THERE' if bnd >> n & 1 else 'dropped'))"
+    echo "7. mount of the real disk by name:"
+    in_copy sh -c 'ls /dev/sd* /mnt/c /mnt/d 2>&1 | head -3; ls -A / | tr "
+" " "; echo'
     cleanup_work_dir "$WD"
     exit 0
 fi
