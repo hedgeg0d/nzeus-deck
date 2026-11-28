@@ -27,6 +27,13 @@ case "$(uname -r)" in
     *-nzeus*) ;;
     *) say 'refusing USB setup outside an NZEUS modern kernel'; exit 1 ;;
 esac
+# A kernel with the USB gadget framework as a module (the RK3326 port) loads it
+# here: this runs before Debian's kmod start script. The HiChip kernel has no
+# modules (nothing happens). Only on the console itself, never in a PC test
+# (NZ_CONFIGFS set), so a test never loads a module into the PC.
+if test -z "${NZ_CONFIGFS:-}"; then
+    modprobe -q libcomposite 2>/dev/null || true
+fi
 if ! test -d "$CFG/usb_gadget"; then
     mount -t configfs configfs "$CFG" 2>/dev/null
     test -d "$CFG/usb_gadget" || { say "no USB gadget support in $CFG"; exit 1; }

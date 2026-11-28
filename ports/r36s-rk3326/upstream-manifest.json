@@ -1,0 +1,10 @@
+{
+  "repository": "https://github.com/torvalds/linux",
+  "tag": "v7.2",
+  "commit": "8d3ae59288f1e7d58d76558a6ee96d533bc5019f",
+  "tag_object": "237a1c39e8dfd3e1c6f1f023eea37a48ec04cc63",
+  "tag_date": "2026-08-16",
+  "verified_date": "2026-11-28",
+  "starting_board_file": "arch/arm64/boot/dts/rockchip/rk3326-anbernic-rg351m.dts",
+  "note": "Mainline Linux, no fork. Board-specific changes for this console are kept as patches in this port."
+}

@@ -7,16 +7,23 @@
 # No console, no dongle: the real Bluetooth is checked on the console only.
 HERE="$(cd "$(dirname "$0")" && pwd)"
 B=${NZBT_BUILD:-~/r36s/build/nzeus-bt-modern}
+# the console build under test: mips (HiChip, default) or arm64 (RK3326, NZBT_ARCH=arm64)
+TGT=${NZBT_ARCH:-mips}
+case "$TGT" in
+    mips) QEMU=qemu-mipsel; NAME=MIPS ;;
+    arm64) QEMU=qemu-aarch64; NAME=arm64 ;;
+    *) echo "NZBT_ARCH must be mips or arm64"; exit 1 ;;
+esac
 fail=0
 echo "--- unit tests"
 "$B/unit-x86" | tail -1; test "${PIPESTATUS[0]}" = 0 || fail=1
-qemu-mipsel "$B/unit-mips" | tail -1; test "${PIPESTATUS[0]}" = 0 || fail=1
+$QEMU "$B/unit-$TGT" | tail -1; test "${PIPESTATUS[0]}" = 0 || fail=1
 echo "--- flow tests (x86 build with address/undefined-behaviour checkers)"
 python3 "$HERE/test_flows.py" "$B/nzeus-bt-fake-x86" > "$B/flows-x86.log" 2>&1 || fail=1
 grep -E "FAIL|flow tests:" "$B/flows-x86.log"
-echo "--- flow tests (MIPS build under qemu-mipsel)"
-python3 "$HERE/test_flows.py" "$B/nzeus-bt-fake-mips" qemu-mipsel > "$B/flows-mips.log" 2>&1 || fail=1
-grep -E "FAIL|flow tests:" "$B/flows-mips.log"
+echo "--- flow tests ($NAME build under $QEMU)"
+python3 "$HERE/test_flows.py" "$B/nzeus-bt-fake-$TGT" $QEMU > "$B/flows-$TGT.log" 2>&1 || fail=1
+grep -E "FAIL|flow tests:" "$B/flows-$TGT.log"
 if test "${NZBT_MUTANTS:-}" = 1; then
     echo "--- C mutants"
     bash "$HERE/mutants.sh" || fail=1

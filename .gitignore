@@ -24,6 +24,8 @@ ports/r36s-hichip/upstream/*.tar.bz2
 ports/r36s-hichip/upstream/*.tar.gz
 __pycache__/
 apps/frontend-modern/mips/
+apps/frontend-modern/arm64/
+core/deck-modern/bt/nzeus-bt-arm64
 core/deck-modern/dropbearmulti
 
 # design-review notes (Impeccable)

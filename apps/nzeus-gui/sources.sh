@@ -4,7 +4,8 @@
 # UI_FILES:      the screens and built-in apps (the PC preview uses only these)
 # CONSOLE_FILES: the console glue around them (libretro core, USB mouse/keyboard)
 # hw.c + hw_modern.c: the console's hardware on the SD Debian (Linux 7.2)
-UI_FILES="theme.c settings.c icons.c font_mono24.c hw.c hw_modern.c app_settings.c nzlist.c app_python.c picture.c app_images.c bgjob.c wifi.c app_wifi.c audio.c app_media.c serial.c app_arduino.c obd.c app_car.c shot.c sha256.c keyvault.c vtwidget.c app_claude.c app_electronics.c elec_calc.c app_web.c procs.c app_taskmgr.c calc_eval.c app_calculator.c app_notes.c app_clock.c home.c display.c ui.c desktop.c sysinfo.c apps.c font_mono16.c
+# console_conf.c: per-console device names (/etc/nzeus/console.conf; none = HiChip defaults)
+UI_FILES="theme.c settings.c icons.c font_mono24.c hw.c hw_modern.c console_conf.c app_settings.c nzlist.c app_python.c picture.c app_images.c bgjob.c wifi.c app_wifi.c audio.c app_media.c serial.c app_arduino.c obd.c app_car.c shot.c sha256.c keyvault.c vtwidget.c app_claude.c app_electronics.c elec_calc.c app_web.c procs.c app_taskmgr.c calc_eval.c app_calculator.c app_notes.c app_clock.c home.c display.c ui.c desktop.c sysinfo.c apps.c font_mono16.c
           nzui.c fsops.c app_terminal.c terminal.c term_cmds.c process.c app_files.c
           app_editor.c editor.c highlight.c"
 # the Car app: the any-car scanner (carscan.c, Ford names in fordscan.c) + the PDF report maker.

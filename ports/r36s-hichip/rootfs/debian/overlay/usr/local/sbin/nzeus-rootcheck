@@ -49,6 +49,13 @@ esac
 test "$dev" = "$NZ_ROOT_DEV" || stay_ro "root is '$dev', expected $NZ_ROOT_DEV"
 test -b "$dev" || stay_ro "$dev is not a block device"
 
+# A console whose kernel does not mark these partitions read-only by itself
+# (sdroot.conf NZ_MAKE_READONLY, e.g. the RK3326 port) has them marked here
+# first. Unset (the HiChip console): nothing happens.
+for p in ${NZ_MAKE_READONLY:-}; do
+    blockdev --setro "$p" 2>/dev/null || stay_ro "could not make $p read-only"
+done
+
 # The stock FAT32 and the two header blocks must be read-only in the kernel
 # before anything on the card becomes writable.
 for p in $NZ_NEVER_WRITE; do

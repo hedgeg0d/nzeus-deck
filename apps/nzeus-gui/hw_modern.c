@@ -152,7 +152,11 @@ static int ctl_volume(int set, int value)
     v.id.iface = SNDRV_CTL_ELEM_IFACE_MIXER;
     snprintf((char *)v.id.name, sizeof v.id.name, "%s", VOLUME_CONTROL);
     if (set) {
-        v.value.integer.value[0] = value;
+        /* The same level for every channel: a mono control (the HiChip card)
+         * only reads the first, a stereo one (the RK817 codec) needs both -
+         * otherwise its right channel would be written as 0 = silent. */
+        for (size_t i = 0; i < sizeof v.value.integer.value / sizeof v.value.integer.value[0]; i++)
+            v.value.integer.value[i] = value;
         r = ioctl(fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &v);
     } else {
         r = ioctl(fd, SNDRV_CTL_IOCTL_ELEM_READ, &v);

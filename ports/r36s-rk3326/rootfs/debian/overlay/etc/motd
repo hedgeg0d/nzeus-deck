@@ -1,0 +1,23 @@
+
+ NZEUS SD Linux - Debian 12 "bookworm" on the R36S (Rockchip RK3326, Linux 7.2)
+
+ Where things are:
+   /            this system, on the SD card (partition "nzroot").
+                It becomes writable only after a file system check at start-up.
+   /data        your files (partition "nzdata"). Kept when the system is
+                rebuilt from the PC - put everything you care about here.
+   /mnt/stock   the boot files (kernel, device tree), READ-ONLY on purpose.
+                Never change that: a wrong file there stops the console starting.
+   /tmp         RAM, 32 MB. No big files there.
+
+ Useful commands:
+   nzeus-status            kernel, memory, battery, card, read-only/read-write, USB
+   poweroff                switch off cleanly
+   nzeus-deck start|stop   NZEUS Deck on the screen (auto-start: touch /data/nzeus/autostart-modern)
+   usbnet-up / usbnet-down network over the USB cable (ports/r36s-rk3326/usbnet)
+   apt update; apt install NAME     more programs (needs a network)
+
+ If "/" says READ-ONLY: the start-up check found a problem and did NOT force a
+ repair. Switch off and on once; if it stays read-only, put the card in a PC
+ and check the "nzroot" partition there.
+
