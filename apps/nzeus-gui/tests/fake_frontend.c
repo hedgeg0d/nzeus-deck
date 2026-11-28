@@ -54,6 +54,7 @@ const char *app_files_cwd(void);         /* app_files.c: the folder shown */
 const char *app_files_selected_name(void);
 const char *app_editor_path(void);       /* app_editor.c: the file open in the Editor */
 #include "nzui.h"
+#include "appstore.h"
 #include "settings.h"
 #include "theme.h"
 #include "wifi.h"
@@ -187,6 +188,23 @@ static long file_read(const char *path, char *buf, size_t n)
     long got = (long)fread(buf, 1, n, f);
     fclose(f);
     return got;
+}
+
+/* Is a small file exactly `text`? */
+static int file_is(const char *path, const char *text)
+{
+    char buf[4096];
+    long n = file_read(path, buf, sizeof buf - 1);
+    if (n < 0) return 0;
+    buf[n] = 0;
+    return !strcmp(buf, text);
+}
+
+/* Write `text` into a file (replacing what was there) */
+static void file_put(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "w");
+    if (f) { fputs(text, f); fclose(f); }
 }
 
 /* How many lines of a file start with `prefix` (the fake WhatsApp script's log) */
@@ -2449,6 +2467,137 @@ int main(int argc, char **argv)
             tap(14); frames(3);
             check(apps_focused() == NULL, "Update: B leaves");
             if (system("rm -f /tmp/fake_upd_fail /tmp/fake_upd_did") != 0) {}
+        }
+
+        /* App Store catalog (appstore.c): the list of programs (here the small test
+         * list tests/appstore_catalog.tsv: 30 programs, 3 Tested, 2 Python libraries),
+         * what the store installed (NZ_DIR/appstore/installed.txt, written by
+         * nzeus-apps.sh) and the Home pages' tiles (NZ_DIR/appstore/home.txt) */
+        {
+            char cat[600];
+            const char *bad = "/tmp/fake_appstore_bad.tsv";
+            const char *home = NZ_DIR "/appstore/home.txt";
+            int out[64], k;
+            snprintf(cat, sizeof cat, "%s/../appstore_catalog.tsv", pics);
+            unsetenv("NZ_APPSTORE_CATALOG");
+            check(!strcmp(as_catalog_path(), "/usr/local/lib/nzeus/appstore/catalog.tsv"),
+                  "App Store catalog: the console's list by default");
+            setenv("NZ_APPSTORE_CATALOG", cat, 1);
+            check(!strcmp(as_catalog_path(), cat), "App Store catalog: NZ_APPSTORE_CATALOG points to another list");
+            if (system("rm -rf " NZ_DIR "/appstore") != 0) {}
+            mkdir(NZ_DIR "/appstore", 0755);
+            file_put(NZ_DIR "/appstore/installed.txt", "2048\nhtop\npython3-yaml\n");
+            /* (glibc keeps every value setenv was ever given: give each one once
+             * before counting memory, so only appstore.c's memory is counted) */
+            setenv("NZ_APPSTORE_CATALOG", "/tmp/no_such_appstore_catalog.tsv", 1);
+            setenv("NZ_APPSTORE_CATALOG", bad, 1);
+            setenv("NZ_APPSTORE_CATALOG", cat, 1);
+            long heap0 = heap_used();
+
+            int n = as_load();
+            check(n == 30 && as_count() == 30, "App Store catalog: reads all 30 programs of the test list");
+            int inh = as_find("nethack-console"), iser = as_find("python3-serial");
+            const AsEntry *e = inh >= 0 ? as_get(inh) : NULL;
+            check(e && !strcmp(e->name, "nethack-console") && e->category == AS_CAT_GAMES && e->tested && !e->is_lib &&
+                  e->size_kb == 6100 && !strcmp(e->version, "3.6.6-3") && !strcmp(e->command, "nethack") &&
+                  !strcmp(e->keys, "A=space Y=q") && !strcmp(e->summary, "Dungeon exploration game (text version)"),
+                  "App Store catalog: every field of a row (with its button keys)");
+            e = iser >= 0 ? as_get(iser) : NULL;
+            check(e && e->is_lib && e->tested && e->category == AS_CAT_PYTHON && !strcmp(e->command, "serial") &&
+                  !strcmp(e->keys, "") && !strcmp(e->summary, "Pyserial - module encapsulating access for the port"),
+                  "App Store catalog: a Python library (the empty keys field is kept, not skipped)");
+            check(as_find("no-such-program") == -1 && as_find("") == -1 && as_get(30) == NULL && as_get(-1) == NULL,
+                  "App Store catalog: unknown names and numbers give nothing");
+
+            int every = 1;                                  /* the test list has 3+ programs in each */
+            for (int c = AS_CAT_GAMES; c < AS_CAT_COUNT; c++) {
+                k = as_list(c, out, 64);
+                if (k < 3) every = 0;
+                for (int j = 0; j < k; j++) if (as_get(out[j])->category != c) every = 0;
+            }
+            check(every, "App Store catalog: every category has its programs (media -> Sound & Video)");
+            k = as_list(AS_CAT_GAMES, out, 64);
+            check(k == 5 && !strcmp(as_get(out[0])->name, "nethack-console") && !strcmp(as_get(out[1])->name, "2048") &&
+                  !strcmp(as_get(out[2])->name, "bastet") && !strcmp(as_get(out[3])->name, "moon-buggy") &&
+                  !strcmp(as_get(out[4])->name, "ninvaders"),
+                  "App Store catalog: Games = the Tested game first, then A to Z");
+            k = as_list(AS_CAT_GAMES, out, 2);
+            check(k == 2 && !strcmp(as_get(out[0])->name, "nethack-console") && !strcmp(as_get(out[1])->name, "2048"),
+                  "App Store catalog: a short page gets the first ones in the same order");
+            k = as_list(AS_CAT_TESTED, out, 64);
+            check(k == 3 && !strcmp(as_get(out[0])->name, "htop") && !strcmp(as_get(out[1])->name, "nethack-console") &&
+                  !strcmp(as_get(out[2])->name, "python3-serial"),
+                  "App Store catalog: the Tested shelf = the 3 tested programs, A to Z");
+            k = as_list(AS_CAT_INSTALLED, out, 64);
+            check(k == 3 && !strcmp(as_get(out[0])->name, "htop") && !strcmp(as_get(out[1])->name, "2048") &&
+                  !strcmp(as_get(out[2])->name, "python3-yaml") && as_get(as_find("2048"))->installed && !as_get(inh)->installed,
+                  "App Store catalog: Installed = exactly the names in installed.txt (Tested first)");
+            k = as_search("SERIAL", out, 64);
+            check(k == 2 && !strcmp(as_get(out[0])->name, "python3-serial") && !strcmp(as_get(out[1])->name, "minicom"),
+                  "App Store catalog: search, any case: a name match first, then a match in a summary");
+            check(as_search("", out, 64) == 0 && as_search("zzzz", out, 64) == 0 && as_search("game", out, 1) == 1,
+                  "App Store catalog: search with nothing typed or no match finds nothing; a short page stops early");
+            check(!strcmp(as_category_name(AS_CAT_INSTALLED), "Installed") &&
+                  !strcmp(as_category_name(AS_CAT_TESTED), "\xe2\x98\x85 Tested") &&
+                  !strcmp(as_category_name(AS_CAT_GAMES), "Games") &&
+                  !strcmp(as_category_name(AS_CAT_SOUND), "Sound & Video") &&
+                  !strcmp(as_category_name(AS_CAT_COUNT), ""),
+                  "App Store catalog: category names for the screen");
+
+            as_set_installed_from_status("INSTALLED 2048\n");
+            int marked = 0;
+            for (int j = 0; j < as_count(); j++) marked += as_get(j)->installed;
+            check(marked == 1 && as_get(as_find("2048"))->installed, "App Store catalog: the helper's status marks only 2048 installed");
+            as_set_installed_from_status("BROKEN\nINSTALLED htop\nINSTALLED not-in-the-list\nINSTALLEDtmux\n");
+            marked = 0;
+            for (int j = 0; j < as_count(); j++) marked += as_get(j)->installed;
+            check(marked == 1 && as_get(as_find("htop"))->installed, "App Store catalog: other status lines are ignored");
+
+            /* the Home pages: home.txt keeps only programs still installed (installed.txt) */
+            file_put(home, "htop\nmc\npython3-yaml\nhtop\n");
+            n = as_home_load();
+            check(n == 1 && as_home_count() == 1 && !strcmp(as_home_name(0), "htop") && as_home_name(1) == NULL &&
+                  file_is(home, "htop\n"),
+                  "App Store Home: a program no longer installed (and a library, a repeat) is dropped from home.txt");
+            as_home_add("2048");
+            check(as_home_count() == 2 && as_home_has("2048") && file_is(home, "htop\n2048\n"),
+                  "App Store Home: add 2048 -> saved at the end of home.txt");
+            as_home_add("python3-serial");
+            as_home_add("2048");
+            as_home_add("no-such-program");
+            check(as_home_count() == 2 && !as_home_has("python3-serial") && file_is(home, "htop\n2048\n"),
+                  "App Store Home: a library, a repeat and an unknown name are not added");
+            as_home_remove("htop");
+            check(as_home_count() == 1 && !as_home_has("htop") && as_home_has("2048") && file_is(home, "2048\n"),
+                  "App Store Home: remove -> gone from home.txt");
+            check(as_home_load() == 1 && !strcmp(as_home_name(0), "2048"), "App Store Home: read back the same");
+
+            /* missing or damaged lists: -1, nothing kept, no crash */
+            as_load();                                      /* (a second load replaces the first) */
+            setenv("NZ_APPSTORE_CATALOG", "/tmp/no_such_appstore_catalog.tsv", 1);
+            check(as_load() == -1 && as_count() == 0 && as_get(0) == NULL, "App Store catalog: a missing list -> -1");
+            file_put(bad, "#some other list 1\n2048\tgames\tprog\tT\t180\t0.20\t2048\t\tSlide tiles\n");
+            setenv("NZ_APPSTORE_CATALOG", bad, 1);
+            check(as_load() == -1 && as_count() == 0, "App Store catalog: a wrong first line -> -1");
+            file_put(bad, "#nzeus-appstore 1 built=2026-11-28 debian=12.15\n"
+                          "2048\tgames\tprog\tT\t180\t0.20\t2048\t\tSlide tiles\n"
+                          "bastet\tgames\tprog\tS\t240\t0.43\n");
+            check(as_load() == -1 && as_count() == 0 && as_search("2048", out, 64) == 0,
+                  "App Store catalog: a row with too few columns -> -1 (no half list)");
+            file_put(bad, "#nzeus-appstore 1 built=2026-11-28 debian=12.15\n"
+                          "2048\tgames\tprog\tT\t180\t0.20\t2048\t\tSlide tiles\textra\n");
+            check(as_load() == -1, "App Store catalog: a row with too many columns -> -1");
+            file_put(bad, "#nzeus-appstore 1 built=2026-11-28 debian=12.15\n");
+            check(as_load() == 0 && as_list(AS_CAT_GAMES, out, 64) == 0, "App Store catalog: an empty list is not damaged (0 programs)");
+            file_put(bad, "");
+            check(as_load() == -1, "App Store catalog: an empty file -> -1");
+            as_free();
+            check(as_count() == 0 && as_list(AS_CAT_GAMES, out, 64) == 0 && as_find("2048") == -1,
+                  "App Store catalog: freed");
+            check(heap_used() == heap0, "App Store catalog: no memory left behind after loads, searches and frees");
+            unsetenv("NZ_APPSTORE_CATALOG");
+            unlink(bad);
+            if (system("rm -rf " NZ_DIR "/appstore") != 0) {}
         }
         #undef WAIT_FOR
     }

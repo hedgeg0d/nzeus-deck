@@ -1,0 +1,354 @@
+/* appstore.c - the App Store's list of programs and the Home pages' tiles.
+ * (What the files look like: see appstore.h.)
+ *
+ * The list is read in one go: the whole file goes into one block of memory
+ * (about 1 MB for 10,000 programs), the tabs and line ends in it become end
+ * marks ('\0'), and each entry's texts point into that block. One malloc for
+ * the text, one for the entries, both freed by as_free(). */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include <sys/stat.h>
+#include "appstore.h"
+#include "settings.h"
+
+#define CONSOLE_CATALOG "/usr/local/lib/nzeus/appstore/catalog.tsv"
+#define APPSTORE_DIR    NZ_DIR "/appstore"
+#define INSTALLED_FILE  APPSTORE_DIR "/installed.txt"   /* written by nzeus-apps.sh */
+#define HOME_FILE       APPSTORE_DIR "/home.txt"        /* the Home pages' program tiles */
+#define MAX_FILE        (16 * 1024 * 1024)              /* a bigger "list" is not ours */
+#define FIELDS          9                               /* columns in a catalog row */
+
+static char *text;          /* the whole file (fields are cut out of it) */
+static AsEntry *entries;
+static int count;
+
+/* ---------------------------------------------------------------- reading */
+
+const char *as_catalog_path(void)
+{
+    const char *p = getenv("NZ_APPSTORE_CATALOG");
+    return p && *p ? p : CONSOLE_CATALOG;
+}
+
+void as_free(void)
+{
+    free(text);
+    free(entries);
+    text = NULL;
+    entries = NULL;
+    count = 0;
+}
+
+/* the category key in the file -> AS_CAT_... (anything unknown goes to Tools) */
+static int category_of(const char *key)
+{
+    static const char *keys[] = { "games", "tools", "internet", "programming", "python",
+                                  "electronics", "science", "media" };
+    for (int i = 0; i < 8; i++) if (!strcmp(key, keys[i])) return AS_CAT_GAMES + i;
+    return AS_CAT_TOOLS;
+}
+
+/* a whole small text file into a new block (with an end mark); NULL = can't */
+static char *read_file(const char *path, long *size)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    char *buf = NULL;
+    long n = -1;
+    if (fseek(f, 0, SEEK_END) == 0) n = ftell(f);
+    if (n >= 0 && n <= MAX_FILE && fseek(f, 0, SEEK_SET) == 0) {
+        buf = malloc(n + 1);
+        if (buf && (long)fread(buf, 1, n, f) != n) { free(buf); buf = NULL; }
+    }
+    fclose(f);
+    if (!buf) return NULL;
+    buf[n] = '\0';
+    if (size) *size = n;
+    return buf;
+}
+
+/* cut one line into its 9 fields (writes '\0' over the tabs); 0 = wrong count */
+static int split_row(char *line, char *field[FIELDS])
+{
+    int n = 0;
+    field[n++] = line;
+    for (char *p = line; *p; p++) {
+        if (*p != '\t') continue;
+        if (n == FIELDS) return 0;              /* too many columns */
+        *p = '\0';
+        field[n++] = p + 1;
+    }
+    return n == FIELDS;
+}
+
+/* mark the programs named in installed.txt (one name per line) */
+static void read_installed(void)
+{
+    FILE *f = fopen(INSTALLED_FILE, "r");
+    if (!f) return;                             /* nothing installed from the store yet */
+    char line[256];
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        int i = as_find(line);
+        if (i >= 0) entries[i].installed = 1;
+    }
+    fclose(f);
+}
+
+int as_load(void)
+{
+    as_free();
+    long size = 0;
+    text = read_file(as_catalog_path(), &size);
+    if (!text) return -1;
+    /* the first line must say what this is */
+    if (strncmp(text, "#nzeus-appstore 1", 17) || !strchr(" \r\n", text[17])) {   /* (or "...1" = end of file) */
+        as_free();
+        return -1;
+    }
+    /* one entry per line at most */
+    int lines = 1;
+    for (long i = 0; i < size; i++) if (text[i] == '\n') lines++;
+    entries = calloc(lines, sizeof *entries);
+    if (!entries) { as_free(); return -1; }
+
+    char *line = strchr(text, '\n');            /* (skip the first line) */
+    while (line) {
+        line++;
+        char *next = strchr(line, '\n');
+        if (next) *next = '\0';
+        size_t len = strlen(line);
+        if (len && line[len - 1] == '\r') line[--len] = '\0';   /* (Windows line ends) */
+        if (len) {
+            char *f[FIELDS];
+            if (!split_row(line, f) || !f[0][0]) { as_free(); return -1; }   /* damaged: no half list */
+            AsEntry *e = &entries[count++];
+            e->name = f[0];
+            e->category = category_of(f[1]);
+            e->is_lib = !strcmp(f[2], "lib");
+            e->tested = !strcmp(f[3], "T");
+            e->size_kb = atoi(f[4]);
+            if (e->size_kb < 0) e->size_kb = 0;
+            e->version = f[5];
+            e->command = f[6];
+            e->keys = f[7];
+            e->summary = f[8];
+        }
+        line = next;
+    }
+    read_installed();
+    return count;
+}
+
+int as_count(void) { return count; }
+
+const AsEntry *as_get(int i)
+{
+    return i >= 0 && i < count ? &entries[i] : NULL;
+}
+
+int as_find(const char *name)
+{
+    if (!name || !*name) return -1;
+    for (int i = 0; i < count; i++) if (!strcmp(entries[i].name, name)) return i;
+    return -1;
+}
+
+/* ---------------------------------------------------------------- lists */
+
+/* one program found, with how it sorts: a lower rank comes first, then A to Z */
+typedef struct { int index, rank; } Hit;
+
+static int by_rank_then_name(const void *a, const void *b)
+{
+    const Hit *x = a, *y = b;
+    if (x->rank != y->rank) return x->rank - y->rank;
+    return strcmp(entries[x->index].name, entries[y->index].name);
+}
+
+/* sort the hits, copy the first `max` into out; returns how many */
+static int sorted_out(Hit *hits, int n, int *out, int max)
+{
+    qsort(hits, n, sizeof *hits, by_rank_then_name);
+    if (n > max) n = max;
+    for (int i = 0; i < n; i++) out[i] = hits[i].index;
+    return n;
+}
+
+int as_list(int category, int *out, int max)
+{
+    if (!count || !out || max <= 0) return 0;
+    Hit *hits = malloc(count * sizeof *hits);
+    if (!hits) return 0;
+    int n = 0;
+    for (int i = 0; i < count; i++) {
+        const AsEntry *e = &entries[i];
+        int in = category == AS_CAT_INSTALLED ? e->installed :
+                 category == AS_CAT_TESTED    ? e->tested    : e->category == category;
+        if (in) { hits[n].index = i; hits[n].rank = e->tested ? 0 : 1; n++; }   /* Tested first */
+    }
+    n = sorted_out(hits, n, out, max);
+    free(hits);
+    return n;
+}
+
+/* does `hay` contain `needle`, big or small letters alike? */
+static int contains_any_case(const char *hay, const char *needle)
+{
+    size_t n = strlen(needle);
+    for (; *hay; hay++) {
+        size_t k = 0;
+        while (k < n && hay[k] && tolower((unsigned char)hay[k]) == tolower((unsigned char)needle[k])) k++;
+        if (k == n) return 1;
+    }
+    return 0;
+}
+
+int as_search(const char *find, int *out, int max)
+{
+    if (!count || !find || !*find || !out || max <= 0) return 0;
+    Hit *hits = malloc(count * sizeof *hits);
+    if (!hits) return 0;
+    int n = 0;
+    for (int i = 0; i < count; i++) {
+        const AsEntry *e = &entries[i];
+        int rank;
+        if (contains_any_case(e->name, find)) rank = 0;            /* the name matches: first */
+        else if (contains_any_case(e->summary, find)) rank = 2;    /* only the summary: after */
+        else continue;
+        if (!e->tested) rank++;                                    /* Tested first in each */
+        hits[n].index = i; hits[n].rank = rank; n++;
+    }
+    n = sorted_out(hits, n, out, max);
+    free(hits);
+    return n;
+}
+
+const char *as_category_name(int category)
+{
+    static const char *names[AS_CAT_COUNT] = {
+        "Installed", "\xe2\x98\x85 Tested",        /* (a star, U+2605) */
+        "Games", "Tools", "Internet", "Programming", "Python",
+        "Electronics & Radio", "Science & Math", "Sound & Video" };
+    return category >= 0 && category < AS_CAT_COUNT ? names[category] : "";
+}
+
+void as_set_installed_from_status(const char *status_lines)
+{
+    for (int i = 0; i < count; i++) entries[i].installed = 0;
+    const char *p = status_lines;
+    while (p && *p) {
+        size_t len = strcspn(p, "\r\n");
+        if (len > 10 && len < 256 && !strncmp(p, "INSTALLED ", 10)) {
+            char name[256];
+            memcpy(name, p + 10, len - 10);
+            name[len - 10] = '\0';
+            int i = as_find(name);
+            if (i >= 0) entries[i].installed = 1;
+        }
+        p += len;
+        while (*p == '\r' || *p == '\n') p++;
+    }
+}
+
+/* ---------------------------------------------------------------- Home pages */
+
+#define HOME_MAX  512                 /* program tiles at most (about 40 pages) */
+#define HOME_NAME_LEN 96                  /* longest program name kept */
+
+static char home[HOME_MAX][HOME_NAME_LEN];
+static int home_n;
+
+/* is `name` a line of installed.txt? */
+static int installed_on_card(const char *name)
+{
+    FILE *f = fopen(INSTALLED_FILE, "r");
+    if (!f) return 0;
+    char line[256];
+    int found = 0;
+    while (!found && fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        found = !strcmp(line, name);
+    }
+    fclose(f);
+    return found;
+}
+
+/* a Python library in the loaded list? (they get no tile) */
+static int is_library(const char *name)
+{
+    const AsEntry *e = as_get(as_find(name));
+    return e && e->is_lib;
+}
+
+/* write home.txt again (temp file + rename: never half-written) */
+static void home_save(void)
+{
+    mkdir(APPSTORE_DIR, 0755);
+    FILE *f = fopen(HOME_FILE ".new", "w");
+    if (!f) return;
+    for (int i = 0; i < home_n; i++) fprintf(f, "%s\n", home[i]);
+    if (fclose(f) == 0) rename(HOME_FILE ".new", HOME_FILE);
+    else remove(HOME_FILE ".new");
+}
+
+int as_home_load(void)
+{
+    home_n = 0;
+    FILE *f = fopen(HOME_FILE, "r");
+    if (!f) return 0;
+    char line[256];
+    int dropped = 0;
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if (!line[0]) continue;
+        /* keep a name only if it is still installed, not a library, not twice */
+        if (strlen(line) >= HOME_NAME_LEN || home_n >= HOME_MAX || as_home_has(line) ||
+            !installed_on_card(line) || is_library(line)) {
+            dropped = 1;
+            continue;
+        }
+        strcpy(home[home_n++], line);
+    }
+    fclose(f);
+    if (dropped) home_save();
+    return home_n;
+}
+
+int as_home_count(void) { return home_n; }
+
+const char *as_home_name(int i)
+{
+    return i >= 0 && i < home_n ? home[i] : NULL;
+}
+
+int as_home_has(const char *name)
+{
+    if (!name) return 0;
+    for (int i = 0; i < home_n; i++) if (!strcmp(home[i], name)) return 1;
+    return 0;
+}
+
+void as_home_add(const char *name)
+{
+    const AsEntry *e = as_get(as_find(name));
+    /* only programs from the list, never a library, never twice */
+    if (!e || e->is_lib || as_home_has(name) || strlen(name) >= HOME_NAME_LEN || home_n >= HOME_MAX) return;
+    strcpy(home[home_n++], name);
+    home_save();
+}
+
+void as_home_remove(const char *name)
+{
+    if (!name) return;
+    for (int i = 0; i < home_n; i++) {
+        if (strcmp(home[i], name)) continue;
+        /* move the ones after it up by one */
+        memmove(home[i], home[i + 1], (size_t)(home_n - i - 1) * HOME_NAME_LEN);
+        home_n--;
+        home_save();
+        return;
+    }
+}

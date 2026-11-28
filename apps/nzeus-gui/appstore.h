@@ -1,0 +1,46 @@
+#ifndef NZEUS_APPSTORE_H
+#define NZEUS_APPSTORE_H
+
+/* The App Store's list of programs (catalog.tsv) and the Home pages' list of
+ * program tiles (home.txt).
+ *
+ * catalog.tsv (made on the PC by tools/appstore/build_catalog.py, on the
+ * console in /usr/local/lib/nzeus/appstore/): a first line
+ *     #nzeus-appstore 1 built=YYYY-MM-DD debian=12.15
+ * then one program per line, 9 fields split by tabs:
+ *     name category kind label size_kb version command keys summary
+ * (keys is often empty: two tabs in a row). The whole file is read into one
+ * block of memory; the entries point into it. Freed by as_free().
+ *
+ * Which programs the store installed: NZ_DIR/appstore/installed.txt (one name
+ * per line, written by core/deck-modern/nzeus-apps.sh). */
+
+/* the store's categories, in the order of the list on screen */
+enum { AS_CAT_INSTALLED, AS_CAT_TESTED, AS_CAT_GAMES, AS_CAT_TOOLS, AS_CAT_INTERNET,
+       AS_CAT_PROGRAMMING, AS_CAT_PYTHON, AS_CAT_ELECTRONICS, AS_CAT_SCIENCE,
+       AS_CAT_SOUND, AS_CAT_COUNT };
+
+typedef struct {
+    const char *name, *summary, *version, *command, *keys;   /* keys: "" or "A=space Y=q" */
+    int category, is_lib, tested, size_kb, installed;
+} AsEntry;
+
+const char *as_catalog_path(void);   /* NZ_APPSTORE_CATALOG env, else the console path */
+int  as_load(void);                  /* reads catalog + NZ_DIR/appstore/installed.txt; count, -1 = missing/damaged */
+void as_free(void);
+int  as_count(void);
+const AsEntry *as_get(int i);
+int  as_find(const char *name);                       /* index or -1 */
+int  as_list(int category, int *out, int max);         /* Tested first, then A-Z; returns n */
+int  as_search(const char *text, int *out, int max);   /* name or summary, any case */
+const char *as_category_name(int category);            /* "Installed", "★ Tested", "Games", ... */
+void as_set_installed_from_status(const char *status_lines);  /* the helper's `status` answer */
+/* Home pages (home.txt) */
+int  as_home_load(void);                  /* drops names no longer installed; returns count */
+int  as_home_count(void);
+const char *as_home_name(int i);
+void as_home_add(const char *name);       /* appends, saves; libraries are ignored */
+void as_home_remove(const char *name);    /* saves */
+int  as_home_has(const char *name);
+
+#endif

@@ -38,6 +38,8 @@ UI_FILES="$UI_FILES wifiinfo.c"
 UI_FILES="$UI_FILES btinfo.c app_btscan.c"
 # Update NZEUS over Wi-Fi (Tools list): the screen; the work is core/deck-modern/nzeus-update.sh
 UI_FILES="$UI_FILES app_update.c"
+# the App Store's list of programs (catalog.tsv) and the Home pages' tiles (home.txt)
+UI_FILES="$UI_FILES appstore.c"
 # Files' PDF reader: Poppler renders one bounded page outside the GUI.
 UI_FILES="$UI_FILES pdfreader.c"
 UI_FILES="$UI_FILES carsupport.c"

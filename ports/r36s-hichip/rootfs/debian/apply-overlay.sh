@@ -21,6 +21,9 @@
 #                                    -> /usr/local/lib/nzeus/python-examples/ (the Python app's examples)
 #   emoji pack (tools/make_emoji.py) -> /usr/local/lib/nzeus/emoji/ (skipped with a warning if
 #                                       not made; nzeus-deck links NZ_DIR/emoji to it)
+#   ../../../../core/deck-modern/appstore/catalog.tsv (debian only; required)
+#                                    -> /usr/local/lib/nzeus/appstore/catalog.tsv (the App Store's
+#                                       list) + image-packages.txt (from ROOT's dpkg list)
 #   nzeus-modern (static)            -> /usr/local/bin/nzeus-modern
 #   /etc/nzeus-rootfs-release        (the RAM system checks NZEUS_ROOTFS_LAYOUT=1)
 #   NZ_AUTHORIZED_KEYS=FILE          -> /root/.ssh/authorized_keys (public keys only;
@@ -32,7 +35,8 @@
 #
 # Environment: NZ_MODERN_BIN (default apps/frontend-modern/mips/nzeus-modern, else
 # the cloud test build nzeus-modern-cloud with a warning), NZ_AUTHORIZED_KEYS,
-# NZ_EMOJI_DIR (default core/deck-modern/build/emoji, made by tools/make_emoji.py).
+# NZ_EMOJI_DIR (default core/deck-modern/build/emoji, made by tools/make_emoji.py),
+# NZ_CATALOG (default core/deck-modern/appstore/catalog.tsv).
 # POSIX sh (dash). Exit 1 on any problem.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -205,6 +209,31 @@ elif test -n "${NZ_AUTHORIZED_KEYS:-}"; then
     echo "apply-overlay: $(grep -c -E '^(ssh-|ecdsa-)' "$k") SSH public key(s) installed for root"
 else
     echo "apply-overlay: no NZ_AUTHORIZED_KEYS: SSH stays off until /root/.ssh/authorized_keys exists"
+fi
+
+# The App Store (Debian only: it installs with apt). Its list of programs is
+# made on the PC by tools/appstore/build_catalog.py; an image without it would
+# show an empty store, so it is required. image-packages.txt = the packages
+# already in this image (bare names, one per line): nzeus-apps.sh never
+# removes those.
+if test "$FLAVOUR" = debian; then
+    CAT=${NZ_CATALOG:-$DMDIR/appstore/catalog.tsv}
+    test -f "$CAT" || die "no App Store list $CAT (make it with tools/appstore/build_catalog.py)"
+    head -n 1 "$CAT" | grep -q '^#nzeus-appstore 1 ' || die "$CAT is not an App Store list (wrong first line)"
+    AS=$ROOT/usr/local/lib/nzeus/appstore
+    put "$CAT" "$AS/catalog.tsv" 644
+    ST=$ROOT/var/lib/dpkg/status
+    test -s "$ST" || die "no Debian package list $ST (the packages must be installed first)"
+    # one name per "install ok installed" entry (dpkg's list is blocks of lines,
+    # a blank line between packages)
+    awk '/^Package: / { p = $2 }
+         /^Status: /  { s = $0 }
+         /^$/         { if (p != "" && s == "Status: install ok installed") print p; p = ""; s = "" }
+         END          { if (p != "" && s == "Status: install ok installed") print p }' "$ST" |
+        LC_ALL=C sort -u > "$AS/image-packages.txt"
+    test -s "$AS/image-packages.txt" || die "no installed packages found in $ST"
+    chmod 644 "$AS/image-packages.txt"
+    echo "apply-overlay: App Store: $(($(wc -l < "$CAT") - 1)) programs listed, $(wc -l < "$AS/image-packages.txt") packages in the image"
 fi
 
 # identity file checked by the RAM system before switch_root (PLAN.md "Boot flow")

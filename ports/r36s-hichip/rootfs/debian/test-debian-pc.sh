@@ -324,7 +324,12 @@ printf 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKeyForTheTestOnlyxxxxxxxxxxxxxx
 EMO=$T/emoji-pack; mkdir -p "$EMO"
 printf '\005\100\000\002ab\rcd' > "$EMO/1f600.bin"; printf 'xyz' > "$EMO/2764.bin"
 printf '2764\n1f600\n' > "$EMO/index.txt"; echo 'Twemoji CC-BY 4.0 (test)' > "$EMO/LICENSE.txt"; echo junk > "$EMO/notes.tmp"
-out=$(NZ_AUTHORIZED_KEYS=$T/test.pub NZ_EMOJI_DIR=$EMO sh "$HERE/apply-overlay.sh" "$R" debian 2>&1); rc=$?
+# the App Store: the GUI tests' small list, and a small dpkg list (one package
+# removed again: it must not count as part of the image)
+CATF=$REPO/apps/nzeus-gui/tests/appstore_catalog.tsv
+mkdir -p "$R/var/lib/dpkg"
+printf 'Package: bash\nStatus: install ok installed\nVersion: 5.2\n\nPackage: nano\nStatus: deinstall ok config-files\n\nPackage: python3\nStatus: install ok installed\n' > "$R/var/lib/dpkg/status"
+out=$(NZ_AUTHORIZED_KEYS=$T/test.pub NZ_EMOJI_DIR=$EMO NZ_CATALOG=$CATF sh "$HERE/apply-overlay.sh" "$R" debian 2>&1); rc=$?
 echo "$out" | sed 's/^/    /'
 ok "apply-overlay debian: rc 0" "test $rc = 0"
 DB=$R/usr/local/lib/nzeus/deck-bin
@@ -342,6 +347,14 @@ ok "Python examples: all $n_src in /usr/local/lib/nzeus/python-examples, mode 64
 EI=$R/usr/local/lib/nzeus/emoji
 ok "emoji: pictures + index + licence copied byte for byte (a CR byte too), mode 644, nothing else" \
     "cmp -s '$EMO/1f600.bin' '$EI/1f600.bin' && cmp -s '$EMO/2764.bin' '$EI/2764.bin' && cmp -s '$EMO/index.txt' '$EI/index.txt' && test -f '$EI/LICENSE.txt' && ! test -e '$EI/notes.tmp' && test \$(stat -c %a '$EI/1f600.bin') = 644 && test \$(ls '$EI' | wc -l) = 4"
+AS=$R/usr/local/lib/nzeus/appstore
+ok "App Store: the list is in /usr/local/lib/nzeus/appstore, unchanged, mode 644" \
+    "cmp -s '$CATF' '$AS/catalog.tsv' && test \$(stat -c %a '$AS/catalog.tsv') = 644"
+ok "App Store: image-packages.txt = the installed packages only, one bare name per line" \
+    "test \"\$(cat '$AS/image-packages.txt')\" = \"\$(printf 'bash\npython3')\" && test \$(stat -c %a '$AS/image-packages.txt') = 644"
+mkdir -p "$T/root-nocat/var/lib/dpkg" && cp "$R/var/lib/dpkg/status" "$T/root-nocat/var/lib/dpkg/"
+out=$(NZ_CATALOG=$T/no-such-catalog.tsv sh "$HERE/apply-overlay.sh" "$T/root-nocat" debian 2>&1); rc=$?
+ok "apply-overlay: no App Store list -> refused" "test $rc != 0 && echo '$out' | grep -q 'no App Store list'"
 ok "nzeus-deck: links NZ_DIR/emoji to the system's pack only when there is none" "grep -q 'test -d /usr/local/lib/nzeus/emoji && ! test -e /data/nzeus/deck/nzeus/emoji' '$OVL/usr/local/bin/nzeus-deck'"
 ok "nzeus-deck: no read-only card link for the Deck (NZ_SDCARD) any more" "! grep -q NZ_SDCARD '$OVL/usr/local/bin/nzeus-deck'"
 for f in etc/inittab etc/fstab etc/init.d/nzeus-rootfs usr/local/sbin/nzeus-rootcheck usr/local/sbin/nzeus-usb-shell \

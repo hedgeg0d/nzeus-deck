@@ -25,6 +25,8 @@ refuses anything else):
                              deck-bin/nzeus-bt.bin = core/deck-modern/bt/nzeus-bt-mipsel
     python-examples/NAME.py  core/deck-modern/python-examples/*.py
     emoji/NAME               core/deck-modern/build/emoji/ (only with --emoji)
+    appstore/catalog.tsv     core/deck-modern/appstore/catalog.tsv (the App Store's
+                             list, tools/appstore/build_catalog.py; left out if not made)
 The same files the system image gets (ports/r36s-hichip/rootfs/debian/apply-overlay.sh).
 """
 import argparse, datetime, functools, hashlib, hmac, http.server, os, secrets, shutil, socket, subprocess, sys
@@ -107,6 +109,16 @@ def deck_files(emoji=False):
         if not plain_name(name):
             sys.exit(f"invalid Python example name: {name}")
         files.append(("python-examples/" + name, os.path.join(pyex, name)))
+    # the App Store's list of programs (made by tools/appstore/build_catalog.py);
+    # without it the update leaves the console's own list as it is
+    catalog = os.path.join(DECK_MODERN, "appstore", "catalog.tsv")
+    if os.path.isfile(catalog):
+        with open(catalog, "rb") as f:
+            if not f.readline().startswith(b"#nzeus-appstore 1 "):
+                sys.exit(f"{catalog} is not an App Store list (no '#nzeus-appstore 1' first line)")
+        files.append(("appstore/catalog.tsv", catalog))
+    else:
+        print(f"note: no App Store list ({catalog}): the console keeps the one it has")
     # the emoji pictures (about 1400 small files): only when asked for
     if emoji:
         em = EMOJI_DIR or os.path.join(DECK_MODERN, "build", "emoji")
