@@ -316,7 +316,9 @@ in_copy() {
     cat "$WD/in.out"
     return $r
 }
-APT_OPTS=(-y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
+# --no-remove: the console's helper never lets an install remove anything,
+# so a package that only installs by removing another must fail here too
+APT_OPTS=(-y --no-remove -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
           -o Dpkg::Options::=--force-unsafe-io -o Acquire::Retries=3)
 
 # ------------------------------------------------------------ one package

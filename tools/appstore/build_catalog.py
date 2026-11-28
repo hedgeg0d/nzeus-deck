@@ -9,8 +9,12 @@ DIR holds Packages.xz, Contents-mipsel.gz and Contents-all.gz (bookworm main, mi
 
 This file does the FILTER part: which Debian packages could run on the Deck.
   1. keep programs (a command in a bin folder) and Python libraries (python3-*)
-  2. drop what needs a desktop screen, systemd/udev/dbus, a background service,
-     missing dependencies, or something very heavy
+  2. drop what is already part of the system image, what would take over
+     starting or switching off the console (halt, reboot, init ...), what needs a
+     desktop screen, systemd/udev/dbus, a background service, missing
+     dependencies or something very heavy, and what can only be installed by
+     removing a part of the system image (Conflicts / Breaks): the console never
+     lets an install remove anything
   3. write one tab-separated line per package
 """
 import argparse
@@ -71,6 +75,11 @@ HEAVY = {"default-jre-headless", "openjdk-17-jre-headless", "nodejs",
          "mono-runtime", "ghc", "gnat", "julia", "mariadb-server-core",
          "postgresql-15", "erlang-base", "r-base-core", "texlive-base"}
 MAX_TOTAL_KB = 300 * 1024  # 300 MB with everything it pulls in
+
+# Commands that start, stop or switch off the whole system. A package that brings
+# one of these (runit-init, finit-sysv, molly-guard ...) would replace the
+# console's own; the store never offers it.
+SYSTEM_COMMANDS = {"halt", "reboot", "poweroff", "shutdown", "init", "telinit"}
 
 # Package names that are not programs people open.
 NOT_APPS = re.compile(r"(^lib|-dev$|-doc$|-dbg$|-dbgsym$|^fonts-|-data$|-common$)")
@@ -140,9 +149,10 @@ def load_contents(paths):
     return dict(out)
 
 
-def load_image_packages(path):
-    """Package names already installed in the NZEUS system image (from its manifest)."""
-    names = set()
+def load_image_versions(path):
+    """{package name: version} for the packages already installed in the NZEUS
+    system image (from its manifest: "  name version arch size")."""
+    versions = {}
     in_list = False
     with open(path, "r", encoding="utf-8", errors="replace") as f:
         for line in f:
@@ -151,10 +161,16 @@ def load_image_packages(path):
                 continue
             if in_list:
                 if line.startswith("  ") and line.strip():
-                    names.add(line.split()[0])
+                    cols = line.split()
+                    versions[cols[0]] = cols[1] if len(cols) > 1 else ""
                 elif line.strip() == "":
                     break
-    return names
+    return versions
+
+
+def load_image_packages(path):
+    """Package names already installed in the NZEUS system image (from its manifest)."""
+    return set(load_image_versions(path))
 
 
 def load_tested(path):
@@ -172,6 +188,87 @@ def load_tested(path):
             tested[cols[0]] = {"command": cols[1], "keys": cols[2],
                                "description": cols[3], "date": cols[4]}
     return tested
+
+
+# ---------------------------------------------------------------- versions
+
+def _order(c):
+    """dpkg's sort order of one character of a version ("" = the end)."""
+    if c == "" or c.isdigit():
+        return 0
+    if c.isalpha():
+        return ord(c)
+    if c == "~":
+        return -1  # "~" sorts before everything, even the end: 1.0~rc1 < 1.0
+    return ord(c) + 256
+
+
+def _compare_part(a, b):
+    """Compare two version parts the way dpkg does (letters, then numbers, in turns)."""
+    i = j = 0
+    while i < len(a) or j < len(b):
+        # the non-digit run
+        while (i < len(a) and not a[i].isdigit()) or (j < len(b) and not b[j].isdigit()):
+            ac = _order(a[i] if i < len(a) else "")
+            bc = _order(b[j] if j < len(b) else "")
+            if ac != bc:
+                return ac - bc
+            i += 1
+            j += 1
+        # the number run (as numbers: 10 > 9)
+        while i < len(a) and a[i] == "0":
+            i += 1
+        while j < len(b) and b[j] == "0":
+            j += 1
+        first_diff = 0
+        while i < len(a) and a[i].isdigit() and j < len(b) and b[j].isdigit():
+            if not first_diff:
+                first_diff = ord(a[i]) - ord(b[j])
+            i += 1
+            j += 1
+        if i < len(a) and a[i].isdigit():
+            return 1
+        if j < len(b) and b[j].isdigit():
+            return -1
+        if first_diff:
+            return first_diff
+    return 0
+
+
+def compare_versions(a, b):
+    """Below 0 if version a is older than b, 0 if the same, above 0 if newer."""
+    def split(v):
+        epoch, _, rest = v.rpartition(":") if ":" in v else ("0", "", v)
+        upstream, _, revision = rest.rpartition("-") if "-" in rest else (rest, "", "")
+        return int(epoch or 0), upstream, revision
+    ea, ua, ra = split(a)
+    eb, ub, rb = split(b)
+    if ea != eb:
+        return ea - eb
+    return _compare_part(ua, ub) or _compare_part(ra, rb)
+
+
+def version_matches(version, op, wanted):
+    """Does `version` satisfy "(op wanted)", e.g. ("1.2", "<<", "2.0") -> True."""
+    c = compare_versions(version, wanted)
+    return {"<<": c < 0, "<": c <= 0, "<=": c <= 0, "=": c == 0,
+            ">=": c >= 0, ">": c >= 0, ">>": c > 0}.get(op, True)
+
+
+def relations(p, *fields):
+    """[(name, op, version)] from relation fields such as Conflicts: "a, b (<< 2.0)".
+    op and version are "" when no version is given."""
+    out = []
+    for field in fields:
+        for clause in p.get(field, "").split(","):
+            for alt in clause.split("|"):
+                alt = alt.strip()
+                if not alt:
+                    continue
+                name = re.split(r"[ (:\[]", alt)[0]
+                m = re.search(r"\(\s*(<<|<=|=|>=|>>|<|>)\s*([^)\s]+)\s*\)", alt)
+                out.append((name, m.group(1), m.group(2)) if m else (name, "", ""))
+    return out
 
 
 # ---------------------------------------------------------------- dependencies
@@ -236,14 +333,62 @@ def pick_module(name, files):
 
 # ---------------------------------------------------------------- the filter
 
-def classify(pk, contents, image_pkgs, stats=None):
+def classify(pk, contents, image_pkgs, stats=None, image_versions=None):
     """Decide which packages go in the store. Returns a list of
     (name, kind, category, size_kb, version, command, summary).
-    If stats is a Counter, it is filled with how many packages each rule removed."""
+    If stats is a Counter, it is filled with how many packages each rule removed.
+    image_versions ({name: version} of the system image) lets a versioned
+    Conflicts/Breaks be checked exactly; without it, any version counts."""
     if stats is None:
         stats = collections.Counter()
+    image_versions = image_versions or {}
     provides = build_provides(pk)
     memo = {}
+
+    # what the image's own packages conflict with or break: {name: [(op, version)]}
+    image_against = collections.defaultdict(list)
+    for p in image_pkgs:
+        if p in pk:
+            for t, op, ver in relations(pk[p], "Conflicts", "Breaks"):
+                if t != p:
+                    image_against[t].append((op, ver))
+    # the virtual names the image's packages provide
+    image_provides = set()
+    for p in image_pkgs:
+        if p in pk:
+            for item in pk[p].get("Provides", "").split(","):
+                item = item.strip().split(" ")[0]
+                if item:
+                    image_provides.add(item)
+
+    def hits_image(t, op, ver, x):
+        """Would "x Conflicts/Breaks t (op ver)" need a package of the image removed?"""
+        if t == x:
+            return False
+        if t in image_pkgs:
+            have = image_versions.get(t)
+            return not op or not have or version_matches(have, op, ver)
+        return not op and t in image_provides  # (an unversioned clash with a virtual name)
+
+    def conflicts_with_image(pulled):
+        """True if installing these packages would remove a part of the system image."""
+        for x in pulled:
+            if x in image_pkgs:  # already there: nothing new comes in
+                continue
+            for t, op, ver in relations(pk[x], "Conflicts", "Breaks"):
+                if hits_image(t, op, ver, x):
+                    return True
+            # the other way round: an image package that conflicts with x
+            names = [(x, pk[x].get("Version", ""))]
+            for item in pk[x].get("Provides", "").split(","):
+                item = item.strip().split(" ")[0]
+                if item:
+                    names.append((item, ""))
+            for n, have in names:
+                for op, ver in image_against.get(n, ()):
+                    if not op or (have and version_matches(have, op, ver)):
+                        return True
+        return False
 
     def blocked(n, stack=()):
         """None = can be installed here, else the reason ("blocked" or "missing")."""
@@ -279,22 +424,25 @@ def classify(pk, contents, image_pkgs, stats=None):
         return False
 
     def closure(n):
-        """Everything installing n pulls in (the first fine option of each clause)."""
+        """Everything installing n pulls in (the first fine option of each clause;
+        like apt, an option that is already in the system image wins)."""
         seen, todo = set(), [n]
         while todo:
             x = todo.pop()
             if x in seen:
                 continue
-            if x not in pk:  # virtual name: use its first fine provider
+            if x not in pk:  # virtual name: an image package that provides it, else the first fine one
                 fine = [q for q in sorted(provides.get(x, ())) if blocked(q) is None]
-                if fine:
-                    todo.append(fine[0])
+                have = [q for q in fine if q in image_pkgs]
+                if have or fine:
+                    todo.append((have or fine)[0])
                 continue
             seen.add(x)
             for alts in dependency_clauses(pk[x]):
                 fine = [a for a in alts if blocked(a) is None]
-                if fine:
-                    todo.append(fine[0])
+                have = [a for a in fine if a in image_pkgs or a in image_provides]
+                if have or fine:
+                    todo.append((have or fine)[0])
         return seen
 
     result = []
@@ -312,6 +460,12 @@ def classify(pk, contents, image_pkgs, stats=None):
             continue
         stats["candidates " + kind] += 1
 
+        if name in image_pkgs:
+            stats["out: already in the system image (" + kind + ")"] += 1
+            continue
+        if SYSTEM_COMMANDS & set(commands):
+            stats["out: starts or switches off the system (" + kind + ")"] += 1
+            continue
         if needs_screen(name):
             stats["out: needs a desktop screen (" + kind + ")"] += 1
             continue
@@ -329,6 +483,9 @@ def classify(pk, contents, image_pkgs, stats=None):
             continue
         if sum(size_kb_of(pk[x]) for x in pulled) > MAX_TOTAL_KB:
             stats["out: over 300 MB (" + kind + ")"] += 1
+            continue
+        if conflicts_with_image(pulled):
+            stats["out: would remove a part of the system (" + kind + ")"] += 1
             continue
 
         # size shown in the store: what is not already in the system image
@@ -424,12 +581,15 @@ def main():
     pk = load_packages(os.path.join(args.lists, "Packages.xz"))
     contents = load_contents([os.path.join(args.lists, "Contents-mipsel.gz"),
                               os.path.join(args.lists, "Contents-all.gz")])
-    image = load_image_packages(args.manifest)
+    image_versions = load_image_versions(args.manifest)
+    image = set(image_versions)
     stats = collections.Counter()
-    entries = classify(pk, contents, image, stats)
+    entries = classify(pk, contents, image, stats, image_versions)
     if args.results:
         with open(args.results, "r", encoding="utf-8") as f:
+            before = len(entries)
             entries = apply_results(entries, json.load(f))
+            stats["out: not ok in the emulator test (or not tested)"] = before - len(entries)
     write_catalog(args.out, entries, load_tested(args.tested), args.debian)
 
     print("packages in Packages.xz:", len(pk))

@@ -88,8 +88,10 @@ The same test over the whole candidate list: **10,195 packages tested**.
 | install-failed | 23 |
 | hang | 8 |
 
-Only the 9,985 that came out **ok** went into
-`core/deck-modern/appstore/catalog.tsv` (6,661 programs and 3,324 Python libraries). The other 210 stay out of the store.
+Only the 9,985 that came out **ok** were kept. The other 210 stay out of the store.
+After a review, 56 of those 9,985 were taken out again (see "Rules added after the
+full run" below), so `core/deck-modern/appstore/catalog.tsv` lists **9,929**
+(6,605 programs and 3,324 Python libraries).
 Every row has label S (Should run) until the owner tries programs on a real console
 and fills `tools/appstore/tested.txt`.
 
@@ -102,3 +104,38 @@ Failures by kind (package names from the results file):
 **install-failed** (23): coreutils, crowdsec, debian-edu-router-config, dummydroid, eye, fp-compiler-3.2.2, fp-ide-3.2.2, im, lava-dispatcher-host, lcl-utils-2.2, lintian, maildrop, mrrescue, prelude-manager, prewikka, pv-grub-menu, slrnpull, spf-tools-python, ssmtp, stone, swi-prolog-core, telnetd-ssl, tin
 
 **hang** (8): empire-hub, ngetty, openwince-jtag, osmo-bsc-meas-utils, python3-dmidecode, python3-preludedb, tetrinet-server, uim
+
+## Rules added after the full run
+
+The full run let apt remove packages while it installed (the console's helper never
+does: it always runs apt with `--no-remove`), and it tested packages that are part
+of the system image already. `tools/appstore/build_catalog.py` now also leaves out:
+
+| Rule | Taken out of the 9,985 |
+|---|---|
+| already part of the system image (apt, bash, login, mount, util-linux ...) | 51 |
+| brings a command that starts or switches off the system (halt, reboot, poweroff, shutdown, init, telinit) | 3 |
+| can only be installed by removing a part of the system image (its Conflicts or Breaks, or an image package's, name it; versions are compared like dpkg does) | 2 |
+
+- **already in the image (51):** adduser, apt, base-passwd, bash, bsdutils, busybox,
+  ca-certificates, curl, dash, debconf, debianutils, diffutils, dpkg, dropbear-bin,
+  e2fsprogs, evtest, fbset, findutils, gpgv, grep, gzip, hostname, htop,
+  init-system-helpers, insserv, iproute2, iputils-ping, iw, less, login, logsave,
+  makedev, mawk, mount, nano, ncurses-bin, openssl, passwd, perl-base, poppler-utils,
+  python3, python3-minimal, python3.11, python3.11-minimal, sed, startpar,
+  sysvinit-core, tar, usbutils, util-linux, wpasupplicant
+- **starts or switches off the system (3):** finit-sysv, molly-guard, runit-init
+- **would remove a part of the system (2):** busybox-static (conflicts with busybox),
+  inetutils-ping (conflicts with ping, which iputils-ping provides)
+
+The run's logs agree: busybox-static and inetutils-ping are the two packages whose
+logs show dpkg removing a package (busybox and iputils-ping); runit-init's log shows it undoing
+sysvinit-core's file diversions.
+
+The size of each program now counts, like apt does, a choice ("a | b") as already
+met when the image has one of the options. That made 1,462 sizes smaller and
+brought 10 more packages under the 300 MB limit; those 10 have not been through the
+emulator test, so they stay out until the next run (callaudiod, docker-clean,
+emacs-nox, impressive-display, jupyter-notebook, laby, python3-neutron-lib,
+python3-pulsectl, rtags, yotta). The next run also uses `--no-remove`.
+Counts per rule: [filter-counts.txt](filter-counts.txt).

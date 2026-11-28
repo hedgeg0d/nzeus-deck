@@ -28,9 +28,15 @@ def world(*entries):
     return {e["Package"]: e for e in entries}
 
 
-def run(pk, contents, image=()):
+def run(pk, contents, image=(), versions=None):
     """classify() and return {name: Candidate}."""
-    return {c[0]: c for c in bc.classify(pk, contents, set(image))}
+    return {c[0]: c for c in bc.classify(pk, contents, set(image), None, versions)}
+
+
+def with_fields(p, **fields):
+    """A package entry with extra fields (Conflicts=..., Breaks=..., Provides=...)."""
+    p.update(fields)
+    return p
 
 
 class ClassifyTests(unittest.TestCase):
@@ -129,6 +135,84 @@ class ClassifyTests(unittest.TestCase):
         got = run(pk, {"tool": {"usr/bin/tool"}})
         self.assertEqual(got["tool"][3], 3015)
 
+    def test_drops_packages_already_in_the_image(self):
+        # apt, bash, login ... are part of the system: never offered, never removable
+        pk = world(pkg("htop"), pkg("btop"))
+        got = run(pk, {"htop": {"usr/bin/htop"}, "btop": {"usr/bin/btop"}}, image=["htop"])
+        self.assertNotIn("htop", got)
+        self.assertIn("btop", got)
+
+    def test_drops_programs_that_start_or_switch_off_the_system(self):
+        pk = world(pkg("runit-init"), pkg("finit-sysv"), pkg("molly-guard"), pkg("fine"))
+        got = run(pk, {"runit-init": {"sbin/halt", "sbin/runit-init"},
+                       "finit-sysv": {"usr/sbin/init"},
+                       "molly-guard": {"usr/sbin/reboot", "usr/sbin/shutdown"},
+                       "fine": {"usr/bin/fine", "usr/bin/initial"}})
+        self.assertEqual(sorted(got), ["fine"])
+
+    def test_drops_what_conflicts_with_the_image(self):
+        # the console never lets an install remove anything
+        pk = world(with_fields(pkg("busybox-static"), Conflicts="busybox"), pkg("busybox"),
+                   with_fields(pkg("old-breaker"), Breaks="libc6 (<< 2.30)"),
+                   with_fields(pkg("new-breaker"), Breaks="libc6 (<< 2.40)"),
+                   with_fields(pkg("old-conflict"), Conflicts="libc6 (<= 2.36-8)"),
+                   pkg("libc6", version="2.36-9"))
+        contents = {n: {"usr/bin/" + n} for n in ("busybox-static", "old-breaker", "new-breaker", "old-conflict")}
+        got = run(pk, contents, image=["busybox", "libc6"], versions={"busybox": "1:1.35.0-4", "libc6": "2.36-9+deb12u14"})
+        self.assertEqual(sorted(got), ["old-breaker", "old-conflict"])
+        # without the image's versions, any versioned clash counts
+        got = run(pk, contents, image=["busybox", "libc6"])
+        self.assertEqual(sorted(got), [])
+
+    def test_drops_a_conflict_with_a_name_the_image_provides(self):
+        pk = world(with_fields(pkg("inetutils-ping"), Conflicts="ping", Provides="ping"),
+                   with_fields(pkg("iputils-ping"), Provides="ping"))
+        got = run(pk, {"inetutils-ping": {"bin/ping"}}, image=["iputils-ping"])
+        self.assertNotIn("inetutils-ping", got)
+        # the usual "Provides: x, Conflicts: x" of a package on its own is fine
+        pk = world(with_fields(pkg("mta"), Conflicts="mail-transport-agent", Provides="mail-transport-agent"))
+        self.assertIn("mta", run(pk, {"mta": {"usr/sbin/mta"}}))
+
+    def test_drops_what_an_image_package_conflicts_with(self):
+        pk = world(pkg("newinit"), with_fields(pkg("sysvinit-core"), Conflicts="newinit, oldtool (<< 2.0)"),
+                   pkg("oldtool", version="1.5"))
+        got = run(pk, {"newinit": {"usr/bin/newinit"}, "oldtool": {"usr/bin/oldtool"}},
+                  image=["sysvinit-core"], versions={"sysvinit-core": "3.06-4"})
+        self.assertEqual(sorted(got), [])
+
+    def test_drops_a_conflict_deeper_down(self):
+        pk = world(pkg("tool", "helper"), with_fields(pkg("helper"), Conflicts="busybox"), pkg("busybox"))
+        self.assertNotIn("tool", run(pk, {"tool": {"usr/bin/tool"}}, image=["busybox"]))
+        # ... but a dependency that is already in the image brings nothing new in
+        self.assertIn("tool", run(pk, {"tool": {"usr/bin/tool"}}, image=["busybox", "helper"]))
+
+    def test_an_alternative_already_in_the_image_wins(self):
+        # like apt: "inetutils-ping | iputils-ping" is met by the image's iputils-ping
+        pk = world(pkg("netcheck", "inetutils-ping | iputils-ping", size=10),
+                   with_fields(pkg("inetutils-ping", size=500), Conflicts="ping"),
+                   with_fields(pkg("iputils-ping", size=300), Provides="ping"))
+        got = run(pk, {"netcheck": {"usr/bin/netcheck"}}, image=["iputils-ping"])
+        self.assertIn("netcheck", got)
+        self.assertEqual(got["netcheck"][3], 10)
+
+    def test_compare_versions_like_dpkg(self):
+        cases = [("1.0", "1.0", 0), ("1.0~rc1", "1.0", -1), ("1:0.9", "2.0", 1),
+                 ("1.0-1", "1.0-2", -1), ("1.10", "1.9", 1), ("2.36-9+deb12u14", "2.36-9~", 1),
+                 ("1.0a", "1.0", 1), ("1.0", "1.0+b1", -1), ("0:1.0", "1.0", 0),
+                 ("1.0~~", "1.0~", -1), ("3.6.1", "3.6", 1)]
+        for a, b, want in cases:
+            with self.subTest(a=a, b=b):
+                got = bc.compare_versions(a, b)
+                self.assertEqual((got > 0) - (got < 0), want)
+        self.assertTrue(bc.version_matches("2.36-9", "<<", "2.40"))
+        self.assertFalse(bc.version_matches("2.36-9", ">>", "2.40"))
+        self.assertTrue(bc.version_matches("2.36", "<", "2.36"))     # the old "<" means "<="
+
+    def test_relations(self):
+        p = {"Conflicts": "a, b (<< 2.0) | c:any, d (>= 1:1.5)", "Breaks": "e"}
+        self.assertEqual(bc.relations(p, "Conflicts", "Breaks"),
+                         [("a", "", ""), ("b", "<<", "2.0"), ("c", "", ""), ("d", ">=", "1:1.5"), ("e", "", "")])
+
     def test_command_choice(self):
         pk = world(pkg("alpha"), pkg("beta"))
         got = run(pk, {"alpha": {"usr/bin/zzz", "usr/bin/alpha"},
@@ -187,6 +271,7 @@ class FileTests(unittest.TestCase):
             f.write("header\nsuite=bookworm\n\ninstalled packages (name version arch size):\n"
                     "  adduser 3.134 all 686\n  libc6 2.36 mipsel 12000\n\nother section\n")
         self.assertEqual(bc.load_image_packages(self.path("m.txt")), {"adduser", "libc6"})
+        self.assertEqual(bc.load_image_versions(self.path("m.txt")), {"adduser": "3.134", "libc6": "2.36"})
 
     def test_write_catalog_and_tested_merge(self):
         cands = [("zed", "prog", "tools", 5, "1.0", "zed", "Zed\tthe\neditor"),

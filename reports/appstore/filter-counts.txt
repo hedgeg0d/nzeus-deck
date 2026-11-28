@@ -1,23 +1,27 @@
 App Store filter counts (loose screen rule, Debian 12 bookworm main mipsel)
 packages in Packages.xz: 60889
-image packages (not counted in size): 222
-written to catalog: 10195
+image packages (left out of the store, not counted in size): 222
+written to catalog: 9929
 
 candidates lib                                     4027
 candidates prog                                   11882
-final lib                                          3423
-final prog                                         6772
+final lib                                          3425
+final prog                                         6722
+out: already in the system image (prog)              59
 out: background service (lib)                         1
-out: background service (prog)                      790
+out: background service (prog)                      785
 out: blocked (lib)                                  113
-out: blocked (prog)                                 195
+out: blocked (prog)                                 193
 out: heavy runtime (lib)                             12
 out: heavy runtime (prog)                           472
 out: missing (lib)                                   10
 out: missing (prog)                                  84
 out: needs a desktop screen (lib)                   166
-out: needs a desktop screen (prog)                 3009
-out: over 300 MB (lib)                              302
-out: over 300 MB (prog)                             560
+out: needs a desktop screen (prog)                 3008
+out: not ok in the emulator test (or not tested)    218
+out: over 300 MB (lib)                              300
+out: over 300 MB (prog)                             552
+out: starts or switches off the system (prog)         5
+out: would remove a part of the system (prog)         2
 pass loose rule lib                                3738
-pass loose rule prog                               8594
+pass loose rule prog                               8533
