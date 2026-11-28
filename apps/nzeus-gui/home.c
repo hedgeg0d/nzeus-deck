@@ -261,8 +261,9 @@ static void look_up(Prog *p, int n)
         if (p[i].looked_up) continue;
         p[i].looked_up = 1;
         const AsEntry *e = as_get(as_find(p[i].name));
-        /* no tile for a name the list doesn't know, a library, or a command too long to keep */
-        if (!e || e->is_lib || strlen(e->command) >= sizeof p[i].command) continue;
+        /* no tile for a name the list doesn't know (or no longer has), a library,
+         * or a command too long to keep */
+        if (!e || e->old || e->is_lib || strlen(e->command) >= sizeof p[i].command) continue;
         snprintf(p[i].command, sizeof p[i].command, "%s", e->command);
         snprintf(p[i].keys, sizeof p[i].keys, "%s", e->keys);
         p[i].category = e->category;

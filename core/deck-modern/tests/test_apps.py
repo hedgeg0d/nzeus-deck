@@ -679,15 +679,32 @@ class Apps(unittest.TestCase):
 
     # ---- status and repair
     def test_status_lists_installed_and_broken(self):
-        self.set_installed("ninvaders", "python3-serial", "not-in-catalog")
+        # a program the store installed that a newer list no longer has is "OLD"
+        # (found on the console: Atomic Tanks left the list and could not be removed);
+        # a damaged line in installed.txt never goes near dpkg
+        self.set_installed("ninvaders", "python3-serial", "not-in-catalog", "bad;name")
         self.say_fake("installed-pkgs.txt", "ninvaders\npython3-serial\nnot-in-catalog\n")
         result = self.run_apps("status")
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertEqual(result.stdout.split("\n"), ["INSTALLED ninvaders", "INSTALLED python3-serial", ""])
+        self.assertEqual(result.stdout.split("\n"),
+                         ["INSTALLED ninvaders", "INSTALLED python3-serial", "OLD not-in-catalog", ""])
         self.say_fake("audit.txt", "The following packages are only half installed:\n ninvaders\n")
         result = self.run_apps("status")
         self.assertIn("BROKEN", result.stdout.split("\n"))
-        self.assertNotIn("not-in-catalog", "".join(c for c in self.calls() if c.startswith("dpkg-query")))
+        self.assertNotIn("bad", "".join(c for c in self.calls() if c.startswith("dpkg-query")))
+
+    def test_remove_a_program_that_left_the_list(self):
+        self.set_installed("ninvaders", "atanks")
+        (self.appdir / "home.txt").write_text("atanks\nninvaders\n", newline="\n")
+        self.say_fake("dry-remove.txt", "Remv atanks [6.6]\n")
+        result = self.run_apps("plan-remove", "atanks")
+        self.assertEqual(result.stdout, "EXTRA 0\n")
+        result = self.run_apps("remove", "atanks")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.installed(), ["ninvaders"])
+        self.assertEqual(self.home(), "ninvaders\n")
+        # still never one that is neither in the list nor installed by the store
+        self.assertIn("not in the App Store list", self.run_apps("remove", "htop").stdout)
 
     def test_status_broken(self):
         self.say_fake("audit.txt", "The following packages are in a mess:\n nethack-console\n")

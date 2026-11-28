@@ -26,6 +26,11 @@ static char *text;          /* the whole file (fields are cut out of it) */
 static AsEntry *entries;
 static int count;
 
+/* programs the store installed that this list no longer has (AsEntry.old) */
+#define OLD_MAX      64
+#define OLD_NAME_LEN 96
+static char old_names[OLD_MAX][OLD_NAME_LEN];
+
 /* ---------------------------------------------------------------- reading */
 
 const char *as_catalog_path(void)
@@ -85,16 +90,39 @@ static int split_row(char *line, char *field[FIELDS])
     return n == FIELDS;
 }
 
-/* mark the programs named in installed.txt (one name per line) */
+/* a Debian package name the way nzeus-apps.sh checks it: a-z 0-9 first, then
+ * a-z 0-9 + . - only */
+static int good_name(const char *s)
+{
+    if (!((*s >= 'a' && *s <= 'z') || (*s >= '0' && *s <= '9'))) return 0;
+    for (; *s; s++)
+        if (!((*s >= 'a' && *s <= 'z') || (*s >= '0' && *s <= '9') || *s == '+' || *s == '.' || *s == '-'))
+            return 0;
+    return 1;
+}
+
+/* mark the programs named in installed.txt (one name per line). One that this
+ * list no longer has gets an "old" entry of its own (room was kept for OLD_MAX) */
 static void read_installed(void)
 {
     FILE *f = fopen(INSTALLED_FILE, "r");
     if (!f) return;                             /* nothing installed from the store yet */
     char line[256];
+    int olds = 0;
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = '\0';
         int i = as_find(line);
-        if (i >= 0) entries[i].installed = 1;
+        if (i >= 0) { entries[i].installed = 1; continue; }
+        if (olds == OLD_MAX || strlen(line) >= OLD_NAME_LEN || !good_name(line)) continue;
+        snprintf(old_names[olds], OLD_NAME_LEN, "%s", line);
+        AsEntry *e = &entries[count++];
+        memset(e, 0, sizeof *e);
+        e->name = old_names[olds++];
+        e->summary = "No longer in the App Store list";
+        e->version = e->command = e->keys = "";
+        e->category = AS_CAT_INSTALLED;         /* (in no shelf of its own: only Installed) */
+        e->installed = 1;
+        e->old = 1;
     }
     fclose(f);
 }
@@ -115,7 +143,7 @@ int as_load(void)
     /* one entry per line at most */
     int lines = 1;
     for (long i = 0; i < size; i++) if (text[i] == '\n') lines++;
-    entries = calloc(lines, sizeof *entries);
+    entries = calloc(lines + OLD_MAX, sizeof *entries);    /* (+ room for "old" ones) */
     if (!entries) { as_free(); return -1; }
 
     char *line = strchr(text, '\n');            /* (skip the first line) */
@@ -142,8 +170,9 @@ int as_load(void)
         }
         line = next;
     }
-    read_installed();
-    return count;
+    int listed = count;
+    read_installed();                           /* (may add "old" entries after these) */
+    return listed;
 }
 
 int as_count(void) { return count; }
@@ -245,12 +274,14 @@ void as_set_installed_from_status(const char *status_lines)
     const char *p = status_lines;
     while (p && *p) {
         size_t len = strcspn(p, "\r\n");
-        if (len > 10 && len < 256 && !strncmp(p, "INSTALLED ", 10)) {
+        /* INSTALLED name, or OLD name (one this list no longer has) */
+        int skip = !strncmp(p, "INSTALLED ", 10) ? 10 : !strncmp(p, "OLD ", 4) ? 4 : 0;
+        if (skip && len > (size_t)skip && len < 256) {
             char name[256];
-            memcpy(name, p + 10, len - 10);
-            name[len - 10] = '\0';
+            memcpy(name, p + skip, len - skip);
+            name[len - skip] = '\0';
             int i = as_find(name);
-            if (i >= 0) entries[i].installed = 1;
+            if (i >= 0 && entries[i].old == (skip == 4)) entries[i].installed = 1;
         }
         p += len;
         while (*p == '\r' || *p == '\n') p++;

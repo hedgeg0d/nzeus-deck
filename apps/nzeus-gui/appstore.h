@@ -23,10 +23,14 @@ enum { AS_CAT_INSTALLED, AS_CAT_TESTED, AS_CAT_GAMES, AS_CAT_TOOLS, AS_CAT_INTER
 typedef struct {
     const char *name, *summary, *version, *command, *keys;   /* keys: "" or "A=space Y=q" */
     int category, is_lib, tested, size_kb, installed;
+    int old;    /* 1 = installed by the store, but this list no longer has it (an update
+                 * took it out): shown under Installed so it can be removed; no command,
+                 * so it is never opened and gets no Home tile */
 } AsEntry;
 
 const char *as_catalog_path(void);   /* NZ_APPSTORE_CATALOG env, else the console path */
-int  as_load(void);                  /* reads catalog + NZ_DIR/appstore/installed.txt; count, -1 = missing/damaged */
+int  as_load(void);                  /* reads catalog + NZ_DIR/appstore/installed.txt; the list's programs
+                                      * (not counting "old" ones: as_count() does), -1 = missing/damaged */
 void as_free(void);
 int  as_count(void);
 const AsEntry *as_get(int i);

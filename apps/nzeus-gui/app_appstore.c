@@ -414,6 +414,7 @@ static void set_hint(void)
     static const char *const h_python[] = { "A", "Open Python", "B", "Back" };
     static const char *const h_repair[] = { "A", "Repair", "B", "Back" };
     static const char *const h_back[] = { "B", "Back" };
+    static const char *const h_old[] = { "Y", "Remove", "B", "Back" };
     const char *const *h = h_back;
     int n = 1;
     const AsEntry *e = as_get(S.prog);
@@ -423,6 +424,7 @@ static void set_hint(void)
         break;
     case ST_DETAILS:
         if (!e || !e->installed) { h = h_get; n = 2; }
+        else if (e->old) { h = h_old; n = 2; }
         else if (e->is_lib) { h = h_lib; n = 3; }
         else { h = as_home_has(e->name) ? h_hide : h_show; n = 4; }
         break;
@@ -444,6 +446,11 @@ static void set_hint(void)
 static void details_text(const AsEntry *e, char *s, size_t n)
 {
     char size[24];
+    if (e->old) {
+        snprintf(s, n, "This program is no longer in the App Store list: an update took it out, "
+                       "so it may not work on this console.\n\nPress Y to remove it.");
+        return;
+    }
     size_text(e->size_kb, size, sizeof size);
     int k = snprintf(s, n, "%s\n\n%s\n\nSize %s     Version %s     %s",
                      e->summary,
@@ -715,7 +722,8 @@ static void ask_remove(void)
 /* A on an installed program: open it (a Python library: the Python app) */
 static void open_program(const AsEntry *e)
 {
-    if (e->is_lib) ui_open_app(APP_PYTHON);
+    if (e->old) ui_toast("This program is no longer in the App Store list. Y removes it.");
+    else if (e->is_lib) ui_open_app(APP_PYTHON);
     else app_runprog_open(e->command, e->keys);
 }
 
@@ -901,7 +909,7 @@ static int key(NzApp *a, int k)
         if (!e) { S.state = ST_LIST; show(); return 1; }
         if (k == NZ_KEY_A) { if (e->installed) open_program(e); else ask_install(); }
         else if (k == NZ_KEY_Y) ask_remove();
-        else if (k == NZ_KEY_X && e->installed && !e->is_lib) {   /* Hide from Home / Show on Home */
+        else if (k == NZ_KEY_X && e->installed && !e->is_lib && !e->old) {   /* Hide from Home / Show on Home */
             if (as_home_has(e->name)) as_home_remove(e->name); else as_home_add(e->name);
             home_refresh();
             show();

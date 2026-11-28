@@ -2755,7 +2755,9 @@ int main(int argc, char **argv)
                       "status) [ -e $D/slow_status ] && sleep 1.5; [ -e $D/broken ] && echo BROKEN\n"
                       "  if [ -s $D/prune ]; then p=$(cat $D/prune); H=${I%/*}/home.txt\n"
                       "    grep -vx \"$p\" $I > $I.new; mv $I.new $I; grep -vx \"$p\" $H > $H.new; mv $H.new $H; rm -f $D/prune; fi\n"
-                      "  [ -f $I ] && while read -r n; do echo \"INSTALLED $n\"; done < $I ;;\n"
+                      "  [ -f $I ] && while read -r n; do\n"
+                      "    if cut -f1 \"$NZ_APPSTORE_CATALOG\" | grep -qx \"$n\"; then echo \"INSTALLED $n\"; else echo \"OLD $n\"; fi\n"
+                      "  done < $I ;;\n"
                       "plan) sleep 0.2; [ -e $D/plan_error ] && { echo \"error $(cat $D/plan_error)\"; exit 1; }\n"
                       "  echo 'STEP lists'; sleep 0.8; echo 'DOWNLOAD 2150'; echo 'SPACE 5300'; echo 'EXTRA 1' ;;\n"
                       "install) echo 'STEP download'; echo 'PROGRESS 0'; sleep 0.2; echo 'PROGRESS 50'\n"
@@ -3030,6 +3032,41 @@ int main(int argc, char **argv)
                 WAIT_FOR(home_page_count() != pages); frames(2);
                 check(pages == 3 && home_page_count() == 2 && !file_contains(home, "nethack-console"),
                       "App Store: status forgets a program removed outside the store, and Home loses its tile at once");
+                tap(14); frames(3);
+                file_put(inst, "");
+                file_put(home, "");
+                home_refresh();
+            }
+
+            /* a program the store installed that a newer list no longer has (found on the
+             * console: Atomic Tanks left the list and could not be removed): it shows
+             * under Installed with a note, gets no Home tile, A can't open it, Y removes it */
+            {
+                file_put(inst, "atanks\n");
+                file_put(home, "atanks\n");
+                if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(5);
+                check(app_appstore_category() == AS_CAT_INSTALLED && app_appstore_rows() == 1 &&
+                      strstr(app_appstore_row(0), "atanks") && strstr(app_appstore_row(0), "installed"),
+                      "App Store: a program no longer in the list (status OLD) still shows under Installed");
+                tap(5); tap(13); frames(2);                   /* RIGHT, A: its details */
+                check(app_appstore_state() == S_DETAILS && strstr(app_appstore_text(), "no longer in the App Store list"),
+                      "App Store: its details say it is no longer in the list");
+                save("core_appstore_6_old_program");
+                tap(13); frames(2);                           /* A: can't open it */
+                check(app_appstore_state() == S_DETAILS && !(apps_focused() && apps_focused()->id == APP_RUNPROG),
+                      "App Store: A does not try to open a program the list no longer describes");
+                tap(15); frames(2);                           /* Y: remove */
+                WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+                check(nzui_active() && popup_label(lv_layer_top(), "Remove atanks?", 8),
+                      "App Store: Y asks before removing it");
+                tap(13); frames(2);
+                WAIT_FOR(app_appstore_state() != S_REMOVING);
+                check(app_appstore_state() == S_DONE && file_contains("/tmp/fake_apps/calls", "remove atanks") &&
+                      file_is(inst, ""),
+                      "App Store: ... and removes it (nzeus-apps.sh remove atanks)");
+                tap(14); frames(3);
                 tap(14); frames(3);
                 file_put(inst, "");
                 file_put(home, "");
@@ -3390,8 +3427,8 @@ int main(int argc, char **argv)
                     check(home_page() == 1, "Home pages: L1 on page 1 stays there");
 
                     /* 11 programs (and a Python library, and gcc which is not installed any more) */
-                    file_put(hinst, "ninvaders\nhtop\nw3m\ngit\nipython3\navrdude\nunits\ncmus\n2048\ntmux\nlynx\nnethack-console\npython3-yaml\n");
-                    file_put(hhome, "ninvaders\nhtop\nw3m\npython3-yaml\ngit\nipython3\ngcc\navrdude\nunits\ncmus\n2048\ntmux\nlynx\n");
+                    file_put(hinst, "ninvaders\nhtop\nw3m\ngit\nipython3\navrdude\nunits\ncmus\n2048\ntmux\nlynx\nnethack-console\npython3-yaml\natanks\n");
+                    file_put(hhome, "ninvaders\nhtop\nw3m\npython3-yaml\ngit\nipython3\ngcc\navrdude\nunits\ncmus\n2048\ntmux\nlynx\natanks\n");
                     home_refresh();
                     tap(11);
                     check(home_page_count() == 2 && home_page() == 2 && home_tile_name(1) && !strcmp(home_tile_name(1), "ninvaders") &&
@@ -3399,6 +3436,7 @@ int main(int argc, char **argv)
                           "Home pages: 11 programs fit on page 2, in home.txt's order (still 2 pages)");
                     check(!home_page_has("python3-yaml"), "Home pages: a Python library in home.txt gets no tile");
                     check(!home_page_has("gcc"), "Home pages: a program that is no longer installed gets no tile");
+                    check(!home_page_has("atanks"), "Home pages: a program no longer in the store's list gets no tile");
                     save("core_home_page2");
 
                     /* the 12th program: page 3 appears; removed again: page 3 goes */

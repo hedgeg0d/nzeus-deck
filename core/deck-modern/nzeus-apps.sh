@@ -5,7 +5,8 @@
 # this script with ONE program name, and reads the lines it prints:
 #
 #   status        INSTALLED name (one per program the store installed),
-#                 BROKEN (an install was interrupted). When no job is running it
+#                 OLD name (one the store installed that this list no longer has:
+#                 it can still be removed), BROKEN (an install was interrupted). When no job is running it
 #                 also forgets programs that were removed some other way (Terminal)
 #   plan NAME     DOWNLOAD kb, SPACE kb, EXTRA n   (no program is installed, but it is
 #                 not free of side effects: it takes the lock, may set the clock, may
@@ -82,6 +83,16 @@ check_name() {
     valid_name "$1" || fail "That is not a program name."
     test -s "$CATALOG" || fail "The list of programs is missing."
     in_catalog "$1" || fail "That program is not in the App Store list."
+}
+
+# for a removal: the name may also be one the store installed that a newer list
+# no longer has (it must still be removable; check_remove does the other checks)
+check_name_for_remove() {
+    test -n "$1" || fail "No program name given."
+    valid_name "$1" || fail "That is not a program name."
+    test -s "$CATALOG" || fail "The list of programs is missing."
+    in_catalog "$1" || grep -Fxq -- "$1" "$INSTALLED" 2>/dev/null ||
+        fail "That program is not in the App Store list."
 }
 
 # ---------------------------------------------------------------- lock
@@ -522,7 +533,8 @@ check_remove() {
 case "$1" in
 status)
     test -s "$CATALOG" || fail "The list of programs is missing."
-    # only names that are in the catalog and look right go anywhere near dpkg
+    # only names that look right go anywhere near dpkg. One the store installed
+    # that this list no longer has is reported as OLD (so it can still be removed)
     if test -s "$INSTALLED"; then
         # tidy up only when no job is running (a job may be installing one right
         # now), and only when dpkg answers properly: a dpkg-query that fails (or a
@@ -538,11 +550,11 @@ status)
                 trap - 0 INT TERM
             fi
         fi
-        cut -f1 "$CATALOG" | grep -Fxf "$INSTALLED" | while read -r n; do
+        cat "$INSTALLED" | while read -r n; do
             valid_name "$n" || continue
             pkg_status "$n"
             if test "$QRC" = 0 && test "$ST" = "install ok installed"; then
-                say "INSTALLED $n"
+                if in_catalog "$n"; then say "INSTALLED $n"; else say "OLD $n"; fi
             elif test "$tidy" = 1; then
                 case "$QRC:$ST" in
                     # removed some other way (e.g. apt in the Terminal): forget it
@@ -594,7 +606,7 @@ install)
     ;;
 plan-remove)
     test $# = 2 || fail "Usage: nzeus-apps.sh plan-remove NAME"
-    check_name "$2"
+    check_name_for_remove "$2"
     check_remove "$2"
     # the other packages that go with it (e.g. programs that use a library), for the question
     also=$(grep -Fxv -- "$2" "$APPDIR/removing.txt" | tr '\n' ' ')
@@ -605,7 +617,7 @@ plan-remove)
     ;;
 remove)
     test $# = 2 || fail "Usage: nzeus-apps.sh remove NAME"
-    check_name "$2"
+    check_name_for_remove "$2"
     check_remove "$2"
     QUIET=1
     run_apt remove "$2" || { QUIET=; fail "$(reason)"; }
