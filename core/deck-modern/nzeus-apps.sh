@@ -898,7 +898,11 @@ remove)
 repair)
     lock_apps
     zram_on
-    nice -n 10 dpkg --configure -a >> "$LOG" 2>&1 < /dev/null || fail "$(reason)"
+    # finish what dpkg can on its own. It may fail: a package whose dependency
+    # never arrived (the card filled up, the power went) cannot be configured
+    # here; apt -f install below fetches that dependency, so go on either way
+    nice -n 10 dpkg --configure -a >> "$LOG" 2>&1 < /dev/null ||
+        echo "(dpkg --configure -a failed: apt -f install comes next)" >> "$LOG"
     # what apt would do to finish: it may undo a half-installed program, but it
     # may never remove a part of the system image
     dry_run -f install || fail "$(reason)"
@@ -908,6 +912,11 @@ repair)
         fail "Repairing would remove a part of the system, so it was not done. Details are in nzeus/appstore/last.log."
     QUIET=1
     run_apt -f install || { QUIET=; fail "$(reason)"; }
+    # still broken after all that: say so, never "DONE"
+    if dpkg_broken; then
+        dpkg --audit >> "$LOG" 2>&1
+        fail "Could not finish the repair. Details are in nzeus/appstore/last.log."
+    fi
     forget_installed "$APPDIR/removing.txt"       # (what the repair undid is not installed any more)
     home_forget "$APPDIR/removing.txt"
     rm -f "$APPDIR/removing.txt"

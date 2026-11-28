@@ -73,6 +73,7 @@ echo "dpkg $*" >> "$FAKE/calls"
 case "$1" in
 --audit) cat "$FAKE/audit.txt" 2>/dev/null ;;
 -s) exit "$(cat "$FAKE/dpkg-s.rc" 2>/dev/null || echo 0)" ;;
+--configure) cat "$FAKE/configure.txt" 2>/dev/null; exit "$(cat "$FAKE/configure.rc" 2>/dev/null || echo 0)" ;;
 esac
 exit 0
 ''',
@@ -730,6 +731,31 @@ class Apps(unittest.TestCase):
         self.assertEqual(len(dry), 1)
         self.assertLess(configure, dry[0])
         self.assertLess(dry[0], fix[0])
+
+    def test_repair_goes_on_when_a_dependency_never_arrived(self):
+        # found on the console: the card filled while dpkg unpacked libicu72, so "an"
+        # was unpacked without it. dpkg --configure -a then fails ("dependency
+        # problems") and only apt -f install can fix it (it fetches libicu72):
+        # the repair must not stop at the first step
+        self.say_fake("configure.txt", "dpkg: dependency problems prevent configuration of an:\n"
+                                       " an depends on libicu72 (>= 72.1~rc-1~); however:\n"
+                                       "  Package libicu72:mipsel is not installed.\n")
+        self.say_fake("configure.rc", "1")
+        result = self.run_apps("repair")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.stdout.strip(), "DONE")
+        self.assertEqual(len([c for c in self.calls() if c.startswith("apt-get") and c.endswith("-f install")
+                              and " -s " not in c]), 1)
+
+    def test_repair_that_leaves_it_broken_says_so(self):
+        # apt -f install ends without an error but dpkg still lists a broken
+        # package: never "DONE"
+        self.say_fake("configure.rc", "1")
+        self.say_fake("audit.txt", "The following packages have been unpacked but not yet configured:\n an\n")
+        result = self.run_apps("repair")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertTrue(result.stdout.startswith("error "), result.stdout)
+        self.assertNotIn("DONE", result.stdout)
 
     def test_repair_never_removes_a_system_package(self):
         self.say_fake("dry-fix.txt", "Remv coreutils [9.1]\nRemv nethack-console [3.6]\n")
