@@ -16,6 +16,8 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <signal.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <dirent.h>
 #include <termios.h>
@@ -69,6 +71,7 @@ const char *app_editor_path(void);       /* app_editor.c: the file open in the E
 #include "sha256.h"
 #include "keyvault.h"
 #include "vtwidget.h"
+#include "app_runprog.h"
 int app_settings_section(void);           /* app_settings.c */
 const char *app_settings_row_value(int i);
 int app_python_count(void);               /* app_python.c */
@@ -920,6 +923,39 @@ static lv_obj_t *popup_label(lv_obj_t *o, const char *prefix, int depth)
         if (f) return f;
     }
     return NULL;
+}
+
+/* Does the program screen (app_runprog.c) show `text` on one of its rows?
+ * (exact = 1: a row that is exactly `text`) */
+static int runprog_row_has(const char *text, int exact)
+{
+    for (int r = 0; r < 40; r++) {
+        const char *row = app_runprog_row(r);
+        if (exact ? !strcmp(row, text) : strstr(row, text) != NULL) return 1;
+    }
+    return 0;
+}
+static int runprog_shows(const char *text) { return runprog_row_has(text, 0); }
+
+/* The number in a small file (a pretend program's process number), 0 = none */
+static int file_number(const char *path)
+{
+    char buf[32];
+    long n = file_read(path, buf, sizeof buf - 1);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    return atoi(buf);
+}
+
+/* Is process `pid` completely gone (ended AND collected: a zombie still counts)? */
+static int process_gone(int pid) { return pid > 0 && kill(pid, 0) != 0 && errno == ESRCH; }
+
+/* seconds since some fixed moment (for "within 4 s" checks) */
+static double now_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
 /* A test picture as a 24-bit BMP file. check = 1: a 1-pixel pattern of pure
@@ -2681,6 +2717,32 @@ int main(int argc, char **argv)
             }
             setenv("NZ_APPSTORE_CATALOG", cat, 1);
             setenv("NZ_APPS_LOCK", "/tmp/fake_apps/lock", 1);    /* (the helper's lock: /run/nzeus-apps.lock) */
+            /* pretend programs for the program screen (app_runprog.c), found through PATH:
+             * each one saves its process number (/tmp/fake_runprog/NAME.pid), switches to the
+             * alternate screen, prints FAKE PROGRAM READY, then echoes every key it reads as
+             * KEY <hex bytes> (raw: Ctrl+C and Enter arrive as bytes). ninvaders is the store's
+             * name for it; stubborn ignores SIGTERM (only SIGKILL ends it) */
+            if (system("rm -rf /tmp/fake_runprog && mkdir -p /tmp/fake_runprog") != 0) {}
+            file_put("/tmp/fake_runprog/fakeprog",
+                     "#!/bin/sh\n"
+                     "echo $$ > /tmp/fake_runprog/${0##*/}.pid\n"
+                     "[ \"${0##*/}\" = stubborn ] && trap '' TERM\n"
+                     "stty raw -echo\n"
+                     "printf '\\033[?1049h\\033[H\\033[2JFAKE PROGRAM READY\\r\\n'\n"
+                     "while :; do\n"
+                     "  k=$(dd bs=16 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n')\n"
+                     "  [ -n \"$k\" ] || exit 0\n"
+                     "  printf 'KEY %s\\r\\n' \"$k\"\n"
+                     "done\n");
+            if (system("chmod 755 /tmp/fake_runprog/fakeprog && cd /tmp/fake_runprog && "
+                       "cp fakeprog ninvaders && cp fakeprog stubborn") != 0) {}
+            char old_path[2048];
+            snprintf(old_path, sizeof old_path, "%s", getenv("PATH") ? getenv("PATH") : "/usr/bin:/bin");
+            {
+                char path[2100];
+                snprintf(path, sizeof path, "/tmp/fake_runprog:%s", old_path);
+                setenv("PATH", path, 1);
+            }
 
             /* opens on Tested (nothing installed yet, so no Installed category) */
             ui_open_app(APP_APPSTORE); frames(3);
@@ -2783,9 +2845,18 @@ int main(int argc, char **argv)
             tap(12); frames(2);                               /* X: show again */
             check(file_is(home, "ninvaders\n") && strstr(app_appstore_text(), "On the Home screen"),
                   "App Store: X again = Show on Home");
-            tap(13); frames(2);                               /* A: Open (the program screen comes later) */
-            check(app_appstore_state() == S_DETAILS && !strcmp(ui_toast_text(), "Coming soon"),
-                  "App Store: A on an installed program opens it (for now: Coming soon)");
+            tap(13); frames(2);                               /* A: Open -> the program screen */
+            WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
+            check(apps_focused() && apps_focused()->id == APP_RUNPROG && app_runprog_running() &&
+                  runprog_shows("FAKE PROGRAM READY") && file_number("/tmp/fake_runprog/ninvaders.pid") > 0,
+                  "App Store: A on an installed program opens it on the program screen (its command, ninvaders)");
+            save("core_appstore_2b_program");
+            tap(1); frames(2); tap(3); tap(13); frames(2);    /* START, DOWN, A: Close the program */
+            WAIT_FOR(!app_runprog_running());
+            tap(14); frames(3);                               /* B: back to the store */
+            check(apps_focused() && apps_focused()->id == APP_APPSTORE && app_appstore_state() == S_DETAILS &&
+                  process_gone(file_number("/tmp/fake_runprog/ninvaders.pid")),
+                  "App Store: the program closed, B goes back to its details (the program is gone)");
 
             /* Y: remove (asks first) -> gone from the list, installed.txt and home.txt */
             tap(15); frames(2);
@@ -2969,6 +3040,138 @@ int main(int argc, char **argv)
             /* (the list stays set for the open/close checks at the end) */
             unlink(hw_capacity_file); unlink(hw_charger_file);
             if (system("rm -rf " NZ_DIR "/appstore") != 0) {}
+
+            /* ---- Program screen (app_runprog.c): a program full screen on a pseudo-terminal
+             *      (the pretend programs above, still in PATH) ---- */
+            {
+                int cols = 0, rows = 0, pid;
+                check(app_runprog_open("fakeprog", "") == 1, "Program screen: opens a program");
+                WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
+                app_runprog_grid(&cols, &rows);
+                check(apps_focused() && apps_focused()->id == APP_RUNPROG && app_runprog_running() &&
+                      runprog_shows("FAKE PROGRAM READY"),
+                      "Program screen: the program runs and its screen shows (the alternate screen)");
+                check(cols == 80 && rows >= 20 && rows * VTW_CELL_H <= 480 - 30,
+                      "Program screen: 80 letters wide, at least 20 rows, fits under the title bar");
+                check(vtw_uses_pty(app_runprog_terminal()) == 1, "Program screen: on a pseudo-terminal (the PC has them)");
+                save("core_runprog_1_running");
+                tap(13);                                      /* A */
+                WAIT_FOR(runprog_shows("KEY 0d"));
+                check(runprog_shows("KEY 0d"), "Program screen: A = Enter (0d)");
+                tap(2);                                       /* UP */
+                WAIT_FOR(runprog_shows("KEY 1b5b41"));
+                check(runprog_shows("KEY 1b5b41"), "Program screen: D-pad up = the up arrow (1b 5b 41)");
+                tap(15);                                      /* Y */
+                WAIT_FOR(runprog_shows("KEY 03"));
+                check(runprog_shows("KEY 03"), "Program screen: Y = Ctrl+C (03)");
+                tap(14);                                      /* B: Esc, the screen stays */
+                WAIT_FOR(runprog_row_has("KEY 1b", 1));
+                tap(10);                                      /* L1 */
+                WAIT_FOR(runprog_shows("KEY 1b5b357e"));
+                tap(11);                                      /* R1 */
+                WAIT_FOR(runprog_shows("KEY 1b5b367e"));
+                check(apps_focused() && apps_focused()->id == APP_RUNPROG && app_runprog_running() &&
+                      runprog_row_has("KEY 1b", 1) && runprog_shows("KEY 1b5b357e") && runprog_shows("KEY 1b5b367e"),
+                      "Program screen: B = Esc (the screen stays), L1 / R1 = Page Up / Page Down");
+                tap(12); frames(2);                           /* X: the on-screen keyboard */
+                check(nzui_active(), "Program screen: X opens the on-screen keyboard");
+                type_line("hi"); frames(2);
+                WAIT_FOR(runprog_shows("KEY 6869"));
+                check(runprog_shows("KEY 6869"), "Program screen: what was typed on it goes to the program");
+                {
+                    KbEvent z = { KB_CHAR, 'z' };
+                    ui_kbd(&z);
+                }
+                WAIT_FOR(runprog_shows("KEY 7a"));
+                check(runprog_shows("KEY 7a"), "Program screen: a USB keyboard types straight to the program");
+                save("core_runprog_2_keys");
+                tap(1); frames(2);                            /* START: the menu */
+                check(nzui_active() && popup_label(lv_layer_top(), "Close the program", 8) &&
+                      popup_label(lv_layer_top(), "Send Ctrl+C", 8) && popup_label(lv_layer_top(), "Keyboard help", 8),
+                      "Program screen: START = a menu (Send Ctrl+C, Close the program, Keyboard help)");
+                save("core_runprog_3_menu");
+                tap(3); tap(3); tap(13); frames(2);           /* DOWN x2, A: Keyboard help */
+                check(nzui_active() && popup_label(lv_layer_top(), "Buttons", 8),
+                      "Program screen: Keyboard help shows what each button does");
+                save("core_runprog_4_help");
+                tap(14); frames(2);                           /* B: close the help */
+                pid = file_number("/tmp/fake_runprog/fakeprog.pid");
+                tap(1); frames(2); tap(3); tap(13);           /* START, DOWN, A: Close the program */
+                double t0 = now_s();
+                WAIT_FOR(!app_runprog_running());
+                frames(2);
+                check(!app_runprog_running() && now_s() - t0 < 4 && process_gone(pid) &&
+                      strstr(app_runprog_status(), "Program ended (press B)"),
+                      "Program screen: Close the program -> gone within 4 s (no zombie), \"Program ended (press B)\"");
+                save("core_runprog_5_ended");
+                tap(13); frames(2);                           /* A: nothing to send to any more */
+                check(apps_focused() && apps_focused()->id == APP_RUNPROG, "Program screen: after the end only B leaves");
+                tap(14); frames(3);
+                check(apps_focused() == NULL, "Program screen: B after the end closes it (back where it was opened)");
+
+                /* button changes from the store's list (tested.txt): A = Space, Y = q */
+                app_runprog_open("fakeprog", "A=space Y=q");
+                WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
+                tap(13);
+                WAIT_FOR(runprog_shows("KEY 20"));
+                tap(15);
+                WAIT_FOR(runprog_shows("KEY 71"));
+                tap(2);
+                WAIT_FOR(runprog_shows("KEY 1b5b41"));
+                check(runprog_shows("KEY 20") && runprog_shows("KEY 71") && runprog_shows("KEY 1b5b41") && !runprog_shows("KEY 0d"),
+                      "Program screen: keys \"A=space Y=q\": A sends a space (20), Y sends q (71), the D-pad stays arrows");
+                save("core_runprog_6_keys_changed");
+                /* closed from outside while it runs (desktop, Task Manager): ended, nothing left */
+                pid = file_number("/tmp/fake_runprog/fakeprog.pid");
+                apps_close(apps_get(APP_RUNPROG)); frames(2);
+                check(apps_focused() == NULL && pid > 0 && process_gone(pid),
+                      "Program screen: closed while the program runs -> the program is ended too (no zombie)");
+
+                /* a program that ignores SIGTERM: SIGKILL after 3 s */
+                app_runprog_open("stubborn", "");
+                WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
+                pid = file_number("/tmp/fake_runprog/stubborn.pid");
+                tap(1); frames(2); tap(3); tap(13);           /* START, DOWN, A: Close the program */
+                t0 = now_s();
+                while (now_s() - t0 < 1.5) frames(1);
+                int still = app_runprog_running();
+                WAIT_FOR(!app_runprog_running());
+                frames(2);
+                check(pid > 0 && still && !app_runprog_running() && now_s() - t0 < 4.5 && process_gone(pid) &&
+                      strstr(app_runprog_status(), "Program ended"),
+                      "Program screen: a program that ignores SIGTERM is still there after 1.5 s, gone (SIGKILL) by 4.5 s");
+                tap(14); frames(3);
+
+                /* a program that ends by itself; one that isn't there; a bad command */
+                app_runprog_open("true", "");
+                WAIT_FOR(!app_runprog_running() && app_runprog_status()[0]);
+                check(apps_focused() && apps_focused()->id == APP_RUNPROG && strstr(app_runprog_status(), "Program ended (press B)"),
+                      "Program screen: a program that ends by itself -> \"Program ended (press B)\"");
+                tap(14); frames(3);
+                app_runprog_open("no-such-program", "");
+                WAIT_FOR(!app_runprog_running() && app_runprog_status()[0]);
+                check(strstr(app_runprog_status(), "Could not start no-such-program") != NULL,
+                      "Program screen: a program that is not there -> \"Could not start ...\"");
+                save("core_runprog_7_not_found");
+                tap(14); frames(3);
+                check(app_runprog_open("ls /", "") == 0 && app_runprog_open("", "") == 0 && app_runprog_open(NULL, NULL) == 0 &&
+                      apps_focused() == NULL,
+                      "Program screen: only a plain program name is run (no spaces, no paths)");
+
+                /* opened and closed 10 times while running: no memory lost */
+                long before = 0;
+                for (int i = 0; i < 11; i++) {
+                    if (i == 1) before = heap_used();         /* (the first round warms up) */
+                    unlink("/tmp/fake_runprog/fakeprog.pid");
+                    app_runprog_open("fakeprog", "A=space");
+                    WAIT_FOR(file_number("/tmp/fake_runprog/fakeprog.pid") > 0);
+                    apps_close(apps_get(APP_RUNPROG)); frames(2);
+                }
+                long grew = heap_used() - before;
+                printf("      program screen: 10 x open/close: memory %+ld bytes\n", grew);
+                check(grew < 4096, "Program screen: opened and closed 10 times, no memory lost");
+                setenv("PATH", old_path, 1);
+            }
         }
         #undef WAIT_FOR
     }
@@ -5713,7 +5916,7 @@ int main(int argc, char **argv)
         static const int ids[] = { APP_TERMINAL, APP_FILES, APP_EDITOR, APP_PYTHON, APP_CAR, APP_WEB, APP_ELECTRONICS,
                                    APP_ARDUINO, APP_CLAUDE, APP_MEDIA, APP_WIFI, APP_SETTINGS, APP_TASKMGR,
                                    APP_CALCULATOR, APP_NOTES, APP_CLOCK, APP_IMAGES, APP_WHATSAPP, APP_PROBE, APP_DEVTOOLS, APP_HEALTH, APP_BTSCAN, APP_UPDATE,
-                                   APP_APPSTORE };
+                                   APP_APPSTORE, APP_RUNPROG };
         static const int presses[] = { NZ_KEY_DOWN, NZ_KEY_UP, NZ_KEY_RIGHT, NZ_KEY_LEFT, NZ_KEY_L, NZ_KEY_R, NZ_KEY_DOWN };
         ui_set_mode(UI_HANDHELD);
         frame_hook = NULL;

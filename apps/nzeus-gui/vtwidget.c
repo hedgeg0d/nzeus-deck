@@ -1258,7 +1258,7 @@ int vtw_spawn(lv_obj_t *vt, char *const argv[], int use_pty)
     t->exit_code = -1;
     t->outq_len = 0;
     if (use_pty && spawn_pty(t, argv) == 0) return 0;
-    return spawn_pipes(t, argv);                  /* no PTYs (the console): plain pipes */
+    return spawn_pipes(t, argv);                  /* no PTY to be had: plain pipes */
 }
 
 /* pipe mode: the program prints "\n" but the screen needs "\r\n" (a PTY
@@ -1276,8 +1276,8 @@ static void feed_translated(vtw_t *t, const char *buf, size_t n)
 }
 
 /* Pipes, but the program on the far end has a real terminal (an SSH session
- * with a remote pty, as the console has no PTYs itself): keys go out as
- * terminal bytes and the output is shown as it is. */
+ * with a remote pty, when this end runs on pipes): keys go out as terminal
+ * bytes and the output is shown as it is. */
 void vtw_set_raw_pipe(lv_obj_t *vt, int on)
 {
     vtw_t *t = get(vt);

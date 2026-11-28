@@ -43,7 +43,11 @@ static lv_obj_t *status_right;     /* Wi-Fi, battery, clock */
 static lv_obj_t *badge;            /* e.g. "CLAUDE" while Claude can reach the console */
 static int selected;               /* index of the selected tile */
 
-const char *home_app_name(int app) { return (app >= 0 && app < APP_ALL_COUNT) ? names[app] : "?"; }
+const char *home_app_name(int app)
+{
+    if (app == APP_RUNPROG) return "Program";               /* (the program screen: in no list) */
+    return (app >= 0 && app < APP_ALL_COUNT) ? names[app] : "?";
+}
 
 /* Move the selection frame to tile i. */
 static void select_tile(int i)

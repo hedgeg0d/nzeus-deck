@@ -7,8 +7,9 @@
  *   - draws its screen with our 8 x 16 font (box-drawing and block
  *     characters are drawn as lines and rectangles by our own code),
  *   - turns our keyboard events into the bytes a terminal program expects,
- *   - optionally runs the program itself (through a pseudo-terminal on the
- *     PC, through plain pipes on the console, which has no PTYs).
+ *   - optionally runs the program itself (through a pseudo-terminal, or
+ *     through plain pipes where there are no PTYs; the console has had
+ *     PTYs since Linux 7.2).
  *
  * Only the rows libvterm reports as changed are redrawn.
  *

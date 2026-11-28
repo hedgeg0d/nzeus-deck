@@ -513,7 +513,7 @@ static void click_obj(lv_obj_t *o)
 
 static int is_open(int id) { NzApp *a = apps_get(id); return a && a->root; }
 static void close_app(int id) { NzApp *a = apps_get(id); if (a && a->root) apps_close(a); run(20); }
-static void close_all(void) { for (int id = 0; id < APP_ALL_COUNT; id++) close_app(id); run(20); }
+static void close_all(void) { for (int id = 0; id <= APP_RUNPROG; id++) close_app(id); run(20); }
 
 static void expect_expr(const char *want, const char *what)
 {

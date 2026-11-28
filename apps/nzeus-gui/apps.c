@@ -232,7 +232,7 @@ void apps_mode_changed(void)
 extern NzApp app_terminal, app_files, app_editor, app_settings, app_python, app_images, app_wifi, app_media,
              app_arduino, app_car, app_claude, app_electronics, app_web,
              app_taskmgr, app_calculator, app_notes, app_clock, app_whatsapp, app_probe, app_devtools, app_health, app_btscan, app_update,
-             app_appstore;
+             app_appstore, app_runprog;
 extern int (*files_open_audio_fn)(const char *path);   /* app_files.c */
 int app_media_open(const char *path);                  /* app_media.c */
 extern int (*files_open_image_fn)(const char *path);   /* app_files.c */
@@ -274,6 +274,7 @@ void apps_init(void)
     apps_register(&app_btscan);
     apps_register(&app_update);
     apps_register(&app_appstore);
+    apps_register(&app_runprog);                     /* (the program screen: no menu opens it) */
     files_open_audio_fn = app_media_open;
     files_open_image_fn = app_images_open;
     files_open_text_fn = app_editor_open_file;       /* text files open in the Editor */

@@ -66,7 +66,7 @@ static void fake_sysinfo(char *buf, size_t size)
 
 static void close_all_apps(void)
 {
-    for (int id = 0; id < APP_ALL_COUNT; id++) { NzApp *a = apps_get(id); if (a && a->root) apps_close(a); }
+    for (int id = 0; id <= APP_RUNPROG; id++) { NzApp *a = apps_get(id); if (a && a->root) apps_close(a); }
     run(50);
 }
 

@@ -19,7 +19,10 @@ enum {
     /* the extra tools (desktop start menu; not on the home grid) */
     APP_TASKMGR = APP_COUNT, APP_CALCULATOR, APP_NOTES, APP_CLOCK, APP_IMAGES, APP_WHATSAPP,
     APP_PROBE, APP_DEVTOOLS, APP_HEALTH, APP_BTSCAN, APP_UPDATE, APP_APPSTORE,
-    APP_ALL_COUNT
+    APP_ALL_COUNT,
+    /* the program screen (app_runprog.c): the App Store and Home tiles open it with
+     * a program, so it is in no menu or list (it comes after APP_ALL_COUNT) */
+    APP_RUNPROG = APP_ALL_COUNT
 };
 
 /* Called when an app is opened. Return 1 if the app was started, 0 if it
