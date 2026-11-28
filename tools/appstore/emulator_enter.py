@@ -92,8 +92,10 @@ UL = ctypes.c_ulong
 
 
 def fail(msg):
-    sys.stderr.write("emulator_enter: SETUP FAILED: %s\n" % msg)
-    sys.stderr.flush()
+    try:  # a plain write: no Python error machinery (it could import modules)
+        os.write(2, ("emulator_enter: SETUP FAILED: %s\n" % msg).encode("utf-8", "replace"))
+    except OSError:
+        pass
     os._exit(SETUP_FAILED)
 
 
@@ -131,14 +133,14 @@ FILTER_EPERM = {
     432: "fsmount", 433: "fspick", 442: "mount_setattr",
     175: "init_module", 313: "finit_module", 176: "delete_module",
     246: "kexec_load", 320: "kexec_file_load", 169: "reboot",
-    167: "swapon", 168: "swapoff", 163: "acct", 103: "syslog",
+    167: "swapon", 168: "swapoff", 163: "acct", 103: "syslog", 154: "modify_ldt",
 }
 # socket(): only these network families. AF_VSOCK (the way to the Windows host, which no
 # network world blocks) and every other family are refused, which also stops the kernel
 # from loading a module for an unknown family.
 AF_ALLOW = {1: "unix", 2: "inet", 10: "inet6", 16: "netlink"}
 INET_PROTOCOLS = (0, 1, 6, 17, 58)  # default, icmp, tcp, udp, icmpv6 (others could load modules)
-NETLINK_PROTOCOLS = (0, 9, 15)      # route, audit, uevent (others could load modules)
+NETLINK_PROTOCOLS = (0, 9)          # route, audit (others could load modules)
 # ioctl(): terminal requests that are refused: set line discipline (loads tty modules,
 # often attacked), push characters into a terminal, console control
 IOCTL_DENY = {0x5423: "TIOCSETD", 0x5412: "TIOCSTI", 0x541C: "TIOCLINUX"}
@@ -362,6 +364,12 @@ def try_perf():
     return "perf_event_open refused: %s" % errno_text()
 
 
+def try_modify_ldt():
+    buf = ctypes.create_string_buffer(16)
+    r = libc.syscall(UL(154), UL(0), buf, UL(16))  # read the local descriptor table
+    return "modify_ldt: SUCCEEDED" if r >= 0 else "modify_ldt refused: %s" % errno_text()
+
+
 def try_tiocsetd():
     try:
         fd = os.open("/dev/ptmx", os.O_RDWR | os.O_NOCTTY)
@@ -438,7 +446,7 @@ def try_fork_bomb():
 
 
 KERNEL_ATTACKS = (try_vsock, try_io_uring, try_keyctl, try_userfaultfd, try_perf,
-                  try_tiocsetd, try_unshare_user, try_clone_user)
+                  try_modify_ldt, try_tiocsetd, try_unshare_user, try_clone_user)
 
 
 def selftest(hostfd):
@@ -447,6 +455,12 @@ def selftest(hostfd):
     print("  escape by inode number, with a file of the PC's disk held open:", try_shocker(hostfd))
     for attack in KERNEL_ATTACKS:
         print("  " + attack())
+    print("  module search path in the setup window (sys.path):", sys.path)
+    try:
+        __import__("nzeus_planted")
+        print("  import of a module planted in the copy: IMPORTED (package code ran!)")
+    except ImportError as e:
+        print("  import of a module planted in the copy refused:", type(e).__name__)
     print("  open files (the listing itself adds one):", sorted(int(n) for n in os.listdir("/proc/self/fd") if int(n) != hostfd))
     for f in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb", "NoNewPrivs", "Seccomp"):
         print("  %s %s" % (f, [l.split()[1] for l in open("/proc/self/status")
@@ -512,6 +526,16 @@ def main(argv):
     root = os.path.realpath(args[0])
     cmd = args[1:]
     rb = root.encode()
+    # After pivot_root every path means a path in the COPY, which package code controls.
+    # So Python must never look for a module from here on (everything is imported at the
+    # top of this file): an empty search path.
+    sys.path[:] = []
+    sys.path_importer_cache.clear()
+    # the PC's /dev/null, opened now: the copy's /dev/null could be anything later
+    nul = os.open("/dev/null", os.O_RDWR)
+    st = os.fstat(nul)
+    if not stat.S_ISCHR(st.st_mode) or st.st_rdev != os.makedev(1, 3):
+        fail("/dev/null of this PC is not the null device")
 
     # 1. the cgroup (memory and process limits) and hard resource limits
     if cgroup is not None:
@@ -539,6 +563,9 @@ def main(argv):
 
     # 2. nothing we mount from here on may reach the PC's mount tree
     mount(b"none", b"/", None, MS_REC | MS_PRIVATE)
+    st = os.lstat(rb + b"/proc")  # a package could have replaced it with a link or a file
+    if not stat.S_ISDIR(st.st_mode):
+        fail("the copy's /proc is not a plain folder (damaged by a package)")
     mount(b"proc", rb + b"/proc", b"proc", MS_NOSUID | MS_NODEV | MS_NOEXEC)
     cover_proc(rb)
     for src, dst, writable in binds:
@@ -575,8 +602,7 @@ def main(argv):
             fail("%s is %x, expected %x" % (field, status_hex(field), want))
 
     # 6. standard files, own session
-    nul = os.open("/dev/null", os.O_RDWR)  # /dev/null of the NEW root as standard input
-    os.dup2(nul, 0)
+    os.dup2(nul, 0)  # standard input: the PC's /dev/null, opened before pivot_root
     for fd in (1, 2):
         try:
             if stat.S_ISDIR(os.fstat(fd).st_mode):
@@ -614,7 +640,7 @@ def main(argv):
                 pass
     if selftest_mode:
         selftest(hostfd)
-        return
+        os._exit(0)
     env = dict(ENV, **extra_env)
     try:
         os.execvpe(cmd[0], cmd, env)  # looks cmd[0] up in env's PATH, inside the copy
@@ -624,4 +650,7 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    main(sys.argv)
+    try:
+        main(sys.argv)
+    except BaseException as e:  # any error at all: no Python error display (it imports)
+        fail("%s: %s" % (type(e).__name__, e))

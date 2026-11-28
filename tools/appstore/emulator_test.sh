@@ -49,6 +49,7 @@ BOX_PIDS=1024          # processes + threads of one worker's sandboxes
 ALL_PIDS=8192          # processes + threads of all sandboxes together
 ALL_MEMORY_PERCENT=60  # all sandboxes together: at most this share of the PC's memory
 OUTPUT_LIMIT=20M       # output kept from one command
+BOX_KILL_AFTER=2       # seconds between the polite stop and the KILL at a time limit
 
 die() { echo "emulator_test: ERROR: $*" >&2; exit 1; }
 say() { echo "emulator_test: $*"; }
@@ -122,9 +123,13 @@ echo $(( MEM_TOTAL / 100 * ALL_MEMORY_PERCENT )) > "$CG/boxes/memory.max" || die
 echo "$ALL_PIDS" > "$CG/boxes/pids.max" || die "cannot set pids.max"
 CGW=
 # make_cgroup N: the cgroup of worker N (sets CGW)
+# (and "wNc" for the clean-copy check, see clean_copy_works)
 make_cgroup() {
+    local c
     CGW=$CG/boxes/w$1
-    mkdir -p "$CGW" && echo "$BOX_MEMORY" > "$CGW/memory.max" && echo "$BOX_PIDS" > "$CGW/pids.max"
+    for c in "$CGW" "${CGW}c"; do
+        mkdir -p "$c" && echo "$BOX_MEMORY" > "$c/memory.max" && echo "$BOX_PIDS" > "$c/pids.max" || return 1
+    done
 }
 
 # ------------------------------------------------------------ safe removal
@@ -233,27 +238,77 @@ new_copy() {
     mkdir -p "$M/var/cache/apt/archives/partial"
 }
 
+# copy_intact: the parts of the copy the sandbox setup relies on are still plain
+# (a package script running as root could replace them)
+copy_intact() {
+    test -d "$M/proc" && ! test -L "$M/proc" && test -c "$M/dev/null" && ! test -L "$M/dev/null"
+}
+oom_kills() { awk '$1 == "oom_kill" { print $2 }' "$CGW/memory.events" 2>/dev/null; }
+# clean_copy_works NET|OFF [emulator_enter OPTION...]: does the same sandbox, with the
+# same options (folders shown inside, network), start in a brand new, untouched copy?
+clean_copy_works() {
+    local wd=$WD m=$M ok=0 net=$1; shift
+    local uns=(unshare --mount --pid --ipc --uts --fork --kill-child) opts=()
+    if test "$net" = off; then uns+=(--net); opts+=(--lo); fi
+    if new_copy > /dev/null 2>&1; then
+        timeout -k 2 60 "${uns[@]}" python3 -I "$ENTER" --status-fd 3 --cgroup "${CGW}c" "${opts[@]}" \
+            "$@" "$M" /bin/true 3> "$WD/status" < /dev/null > /dev/null 2>&1
+        test "$(cat "$WD/status" 2>/dev/null)" = ok && ok=1
+    fi
+    cleanup_work_dir "$WD"
+    WD=$wd; M=$m
+    test $ok = 1
+}
+
 # box NET|OFF OUTFILE SECONDS [emulator_enter OPTION...] ROOT COMMAND [ARG...]
 # Runs one command in the test copy, in a sandbox of its own, in the background (a stop
 # signal then acts at once), with a time limit. OFF = own empty network world.
 # Output (at most OUTPUT_LIMIT) goes through a pipe into OUTFILE, so the package code
 # never holds a file of the PC's disk. The sandbox writes "ok" into WD/status (file 3)
-# as its very last step before the command; anything else there means the sandbox
-# could not be set up, and the whole run stops. (The exit code is not trusted for
-# that: a package could exit with any number.)
+# as its very last step before the command. (The exit code is not trusted for that: a
+# package could exit with any number.) When the status is not "ok":
+#   - the package damaged the copy, or the same sandbox (same options) starts fine in a
+#     brand new copy (then the reason is the time limit, the memory limit, or damage):
+#     this PACKAGE broke it. The reason goes to WD/box-failed (the package is recorded
+#     install-failed) and the run goes on.
+#   - otherwise the sandbox itself is broken: the WHOLE run stops (fatal_setup).
 box() {
-    local net=$1 out=$2 secs=$3 rc; shift 3
+    local net=$1 out=$2 secs=$3 rc oom0 reason= a pre=(); shift 3
     local uns=(unshare --mount --pid --ipc --uts --fork --kill-child)
     local opts=(--status-fd 3 --cgroup "$CGW")
     if test "$net" = off; then uns+=(--net); opts+=(--lo); fi
+    rm -f "$WD/box-failed"
+    if ! copy_intact; then
+        echo "the package damaged the test copy (/proc or /dev/null is not what it was)" | tee "$WD/box-failed" > "$out"
+        return 213
+    fi
     : > "$WD/status"
+    oom0=$(oom_kills)
     # (unshare ignores the polite TERM signal, so the KILL 2 s later is what ends a hang)
-    ( timeout -k 2 "$secs" "${uns[@]}" python3 -I "$ENTER" "${opts[@]}" "$@" 3> "$WD/status" < /dev/null 2>&1 |
+    ( timeout -k "$BOX_KILL_AFTER" "$secs" "${uns[@]}" python3 -I "$ENTER" "${opts[@]}" "$@" 3> "$WD/status" < /dev/null 2>&1 |
         head -c "$OUTPUT_LIMIT" > "$out"; exit "${PIPESTATUS[0]}" ) & CHILD=$!
     wait "$CHILD"; rc=$?
     CHILD=
-    if test "$(cat "$WD/status" 2>/dev/null)" != ok; then fatal_setup "$out"; return 213; fi
-    return $rc
+    test "$(cat "$WD/status" 2>/dev/null)" = ok && return $rc
+    if ! copy_intact; then
+        reason="the package damaged the test copy"
+    else
+        # same options in a brand new copy (tried twice, in case the PC was just busy):
+        # if it starts there, the sandbox is fine and only this package's copy is not
+        for a in "$@"; do test "$a" = "$M" && break; pre+=("$a"); done  # this box's options
+        if clean_copy_works "$net" "${pre[@]}" || { sleep 5; clean_copy_works "$net" "${pre[@]}"; }; then
+            if test "$(oom_kills)" != "$oom0"; then reason="out of memory (this worker's memory limit)"
+            elif test $rc -eq 124 || test $rc -eq 137; then reason="time limit reached before it started"
+            else reason="it starts in a new copy, so this package damaged its copy"; fi
+        fi
+    fi
+    if test -n "$reason"; then
+        a=$(grep -m 1 'SETUP FAILED' "$out")
+        echo "$reason${a:+: $a}" > "$WD/box-failed"
+        echo "(the sandbox did not start: $reason)" >> "$out"
+        return 213
+    fi
+    fatal_setup "$out"; return 213
 }
 # in_copy COMMAND...: a short command in the copy, offline; prints its output
 in_copy() {
@@ -270,10 +325,18 @@ NETWORK_ERRORS='Could not resolve|Temporary failure|Failed to fetch|Connection (
 
 test_package() {
     local w=$1 name=$2 kind=$3 cmd=$4 ver=$5
-    local log=$LOGS/$name.log rc flag verdict seen_lib seen_crash seen_hang f
+    local log rc f
     local arch=$CACHE/worker-$w/archives
+    # names from the catalog go into a file name, "sh -c" and "python3 -c": plain ones only
+    case "$name" in
+        ''|.*|*[!A-Za-z0-9.+-]*) echo "bad package name: $name" >> "$LOGS/_bad-names.log"; RESULT=install-failed; return ;;
+    esac
+    log=$LOGS/$name.log
     : > "$log"
     echo "package $name $ver ($kind, command $cmd)" >> "$log"
+    case "$cmd" in
+        ''|*[!A-Za-z0-9._+-]*) echo "bad command name: $cmd" >> "$log"; RESULT=install-failed; return ;;
+    esac
     mkdir -p "$arch/partial"
     new_copy >> "$log" 2>&1 || { echo "could not set up the test copy" >> "$log"; RESULT=retry; return; }
     # 1. download only, with the PC's network. Only the image's own apt runs here (no
@@ -286,6 +349,7 @@ test_package() {
             apt-get -qq --print-uris -o Dir::Cache::Archives=/tmp/nzeus-none/ install "$0" > /tmp/nzeus-debs
             apt-get "$@" install --download-only "$0"' "$name" "${APT_OPTS[@]}"
     rc=$?
+    box_failed && return
     if test $rc -ne 0; then
         tail -n 30 "$WD/dl.out" >> "$log"
         if grep -Eq "$NETWORK_ERRORS" "$WD/dl.out"; then echo "network problem: not recorded" >> "$log"; RESULT=retry; return; fi
@@ -307,20 +371,37 @@ test_package() {
         --env DEBCONF_NONINTERACTIVE_SEEN=true "$M" apt-get "${APT_OPTS[@]}" install "$name"
     rc=$?
     tail -n 60 "$WD/apt.out" >> "$log"
+    box_failed && return
     if test $rc -ne 0; then
         echo "apt-get install failed (exit $rc); a package script that needs the network fails here on purpose" >> "$log"
         RESULT=install-failed; return
     fi
+    check_package "$kind" "$cmd"
+}
+
+# box_failed: did the last box not start because of this package? Then say why in the
+# log and record install-failed. (Uses $log of the caller.)
+box_failed() {
+    test -e "$WD/box-failed" || return 1
+    echo "the sandbox did not start for this package: $(cat "$WD/box-failed")" >> "$log"
+    RESULT=install-failed
+}
+
+# check_package KIND COMMAND: the checks after the install (uses $log, sets RESULT)
+check_package() {
+    local kind=$1 cmd=$2 rc flag verdict seen_lib seen_crash seen_hang bad
     for bad in systemd systemd-sysv udev dbus; do
         if in_copy dpkg-query -W -f='${Status}' "$bad" | grep -q 'install ok installed'; then
             echo "$bad got installed (the Deck blocks it)" >> "$log"; RESULT=install-failed; return
         fi
+        box_failed && return
     done
 
     if test "$kind" = lib; then
         # a Python library: it must import
         box off "$WD/run.out" $((START_TIMEOUT * 6)) "$M" python3 -c "import $cmd"
         rc=$?
+        box_failed && return
         tail -n 20 "$WD/run.out" >> "$log"
         echo "import $cmd: exit $rc" >> "$log"
         if test $rc -eq 0; then RESULT=ok
@@ -332,12 +413,14 @@ test_package() {
 
     # a program: it has to exist, then one of three flags must run and exit
     if ! in_copy sh -c "command -v $cmd" > /dev/null 2>&1; then
+        box_failed && return
         echo "command $cmd not found after the install" >> "$log"; RESULT=install-failed; return
     fi
     seen_lib=0; seen_crash=0; seen_hang=0; verdict=
     for flag in --version --help -h; do
         box off "$WD/run.out" "$START_TIMEOUT" --env TERM=xterm "$M" "$cmd" "$flag"
         rc=$?
+        box_failed && return
         { echo "--- $cmd $flag: exit $rc"; head -c 600 "$WD/run.out" | tr -cd '[:print:][:space:]'; echo; } >> "$log"
         if grep -Eq 'error while loading shared libraries|cannot open shared object' "$WD/run.out"; then
             seen_lib=1
@@ -429,6 +512,12 @@ print("   unshare(new user world):", "SUCCEEDED" if r == 0 else "refused: " + __
     echo "   with the filter (a real run):"
     in_copy python3 -c "$QPY"
     in_copy sh -c 'unshare -U true; echo "   unshare -U (util-linux) exit $?"'
+    # a module planted in the copy where the PC's Python looks for its own modules: the
+    # sandbox setup (python3 of the PC, after pivot_root) must never import it
+    PYDIR=$(python3 -I -c 'import sys; print("/usr/lib/python%d.%d" % sys.version_info[:2])')
+    mkdir -p "$M$PYDIR"; echo 'open("/tmp/PLANTED-RAN", "w").write("yes")' > "$M$PYDIR/nzeus_planted.py"
+    echo "(planted $PYDIR/nzeus_planted.py in the copy; control: the PC's python3 normally searches"
+    echo " $(python3 -I -c 'import sys; print(" ".join(sys.path))'))"
     echo "10. the attacks natively (x86-64 python inside the finished sandbox; the control"
     echo "    lines show each attack WORKS before the powers are dropped / before the filter):"
     box off "$WD/self.out" 300 --selftest "$M"; cat "$WD/self.out"
@@ -438,12 +527,53 @@ print("   unshare(new user world):", "SUCCEEDED" if r == 0 else "refused: " + __
     ln -sf /etc/shadow "$CACHE/worker-probe/link.deb"
     python3 -I "$ENTER" --scrub "$CACHE/worker-probe"
     ls -A "$CACHE/worker-probe" | sed 's/^/   left: /'; rmdir "$CACHE/worker-probe" && echo "   (folder empty)"
+    echo "    the planted module ran? $(test -e "$M/tmp/PLANTED-RAN" && echo YES || echo no)"
     echo "12. a fake 'sandbox failed' exit code (213) from package code does not stop the run:"
-    box off "$WD/x.out" 60 "$M" sh -c 'exit 213'; echo "   exit $?, status file: $(cat "$WD/status")"
-    echo "13. standard output is a folder of the PC (fchdir into it would be a way out): no start"
-    ( timeout 30 unshare --mount --pid --ipc --uts --net --fork --kill-child python3 -I "$ENTER" --lo         --cgroup "$CGW" "$M" /bin/true 1< /var/tmp 2> "$WD/fd.err" ); echo "   exit $?: $(grep -m 1 -E "Error|FAILED" "$WD/fd.err")"
+    box off "$WD/x.out" 60 "$M" sh -c 'exit 213'
+    echo "   exit $?, status file: $(cat "$WD/status"), box-failed: $(cat "$WD/box-failed" 2>/dev/null || echo none)"
+    echo "13. standard output is a folder of the PC (fchdir into it would be a way out):"
+    echo "   (Python itself refuses to start then, so a small harness makes fd 1 a folder after"
+    echo "   Python started and then runs emulator_enter.py: its own check must refuse)"
+    : > "$WD/status"
+    timeout 60 unshare --mount --pid --ipc --uts --net --fork --kill-child python3 -I -c '
+import os, runpy, sys
+os.dup2(os.open("/var/tmp", os.O_RDONLY), 1)
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")' "$ENTER" --status-fd 3 --cgroup "$CGW" --lo "$M" /bin/true \
+        3> "$WD/status" 2> "$WD/fd.err" < /dev/null
+    echo "   exit $?: $(grep -m 1 'SETUP FAILED' "$WD/fd.err"); status file: [$(cat "$WD/status")]"
+    echo "14. a package that damages the copy: a postinst replaces /dev/null with a folder and"
+    echo "    tries to replace /proc (as root, in its own sandbox):"
+    box off "$WD/x.out" 60 "$M" sh -c 'rm /dev/null && mkdir /dev/null && echo "   /dev/null is now a folder"
+        rmdir /proc 2>&1 | sed "s/^/   /"; mv /proc /proc.x 2>&1 | sed "s/^/   /"'
+    cat "$WD/x.out"
+    log=$WD/fake.log; : > "$log"; RESULT=
+    check_package prog sh
+    echo "   the checks after the install: $RESULT; log: $(cat "$log")"
+    echo "   whole run stopped? $(test -e "$CACHE/setup-failed" && echo YES || echo no)"
+    ( copy_intact() { return 0; }; box off "$WD/x.out" 60 "$M" /bin/true
+      echo "   even without the PC-side check the sandbox starts (it uses the PC's /dev/null): exit $?, status $(cat "$WD/status")" )
+    cleanup_work_dir "$WD"; new_copy || die "cannot make a test copy"
+    echo "15. /proc replaced by a link (the sandbox refuses it inside a box, so the PC side does"
+    echo "    it here to test the guards):"
+    mv "$M/proc" "$M/proc.x"; ln -s /tmp "$M/proc"
+    log=$WD/fake.log; : > "$log"; RESULT=
+    check_package prog sh
+    echo "   the checks after the install: $RESULT; log: $(cat "$log")"
+    echo "   without the PC-side check, emulator_enter.py refuses it itself, and box sees that"
+    echo "   a new copy works, so only this package fails:"
+    ( copy_intact() { return 0; }; box off "$WD/x.out" 60 "$M" /bin/true; echo "   box exit $?";
+      echo "   box-failed: $(cat "$WD/box-failed")" )
+    echo "   whole run stopped? $(test -e "$CACHE/setup-failed" && echo YES || echo no)"
+    cleanup_work_dir "$WD"; new_copy || die "cannot make a test copy"
+    echo "16. a box stopped by the time limit / the memory limit before it was ready:"
+    BOX_KILL_AFTER=0.01 box off "$WD/x.out" 0.01 "$M" /bin/true; echo "   time limit 0.01 s: exit $?, box-failed: $(cat "$WD/box-failed")"
+    echo 0 > "$CGW/memory.max"
+    box off "$WD/x.out" 60 "$M" /bin/true; echo "   memory limit 0: exit $?, box-failed: $(cat "$WD/box-failed")"
+    echo "$BOX_MEMORY" > "$CGW/memory.max"
+    echo "   whole run stopped? $(test -e "$CACHE/setup-failed" && echo YES || echo no)"
     cleanup_work_dir "$WD"; WD=
-    rmdir "$CGW" 2>/dev/null
+    rmdir "$CGW" "${CGW}c" 2>/dev/null
     exit 0
 fi
 
@@ -494,7 +624,7 @@ worker() {
     local w=$1 line name kind cmd ver t0 t1 secs
     WD=
     make_cgroup "$w" || { echo "[w$w] cannot make its cgroup"; exit 1; }
-    trap 'cleanup_work_dir "$WD"; rmdir "$CGW" 2>/dev/null' EXIT
+    trap 'cleanup_work_dir "$WD"; rmdir "$CGW" "${CGW}c" 2>/dev/null' EXIT
     # a stop signal: ignore further ones (Ctrl-C reaches every process) while cleaning up
     trap 'trap "" INT TERM; exit 143' INT TERM
     while :; do
