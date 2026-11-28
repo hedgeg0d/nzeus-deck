@@ -350,11 +350,13 @@ int as_home_has(const char *name)
     return 0;
 }
 
-/* read home.txt first if that hasn't happened yet (saving a list that was never
- * read would wipe the owner's tiles); 0 = it can't be read, change nothing */
+/* read home.txt again before each change: saving a list that was never read
+ * would wipe the owner's tiles, and one read a while ago (Home reads it each
+ * time it shows) may miss a tile the helper added since; 0 = it can't be
+ * read, change nothing */
 static int home_ready(void)
 {
-    if (!home_loaded) as_home_load();
+    as_home_load();
     return home_loaded;
 }
 

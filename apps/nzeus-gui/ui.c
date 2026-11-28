@@ -182,6 +182,7 @@ static void pointer_edge(void)
  * and A works as the left mouse button. */
 void ui_buttons(uint32_t held)
 {
+    home_buttons(held);                            /* (a held D-pad doesn't turn Home's pages) */
     /* the D-pad is the pointer only in desktop mode, and not while a pop-up
      * is open (then the D-pad moves through the pop-up instead) */
     if (mode != UI_DESKTOP || nzui_active()) { pad_hold_frames = 0; pad_down = 0; return; }

@@ -937,6 +937,16 @@ static int runprog_row_has(const char *text, int exact)
 }
 static int runprog_shows(const char *text) { return runprog_row_has(text, 0); }
 
+/* Is there a tile called `name` on the Home page shown now? */
+static int home_page_has(const char *name)
+{
+    for (int i = 0; i < 12; i++) {
+        const char *t = home_tile_name(i);
+        if (t && !strcmp(t, name)) return 1;
+    }
+    return 0;
+}
+
 /* The number in a small file (a pretend program's process number), 0 = none */
 static int file_number(const char *path)
 {
@@ -2589,13 +2599,12 @@ int main(int argc, char **argv)
             for (int j = 0; j < as_count(); j++) marked += as_get(j)->installed;
             check(marked == 1 && as_get(as_find("htop"))->installed, "App Store catalog: other status lines are ignored");
 
-            /* the Home pages. First a change before anything read home.txt: it is
-             * read first, so the tiles already there are kept (nothing else in
-             * this program has touched home.txt yet) */
+            /* the Home pages. A change reads home.txt first (Home has read it before,
+             * when it was empty), so the tiles written there since are kept */
             file_put(home, "htop\n");
             as_home_add("2048");
             check(file_is(home, "htop\n2048\n") && as_home_count() == 2,
-                  "App Store Home: adding before home.txt was read keeps the tiles already there");
+                  "App Store Home: adding reads home.txt first, so the tiles written there since are kept");
             as_home_remove("2048");
             check(file_is(home, "htop\n"), "App Store Home: removing keeps the others");
             /* home.txt keeps only programs still installed (installed.txt) */
@@ -3238,6 +3247,180 @@ int main(int argc, char **argv)
                 long grew = heap_used() - before;
                 printf("      program screen: 10 x open/close: memory %+ld bytes\n", grew);
                 check(grew < 4096, "Program screen: opened and closed 10 times, no memory lost");
+
+                /* ---- Home pages (home.c): page 1 = the 12 apps as always; page 2 = the App
+                 *      Store tile, then the programs in home.txt (11 fit); then 12 a page.
+                 *      Pages come and go by themselves. (The pretend programs above are
+                 *      still there: ninvaders runs, nethack does not exist.) ---- */
+                {
+                    const char *hinst = NZ_DIR "/appstore/installed.txt", *hhome = NZ_DIR "/appstore/home.txt";
+                    const char *eleven = "ninvaders\nhtop\nw3m\ngit\nipython3\navrdude\nunits\ncmus\n2048\ntmux\nlynx\n";
+                    const char *twelve = "ninvaders\nhtop\nw3m\ngit\nipython3\navrdude\nunits\ncmus\n2048\ntmux\nlynx\nnethack-console\n";
+                    int was = home_selected(), dots = 0, lit = -1;
+                    if (system("rm -rf " NZ_DIR "/appstore && mkdir -p " NZ_DIR "/appstore") != 0) {}
+                    home_refresh();
+                    home_dots(&dots, &lit);
+                    check(home_page_count() == 2 && home_page() == 1 && home_tile_name(0) && !strcmp(home_tile_name(0), "Terminal") &&
+                          !strcmp(home_tile_name(10), "Tools") && !strcmp(home_tile_name(11), "Settings") && dots == 2 && lit == 0,
+                          "Home pages: a new Deck has 2 pages; page 1 = the 12 apps as before; 2 dots, the first lit");
+                    tap(11);                                      /* R1 */
+                    home_dots(&dots, &lit);
+                    check(home_page() == 2 && home_selected() == 0 && home_tile_name(0) && !strcmp(home_tile_name(0), "App Store") &&
+                          !home_tile_name(1) && dots == 2 && lit == 1,
+                          "Home pages: R1 -> page 2 with only the App Store tile (selected); the second dot lit");
+                    save("core_home_page2_new");
+                    tap(11);
+                    check(home_page() == 2, "Home pages: R1 on the last page stays there");
+                    tap(10);                                      /* L1 */
+                    check(home_page() == 1 && home_selected() == 0, "Home pages: L1 -> back to page 1");
+                    tap(10);
+                    check(home_page() == 1, "Home pages: L1 on page 1 stays there");
+
+                    /* 11 programs (and a Python library, and gcc which is not installed any more) */
+                    file_put(hinst, "ninvaders\nhtop\nw3m\ngit\nipython3\navrdude\nunits\ncmus\n2048\ntmux\nlynx\nnethack-console\npython3-yaml\n");
+                    file_put(hhome, "ninvaders\nhtop\nw3m\npython3-yaml\ngit\nipython3\ngcc\navrdude\nunits\ncmus\n2048\ntmux\nlynx\n");
+                    home_refresh();
+                    tap(11);
+                    check(home_page_count() == 2 && home_page() == 2 && home_tile_name(1) && !strcmp(home_tile_name(1), "ninvaders") &&
+                          home_tile_name(4) && !strcmp(home_tile_name(4), "git") && home_tile_name(11) && !strcmp(home_tile_name(11), "lynx"),
+                          "Home pages: 11 programs fit on page 2, in home.txt's order (still 2 pages)");
+                    check(!home_page_has("python3-yaml"), "Home pages: a Python library in home.txt gets no tile");
+                    check(!home_page_has("gcc"), "Home pages: a program that is no longer installed gets no tile");
+                    save("core_home_page2");
+
+                    /* the 12th program: page 3 appears; removed again: page 3 goes */
+                    file_put(hhome, twelve);
+                    home_refresh();
+                    home_dots(&dots, &lit);
+                    check(home_page_count() == 3 && home_page() == 2 && dots == 3 && lit == 1,
+                          "Home pages: 12 programs -> page 3 appears (3 dots)");
+                    tap(11);
+                    home_dots(&dots, &lit);
+                    check(home_page() == 3 && home_tile_name(0) && !strcmp(home_tile_name(0), "nethack-console") && !home_tile_name(1) &&
+                          lit == 2, "Home pages: page 3 has the 12th program (the third dot lit)");
+                    save("core_home_page3");
+                    file_put(hhome, eleven);
+                    home_refresh();
+                    home_dots(&dots, &lit);
+                    check(home_page_count() == 2 && home_page() == 2 && dots == 2 && lit == 1,
+                          "Home pages: the 12th removed -> page 3 goes away (Home shows page 2)");
+
+                    /* the D-pad across pages */
+                    tap(10);
+                    for (int i = 0; i < 3; i++) { home_key(NZ_KEY_UP); home_key(NZ_KEY_LEFT); }
+                    for (int i = 0; i < 3; i++) home_key(NZ_KEY_RIGHT);   /* tile 3: the right column, top row */
+                    home_key(NZ_KEY_RIGHT);
+                    check(home_page() == 2 && home_selected() == 0,
+                          "Home pages: RIGHT from page 1's right column -> page 2, the first tile of the same row");
+                    home_key(NZ_KEY_LEFT);
+                    check(home_page() == 1 && home_selected() == 3,
+                          "Home pages: LEFT from page 2's left column -> page 1, the last tile of the same row");
+                    home_key(NZ_KEY_LEFT); home_key(NZ_KEY_LEFT); home_key(NZ_KEY_LEFT);
+                    *keys |= 1u << 5; frames(60); *keys &= ~(1u << 5); frames(2);   /* hold RIGHT ~1 s */
+                    check(home_page() == 1 && home_selected() == 3,
+                          "Home pages: holding RIGHT stops at the end of the row (only a new press turns the page)");
+                    home_key(NZ_KEY_DOWN); home_key(NZ_KEY_DOWN); home_key(NZ_KEY_RIGHT);
+                    check(home_page() == 2 && home_selected() == 8 && !strcmp(home_tile_name(8), "cmus"),
+                          "Home pages: ... the same from the bottom row (lands on the bottom row)");
+                    for (int i = 0; i < 4; i++) home_key(NZ_KEY_RIGHT);
+                    check(home_page() == 2 && home_selected() == 11, "Home pages: RIGHT on the last page's right column stays there");
+                    file_put(hhome, twelve);
+                    home_refresh();
+                    home_key(NZ_KEY_UP);                          /* tile 7: the right column, middle row */
+                    home_key(NZ_KEY_RIGHT);
+                    check(home_page() == 3 && home_selected() == 0,
+                          "Home pages: RIGHT onto a page whose row is empty -> that page's last tile");
+                    home_key(NZ_KEY_DOWN); home_key(NZ_KEY_RIGHT);
+                    check(home_page() == 3 && home_selected() == 0, "Home pages: no tile below or beside -> the selection stays");
+                    home_key(NZ_KEY_LEFT);
+                    check(home_page() == 2 && home_selected() == 3, "Home pages: LEFT from page 3 -> page 2, the last tile of the top row");
+
+                    /* SELECT + L1 is still a screenshot (and doesn't change the page) */
+                    {
+                        const char *shots = "/tmp/fake_sdcard/nzeus/shots";
+                        int pngs = count_pngs(shots);
+                        *keys |= 1u << 0; frames(2);              /* hold SELECT ... */
+                        *keys |= 1u << 10; frames(1);             /* ... and press L1 */
+                        *keys &= ~(1u << 10); frames(2);
+                        *keys &= ~(1u << 0); frames(3);
+                        check(count_pngs(shots) == pngs + 1 && home_page() == 2 && ui_mode() == UI_HANDHELD,
+                              "Home pages: SELECT + L1 still takes a screenshot and stays on the page");
+                    }
+
+                    /* A on a program tile: the program screen runs the tile's command */
+                    tap(11);                                      /* page 3: nethack-console = the command nethack */
+                    tap(13);                                      /* A */
+                    WAIT_FOR(app_runprog_status()[0] && !app_runprog_running());
+                    check(apps_focused() && apps_focused()->id == APP_RUNPROG && strstr(app_runprog_status(), "Could not start nethack"),
+                          "Home pages: A on a program tile -> the program screen with its command from the list (nethack)");
+                    apps_close(apps_get(APP_RUNPROG)); frames(2);
+                    tap(10); home_key(NZ_KEY_RIGHT);              /* page 2 (tile 0), RIGHT: tile 1, ninvaders */
+                    unlink("/tmp/fake_runprog/ninvaders.pid");
+                    tap(13);
+                    WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
+                    check(home_tile_name(1) && !strcmp(home_tile_name(1), "ninvaders") && apps_focused() &&
+                          apps_focused()->id == APP_RUNPROG && app_runprog_running() && runprog_shows("FAKE PROGRAM READY"),
+                          "Home pages: A on the ninvaders tile -> it runs on the program screen");
+                    /* meanwhile the store's helper changes home.txt: Home reads it when it shows again */
+                    file_put(hhome, eleven);
+                    apps_close(apps_get(APP_RUNPROG)); frames(2);
+                    check(apps_focused() == NULL && home_page_count() == 2,
+                          "Home pages: back from an app, Home reads home.txt again (page 3 gone)");
+
+                    /* the App Store tile; START from page 2 */
+                    for (int i = 0; i < 3; i++) home_key(NZ_KEY_UP);
+                    home_key(NZ_KEY_LEFT);                        /* (tile 1 -> tile 0: the App Store) */
+                    tap(13); frames(3);
+                    check(home_page() == 2 && home_selected() == 0 && apps_focused() && apps_focused()->id == APP_APPSTORE,
+                          "Home pages: A on the App Store tile opens the App Store");
+                    WAIT_FOR(app_appstore_state() == S_LIST); frames(3);
+                    tap(14); frames(3);
+                    check(apps_focused() == NULL && home_page() == 2, "Home pages: back from the App Store, still on page 2");
+                    home_key(NZ_KEY_START); frames(3);
+                    check(home_page() == 1 && home_selected() == 11 && apps_focused() && apps_focused()->id == APP_SETTINGS,
+                          "Home pages: START on page 2 -> Settings (page 1, its tile selected)");
+                    apps_close(apps_focused()); frames(3);
+
+                    /* no memory kept by reading home.txt again and again (also when it changes) */
+                    {
+                        long hb = 0;
+                        for (int i = 0; i < 11; i++) {
+                            if (i == 1) hb = heap_used();         /* (the first round warms up) */
+                            file_put(hhome, i % 2 ? twelve : eleven);
+                            home_refresh();
+                            tap(11);
+                        }
+                        long hg = heap_used() - hb;
+                        printf("      home pages: 10 x changed and read again: memory %+ld bytes\n", hg);
+                        check(hg < 2048, "Home pages: home.txt changed and read 10 times, no memory lost");
+                    }
+
+                    /* a restart (Home built again) reads home.txt again */
+                    file_put(hhome, "2048\nhtop\ncmus\nw3m\n");
+                    ui_show_handheld_home();
+                    lv_obj_clean(lv_scr_act());
+                    home_create();
+                    frames(2);
+                    check(home_page() == 1 && home_page_count() == 2 && home_selected() == 0,
+                          "Home pages: a restart starts on page 1");
+                    tap(11);
+                    check(home_tile_name(1) && !strcmp(home_tile_name(1), "2048") && home_tile_name(4) &&
+                          !strcmp(home_tile_name(4), "w3m") && !home_tile_name(5),
+                          "Home pages: a restart (Home built again) reads home.txt again");
+                    for (int i = 0; i < 3; i++) home_key(NZ_KEY_RIGHT);
+                    home_key(NZ_KEY_DOWN);
+                    check(home_selected() == 4, "Home pages: DOWN onto a shorter row -> its last tile");
+
+                    /* back as it was for the tests after this */
+                    if (system("rm -rf " NZ_DIR "/appstore") != 0) {}
+                    home_refresh();
+                    tap(10);
+                    for (int i = 0; i < 3; i++) { home_key(NZ_KEY_UP); home_key(NZ_KEY_LEFT); }
+                    for (int i = 0; i < was / 4; i++) home_key(NZ_KEY_DOWN);
+                    for (int i = 0; i < was % 4; i++) home_key(NZ_KEY_RIGHT);
+                    check(home_page() == 1 && home_page_count() == 2 && home_selected() == was,
+                          "Home pages: (test set-up) back on page 1 where it was");
+                }
                 setenv("PATH", old_path, 1);
                 unsetenv("NZ_GAMES_DIRS");
             }

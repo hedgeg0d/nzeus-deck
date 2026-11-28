@@ -31,6 +31,7 @@ typedef int (*home_open_fn)(int app);
 
 void home_create(void);                         /* build the home screen on the current screen */
 void home_key(int key);                         /* one button press (handheld mode) */
+void home_buttons(unsigned held);               /* the buttons held now, 1 bit per NZ_KEY_ (every frame) */
 void home_set_status(const char *clock, int battery_percent, int wifi_on);
 void home_set_charging(int on);
 void home_battery_text(char *out, size_t n, int battery_percent, int is_charging);   /* (also the desktop) */
@@ -41,5 +42,10 @@ const char *home_app_name(int app);
 int  home_selected(void);
 int  home_app_icon(int app);                     /* ICON_* for an app (icons.h) */
 void home_refresh(void);                         /* the App Store changed its Home tiles (home.txt) */
+/* Home pages: page 1 = the 12 apps, page 2 = the App Store tile + programs, ... */
+int  home_page(void);                            /* the page shown, 1 = the first (tests) */
+int  home_page_count(void);                      /* how many pages there are (tests) */
+const char *home_tile_name(int i);               /* tile i's name on the page shown, NULL = none (tests) */
+void home_dots(int *count, int *lit);            /* the page dots: how many, which one is lit (tests) */
 
 #endif

@@ -939,6 +939,6 @@ const char *app_appstore_row(int i)
 }
 
 NzApp app_appstore = {
-    .id = APP_APPSTORE, .title = "App Store", .icon = ICON_FOLDER,
+    .id = APP_APPSTORE, .title = "App Store", .icon = ICON_STORE,
     .create = create, .key = key, .destroy = destroy,
 };
