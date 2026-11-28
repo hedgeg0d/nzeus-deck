@@ -69,7 +69,7 @@ Mac and Linux steps, and what to do if the screen stays black:
   colour codes and other bench helpers), Arduino (USB serial), Probe (voltmeter,
   oscilloscope and I2C scanner with the NZEUS Probe board)
 - **App Store:** more than 9,900 free Debian programs and Python libraries that have
-  been checked to run on the console, installed and opened with the buttons
+  passed an automatic check on a PC copy of the system, installed and opened with the buttons
   ([how it works](#app-store))
 - **System:** a desktop mode with movable windows, 6 colour themes, mouse and
   keyboard support, Arabic text, Task manager, System health, Developer toolbox,
@@ -84,13 +84,14 @@ Mac and Linux steps, and what to do if the screen stays black:
 
 The App Store is a list of free programs you can add to the console, a bit like the
 store on a phone. Open it from **Home page 2** (it is the first tile there). Pick a
-category, pick a program, press **A** to install it and **A** again to open it.
+category, pick a program, press **A**, confirm the question, and when it is done press **A** again to open it.
 You never need to type a Linux command.
 
-- **Tested or Should run:** programs marked **Tested** have been tried on a real
-  console and come first. Programs marked **Should run** passed an automatic check
-  on a PC copy of the system, but nobody has tried them on a console yet. Most
-  programs are this kind, so a few may not behave well on a small screen.
+- **Tested or Should run:** every program so far is marked **Should run**: it
+  passed an automatic check on a PC copy of the system, but nobody has tried it on a
+  console yet, so a few may not behave well on a small screen. A **Tested** shelf
+  (programs tried on a real console, shown first) appears in the store once programs
+  are marked as tried in `tools/appstore/tested.txt`.
 - **It needs Wi-Fi.** Programs are downloaded from Debian's own servers. Join a
   network in the Wi-Fi app first.
 - **The first install takes about a minute longer**, because the console also
@@ -98,15 +99,17 @@ You never need to type a Linux command.
 - **Programs open full screen.** The buttons work like a keyboard: A = Enter,
   B = Esc, Y = Ctrl+C, the D-pad = arrow keys, L1 and R1 = Page Up and Page Down.
   **START** opens a menu where you can close the program.
-- **Each program gets a tile** on Home page 2 (and 3, and so on). You can hide a
+- **Each program (not Python libraries) gets a tile** on Home page 2 (and 3, and so on). You can hide a
   tile from the store's details page.
 - **Removing:** only programs you installed from the App Store can be removed,
   and only by the App Store (details page, **Y = Remove**). NZEUS Deck itself can't
   be removed there.
 - **A fresh `install.bat` removes them.** The programs live in the system
-  image, which `install.bat` replaces. Install them again from the store.
-- **Debian 12 gets no more security updates** from Debian once its support ends.
-  Keep that in mind for programs that talk to the internet.
+  image, which `install.bat` replaces. The store still works afterwards and shows
+  them as not installed; install them again if you want them.
+- **Debian 12 on this console gets no security updates.** Debian's security
+  servers no longer list the mipsel kind of console processor, so programs you
+  install are never patched. Keep that in mind for programs that talk to the internet.
 
 How the list is made: [design](docs/specs/2026-11-28-app-store-design.md) and
 [test report](reports/appstore/emulator-report.md). To try it on your own console,
