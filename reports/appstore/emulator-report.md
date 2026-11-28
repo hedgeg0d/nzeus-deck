@@ -4,8 +4,8 @@
 
 A first run of `tools/appstore/emulator_test.sh` on the 23 starter programs from
 the design (section 8), to prove the test works and to measure how long it takes.
-The full run over the whole candidate list (10,195 packages) is a separate step;
-its counts and failure list will be added here.
+The full run over the whole candidate list (10,195 packages) is at the end of this
+report.
 
 Setup: WSL Ubuntu, 32 CPUs, 16 packages at the same time (the default, CPUs / 2),
 Debian 12 mipsel under qemu-mipsel, an overlay mount on the kept NZEUS build root
@@ -75,3 +75,30 @@ escapes and shows each one refused.
 
 Re-run of the dry run with the sandbox: **23 of 23 ok**, 33 s wall clock, 16 at a
 time.
+
+## Full run (2026-11-28)
+
+The same test over the whole candidate list: **10,195 packages tested**.
+
+| Result | Packages |
+|---|---|
+| ok | 9,985 |
+| missing-lib | 88 |
+| crash | 91 |
+| install-failed | 23 |
+| hang | 8 |
+
+Only the 9,985 that came out **ok** went into
+`core/deck-modern/appstore/catalog.tsv` (6,661 programs and 3,324 Python libraries). The other 210 stay out of the store.
+Every row has label S (Should run) until the owner tries programs on a real console
+and fills `tools/appstore/tested.txt`.
+
+Failures by kind (package names from the results file):
+
+**missing-lib** (88): 0install-core, afnix, batalert, cadabra2, haskell-misfortune, ippsample, nss-updatedb, python3-aiopg, python3-aioxmlrpc, python3-branca, python3-catalogue, python3-cmor, python3-coda, python3-concurrent-log-handler, python3-cppy, python3-defconqt, python3-django-bitfield, python3-django-etcd-settings, python3-django-formtools, python3-django-model-utils, python3-django-netfields, python3-django-push-notifications, python3-djangorestframework-flex-fields, python3-djangorestframework-simplejwt, python3-dxchange, python3-dxfile, python3-dynaconf, python3-enzyme, python3-fasttext, python3-flake8-blind-except, python3-flask-api, python3-flask-seeder, python3-flask-talisman, python3-gau2grid, python3-gflanguages, python3-gnucap, python3-gnucash, python3-hfst, python3-httpsig, python3-hug, python3-importmagic, python3-isbnlib, python3-isospec, python3-libmodernize, python3-libnatpmp, python3-matplotlib-inline, python3-meep, python3-meep-mpi-default, python3-meep-openmpi, python3-mockldap, python3-oslosphinx, python3-otf2, python3-pampy, python3-primecountpy, python3-pycallgraph, python3-pylint-common, python3-pynput, python3-pysolr, python3-qrencode, python3-qt5reactor, python3-rbd, python3-rediscluster, python3-requirement-parser, python3-ruamel.yaml.clib, python3-screed, python3-setuptools-gettext, python3-singledispatch, python3-social-django, python3-sorl-thumbnail, python3-soupsieve, python3-sphinxtesters, python3-srsly, python3-swagger-spec-validator, python3-tds, python3-traittypes, python3-unicorn, python3-uwsgidecorators, python3-wimsapi, python3-zeroc-ice, python3-zookeeper, slurm-client-emulator, slurmrestd, uwsgi-plugin-alarm-curl, uwsgi-plugin-alarm-xmpp, uwsgi-plugin-curl-cron, uwsgi-plugin-emperor-pg, uwsgi-plugin-rack-ruby3.1, uwsgi-plugin-router-access
+
+**crash** (91): algotutor, alsa-oss, android-logtags-tools, apulse, auto-apt-proxy, avr-libc, cmtk, coco-java, command-not-found, compartment, dante-client, ddskk, debci, developers-reference, dgit-infrastructure, divxcomp, dmm-utils, duma, felix-main, fl-cow, fonty-rg, ftools-fv, hdf5-helpers, hollywood, indi-starbook-ten, indigo-utils, ipig, ipv6pref, janino, jenkins-debian-glue, jeuclid-cli, jeuclid-mathviewer, jgit-cli, junit, leaktracer, mangohud, mew-beta-bin, mew-bin, minlog, mono-gac, mpdtoys, netpipes, node-nunjucks, nyquist, osptoolkit, pcp-export-pcp2elasticsearch, pcp-export-pcp2graphite, pcp-export-pcp2influxdb, pcp-export-pcp2json, pcp-export-pcp2spark, pcp-export-pcp2xlsx, pcp-export-pcp2xml, pcp-export-pcp2zabbix, phyutility, pixelmed-webstart-apps, proxychains, python3-cpuinfo, python3-django-cacheops, python3-django-casclient, python3-django-graphene, python3-django-haystack, python3-django-haystack-redis, python3-django-imagekit, python3-django-ipware, python3-django-ldapdb, python3-django-libsass, python3-django-maintenance-mode, python3-django-parler, python3-django-pyscss, python3-django-tables2, python3-drmaa, python3-frozendict, python3-harp, python3-postgresfixture, python3-pyequihash, python3-pypass, python3-searx, python3-sphinx-qt-documentation, python3-stringtemplate3, python3-xapian-haystack, ruby-standalone, rust-web-gdb, slay, spview, squeak-vm, sysvinit-utils, tclcl, tmperamental, tomcat-jakartaee-migration, vim-runtime, visolate
+
+**install-failed** (23): coreutils, crowdsec, debian-edu-router-config, dummydroid, eye, fp-compiler-3.2.2, fp-ide-3.2.2, im, lava-dispatcher-host, lcl-utils-2.2, lintian, maildrop, mrrescue, prelude-manager, prewikka, pv-grub-menu, slrnpull, spf-tools-python, ssmtp, stone, swi-prolog-core, telnetd-ssl, tin
+
+**hang** (8): empire-hub, ngetty, openwince-jtag, osmo-bsc-meas-utils, python3-dmidecode, python3-preludedb, tetrinet-server, uim

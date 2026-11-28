@@ -2711,7 +2711,7 @@ int main(int argc, char **argv)
                       "status) [ -e $D/slow_status ] && sleep 1.5; [ -e $D/broken ] && echo BROKEN\n"
                       "  [ -f $I ] && while read -r n; do echo \"INSTALLED $n\"; done < $I ;;\n"
                       "plan) sleep 0.2; [ -e $D/plan_error ] && { echo \"error $(cat $D/plan_error)\"; exit 1; }\n"
-                      "  echo 'STEP lists'; sleep 0.2; echo 'DOWNLOAD 2150'; echo 'SPACE 5300'; echo 'EXTRA 1' ;;\n"
+                      "  echo 'STEP lists'; sleep 0.8; echo 'DOWNLOAD 2150'; echo 'SPACE 5300'; echo 'EXTRA 1' ;;\n"
                       "install) echo 'STEP download'; echo 'PROGRESS 0'; sleep 0.2; echo 'PROGRESS 50'\n"
                       "  [ -e $D/install_error ] && { echo \"error $(cat $D/install_error)\"; exit 1; }\n"
                       "  [ -e $D/install_silent ] && exit 1\n"

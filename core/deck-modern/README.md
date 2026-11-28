@@ -12,6 +12,8 @@ Also kept here (each goes to the image and can go through the signed updater):
 | --- | --- | --- |
 | `wifi-join-core.sh` | the Wi-Fi joiner (wpa_supplicant); `wifi-join.sh` runs it with Debian's programs | `deck-bin/wifi-join-core.sh` |
 | `bt/` | `nzeus-bt`, the Bluetooth program: source, tests, the checked static build (`bt/README.md`) | `deck-bin/nzeus-bt.bin` |
+| `nzeus-apps.sh` | the App Store's helper: `status`, `plan NAME`, `install NAME`, `remove NAME`, `repair` (runs apt for the App Store; one program name at a time, only names in the catalog) | `deck-bin/nzeus-apps.sh` |
+| `appstore/catalog.tsv` | the App Store's list of programs, made by `tools/appstore/build_catalog.py` | image: `/usr/local/lib/nzeus/appstore/catalog.tsv`; updater kind `appstore/catalog.tsv` (mode 644) |
 | `python-examples/` | the Python app's examples | `/usr/local/lib/nzeus/python-examples/` |
 | `build/emoji/` (not in git) | emoji pictures, made by `python tools/make_emoji.py` (Twemoji, CC-BY 4.0) | image: `/usr/local/lib/nzeus/emoji` + link `NZ_DIR/emoji`; updater (`--emoji`): `NZ_DIR/emoji` |
 
@@ -86,7 +88,8 @@ remaining work.
 (`--modern` is still accepted and changes nothing). The installer accepts only
 `nzeus-modern`, `deck-bin/NAME` (mode 755), `python-examples/NAME.py` and
 `emoji/NAME` (mode 644; emoji only when published with `--emoji`, about 1400
-small files, so a check takes longer then). It verifies downloads before
+small files, so a check takes longer then) and `appstore/catalog.tsv` (mode 644, the
+App Store's list; left out if it was not made). It verifies downloads before
 replacing managed files, keeps originals, and marks the transaction pending.
 It restarts the Deck application, not the kernel. A failed rollback retains
 its pending marker and backups for recovery.

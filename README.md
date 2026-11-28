@@ -68,6 +68,9 @@ Mac and Linux steps, and what to do if the screen stays black:
   adapter, and a PDF health report in English and Arabic), Electronics (resistor
   colour codes and other bench helpers), Arduino (USB serial), Probe (voltmeter,
   oscilloscope and I2C scanner with the NZEUS Probe board)
+- **App Store:** more than 9,900 free Debian programs and Python libraries that have
+  been checked to run on the console, installed and opened with the buttons
+  ([how it works](#app-store))
 - **System:** a desktop mode with movable windows, 6 colour themes, mouse and
   keyboard support, Arabic text, Task manager, System health, Developer toolbox,
   screenshots and signed app updates
@@ -76,6 +79,38 @@ Mac and Linux steps, and what to do if the screen stays black:
   Retro Blue**; to start straight on the desktop, **Settings > Startup > Start in:
   Desktop** (plugging in a mouse also opens it). Your own wallpaper and icons can
   replace them: see [CUSTOM-ICONS.md](apps/nzeus-gui/CUSTOM-ICONS.md)
+
+### App Store
+
+The App Store is a list of free programs you can add to the console, a bit like the
+store on a phone. Open it from **Home page 2** (it is the first tile there). Pick a
+category, pick a program, press **A** to install it and **A** again to open it.
+You never need to type a Linux command.
+
+- **Tested or Should run:** programs marked **Tested** have been tried on a real
+  console and come first. Programs marked **Should run** passed an automatic check
+  on a PC copy of the system, but nobody has tried them on a console yet. Most
+  programs are this kind, so a few may not behave well on a small screen.
+- **It needs Wi-Fi.** Programs are downloaded from Debian's own servers. Join a
+  network in the Wi-Fi app first.
+- **The first install takes about a minute longer**, because the console also
+  downloads Debian's list of programs. Later installs are quicker.
+- **Programs open full screen.** The buttons work like a keyboard: A = Enter,
+  B = Esc, Y = Ctrl+C, the D-pad = arrow keys, L1 and R1 = Page Up and Page Down.
+  **START** opens a menu where you can close the program.
+- **Each program gets a tile** on Home page 2 (and 3, and so on). You can hide a
+  tile from the store's details page.
+- **Removing:** only programs you installed from the App Store can be removed,
+  and only by the App Store (details page, **Y = Remove**). NZEUS Deck itself can't
+  be removed there.
+- **A fresh `install.bat` removes them.** The programs live in the system
+  image, which `install.bat` replaces. Install them again from the store.
+- **Debian 12 gets no more security updates** from Debian once its support ends.
+  Keep that in mind for programs that talk to the internet.
+
+How the list is made: [design](docs/specs/2026-11-28-app-store-design.md) and
+[test report](reports/appstore/emulator-report.md). To try it on your own console,
+follow [the checklist](docs/APP-STORE-CONSOLE-CHECKLIST.md).
 
 ### Console and system
 
@@ -116,7 +151,7 @@ Everything builds on a Windows PC in WSL Ubuntu, or on any Linux PC.
 ```bash
 bash setup_lvgl.sh               # downloads LVGL 8.3.1
 bash setup_test_tools.sh         # builds a PC copy of Dropbear for the tests
-bash build_nzeus_gui.sh pc       # builds the Deck for the PC and runs its 709 checks
+bash build_nzeus_gui.sh pc       # builds the Deck for the PC and runs its 854 checks
 bash build_nzeus_modern.sh       # cross-builds the console program (mipsel)
 bash ports/r36s-hichip/validate-board.sh
 bash ports/r36s-hichip/build-experimental.sh   # kernel; needs the linux-hichip tree (below)
