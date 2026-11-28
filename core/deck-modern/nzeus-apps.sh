@@ -6,7 +6,9 @@
 #
 #   status        INSTALLED name (one per program the store installed),
 #                 BROKEN (an install was interrupted)
-#   plan NAME     DOWNLOAD kb, SPACE kb, EXTRA n   (a dry run: nothing changes)
+#   plan NAME     DOWNLOAD kb, SPACE kb, EXTRA n   (no program is installed, but it is
+#                 not free of side effects: it takes the lock, may set the clock, may
+#                 download Debian's list of programs, and may print STEP lists)
 #   install NAME  STEP lists|download|install, PROGRESS percent, DONE
 #   remove NAME   DONE
 #   repair        DONE
@@ -15,7 +17,7 @@
 # Safety rules (see docs/specs/2026-11-28-app-store-design.md, 6.4):
 #   - a name must be a row of catalog.tsv AND only a-z 0-9 + . - (never starts
 #     with "-"), or nothing is run;
-#   - an install may not remove anything, and may not need systemd, udev or dbus;
+#   - an install may not remove anything (apt runs with --no-remove), and may not need systemd, udev or dbus;
 #   - only programs the store installed (installed.txt) can be removed, and never
 #     one that is part of the system image (image-packages.txt);
 #   - one job at a time (a lock), and never while the Update app is working;
@@ -23,13 +25,17 @@
 #     "allow unauthenticated".
 # NZ_APPS_* change paths and programs (PC tests only). Works with dash and BusyBox ash.
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none
+set -f                                            # no file-name patterns in text we split (apt's output, headers)
+QUIET=                                            # set to 1 to hide STEP/PROGRESS lines
 PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"      # (nzeus-clock, dpkg: after any fake ones)
 
 D=${NZ_DECK_DIR:-/tmp/nzeus-data/nzeus}           # NZEUS Deck's own folder (/data, kept)
 APPDIR=$D/appstore
 INSTALLED=$APPDIR/installed.txt                   # one program name per line
 LOG=$APPDIR/last.log                              # everything apt printed
-DRY=$APPDIR/dry-run.txt                           # the last dry run
+DRY=$APPDIR/dry-run.txt                           # the last dry run (what would be installed)
+SIZES=$APPDIR/sizes.txt                           # apt's size answer for the last plan
+STAMP=$APPDIR/lists-updated                       # touched after each good "apt-get update"
 RC=$APPDIR/apt-exit.txt                           # apt's exit status (the pipe hides it)
 CATALOG=${NZ_APPS_CATALOG:-/usr/local/lib/nzeus/appstore/catalog.tsv}
 IMAGE_PKGS=${NZ_APPS_IMAGE_PKGS:-/usr/local/lib/nzeus/appstore/image-packages.txt}
@@ -241,26 +247,41 @@ switch_to_archive() {
     return 0
 }
 
+# put sources.list back if the archive did not help either
+undo_archive() {
+    test -f "$SOURCES.before-archive" && mv -f "$SOURCES.before-archive" "$SOURCES"
+    rm -f "$APTCONF/91nzeus-archive"
+}
+
 # Debian's list of programs: only when it is missing or older than OLD_DAYS
 refresh_lists() {
-    if find "$LISTS" -maxdepth 1 -name '*Packages*' -mtime -$OLD_DAYS 2>/dev/null | grep -q .; then
+    # apt stamps its list files with the SERVER's date (frozen for bookworm on mipsel),
+    # so the age comes from our own stamp file, which we touch after each good update
+    have=1
+    find "$LISTS" -maxdepth 1 -name '*Packages*' 2>/dev/null | grep -q . || have=0
+    if test "$have" = 1 && find "$STAMP" -mtime -$OLD_DAYS 2>/dev/null | grep -q .; then
         return 0
     fi
     extra=0
-    find "$LISTS" -maxdepth 1 -name '*Packages*' 2>/dev/null | grep -q . || extra=$LISTS_KB
+    test "$have" = 1 || extra=$LISTS_KB
     need_space $(( SPARE_KB + extra ))
     say "STEP lists"
     QUIET=1
     if ! run_apt update; then
         # "bookworm" gone from deb.debian.org? Then try the archive, once.
-        if grep 'deb\.debian\.org' "$LOG" | grep -Eqi "does not have a Release file|404|Not Found" &&
+        # (only the "no Release file" message means that; a lone 404 is just a bad moment)
+        if grep 'deb\.debian\.org' "$LOG" | grep -Eqi "does not have a Release file" &&
            switch_to_archive; then
-            run_apt update || { QUIET=; fail "$(reason)"; }
+            if ! run_apt update; then
+                undo_archive
+                QUIET=; fail "$(reason)"
+            fi
         else
             QUIET=; fail "$(reason)"
         fi
     fi
     QUIET=
+    touch "$STAMP"
 }
 
 # ---------------------------------------------------------------- dry runs
@@ -276,6 +297,7 @@ dry_run() {
 # do_plan NAME: get ready, dry-run the install, refuse anything unsafe, and
 # set DL (kB to download), SP (kB more on the card) and EX (extra packages)
 do_plan() {
+    ALREADY=0
     zram_on
     check_net_and_clock
     refresh_lists
@@ -296,12 +318,26 @@ do_plan() {
         fail "Something went wrong. Details are in nzeus/appstore/last.log."
     fi
     n=$(grep -c '^Inst ' "$DRY")
-    test "$n" -gt 0 || fail "This program is already installed."
+    if test "$n" = 0; then
+        # nothing to fetch: fine if the program is already on the system (it just
+        # was not in our record: power cut, repair, or it came in as a dependency)
+        is_installed "$1" || fail "Something went wrong. Details are in nzeus/appstore/last.log."
+        ALREADY=1; DL=0; SP=0; EX=0
+        return 0
+    fi
     EX=$(( n - 1 ))
-    set -- $(sed -n 's/^Need to get \([0-9][0-9.,]*\) \([kMG]*B\).*/\1 \2/p' "$DRY" | head -n 1)
+    # "apt-get -s" stops before it prints sizes; a real run that answers "no" prints them
+    nice -n 10 apt-get --assume-no --no-remove install "$1" > "$SIZES" 2>&1 < /dev/null
+    cat "$SIZES" >> "$LOG"
+    set -- $(sed -n 's/^Need to get \([0-9][0-9.,]*\) \([kMG]*B\).*/\1 \2/p' "$SIZES" | head -n 1)
     DL=0; test -n "$1" && DL=$(to_kb "$1" "$2")
-    set -- $(sed -n 's/^After this operation, \([0-9][0-9.,]*\) \([kMG]*B\) of additional.*/\1 \2/p' "$DRY" | head -n 1)
+    set -- $(sed -n 's/^After this operation, \([0-9][0-9.,]*\) \([kMG]*B\) of additional.*/\1 \2/p' "$SIZES" | head -n 1)
     SP=0; test -n "$1" && SP=$(to_kb "$1" "$2")
+}
+
+# is the package on the system? (dpkg's own word for it)
+is_installed() {
+    test "$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null)" = "install ok installed"
 }
 
 # record NAME in installed.txt once (temp file + rename: never half-written)
@@ -326,7 +362,7 @@ status)
     if test -s "$INSTALLED"; then
         cut -f1 "$CATALOG" | grep -Fxf "$INSTALLED" | while read -r n; do
             valid_name "$n" || continue
-            dpkg -s "$n" > /dev/null 2>&1 && say "INSTALLED $n"
+            is_installed "$n" && say "INSTALLED $n"
         done
     fi
     if test -n "$(dpkg --audit 2>/dev/null)"; then say "BROKEN"; fi
@@ -348,8 +384,10 @@ install)
     do_plan "$2"
     need_space $(( DL + SP + SPARE_KB ))
     QUIET=
-    run_apt install "$2" || fail "$(reason)"
+    # (also when it is already there: that marks it as installed on purpose)
+    run_apt install --no-remove "$2" || fail "$(reason)"
     record_installed "$2"
+    nice -n 10 apt-get clean >> "$LOG" 2>&1 < /dev/null     # the .deb files are not needed any more
     say "DONE"
     ;;
 remove)

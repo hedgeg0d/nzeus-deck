@@ -31,17 +31,15 @@ SOURCES = (
     "deb http://security.debian.org/debian-security bookworm-security main\n"
 )
 
-# a normal dry run: two packages, one of them pulled in
-DRY_OK = (
-    "Reading package lists...\n"
-    "The following NEW packages will be installed:\n  libextra nethack-console\n"
-    "Need to get 1,184 kB/2,000 kB of archives.\n"
-    "After this operation, 4,096 kB of additional disk space will be used.\n"
-    "Inst libextra (1.0 Debian:12.15/stable [mipsel])\n"
-    "Inst nethack-console (3.6 Debian:12.15/stable [mipsel])\n"
-    "Conf libextra (1.0 Debian:12.15/stable [mipsel])\n"
-    "Conf nethack-console (3.6 Debian:12.15/stable [mipsel])\n"
-)
+FIXTURES = HELPERS / "tests/fixtures/apt"        # real apt 2.6 output from the console
+
+
+def fixture(name):
+    return (FIXTURES / (name + ".txt")).read_text()
+
+
+# a normal dry run (apt-get -s): two packages, NO size lines (real apt prints none here)
+DRY_OK = fixture("sim-install-ninvaders")
 
 FAKES = {
     # apt-get: dry runs, update and real runs, all driven by files in $FAKE
@@ -53,6 +51,7 @@ reply() {   # NAME: print $FAKE/NAME.txt, exit with $FAKE/NAME.rc
     exit "$(cat "$FAKE/$1.rc" 2>/dev/null || echo 0)"
 }
 case "$s" in
+*" --assume-no "*) reply assume-no ;;
 *" -s "*)
     case "$s" in
     *" autoremove "*) reply dry-autoremove ;;
@@ -76,6 +75,12 @@ case "$1" in
 -s) exit "$(cat "$FAKE/dpkg-s.rc" 2>/dev/null || echo 0)" ;;
 esac
 exit 0
+''',
+    # dpkg-query: a package is installed when it is a line of $FAKE/installed-pkgs.txt
+    "dpkg-query": r'''#!/bin/sh
+for last do :; done
+if grep -Fxq "$last" "$FAKE/installed-pkgs.txt" 2>/dev/null; then printf 'install ok installed'; exit 0; fi
+exit 1
 ''',
     "df": r'''#!/bin/sh
 echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
@@ -141,6 +146,11 @@ class Apps(unittest.TestCase):
         )
         (root / "swaps").write_text("/dev/zram0 partition 1\n")
         self.say_fake("dry-install.txt", DRY_OK)
+        self.say_fake("assume-no.txt", fixture("assume-no-ninvaders"))
+        self.say_fake("assume-no.rc", "1")
+        self.appdir.mkdir(parents=True)
+        self.stamp = self.appdir / "lists-updated"
+        self.stamp.write_text("")                  # Debian's list was fetched just now
 
     def tearDown(self):
         self.temp.cleanup()
@@ -160,6 +170,11 @@ class Apps(unittest.TestCase):
     def apt_calls(self, ending):
         return [c for c in self.calls() if c.startswith("apt-get ") and c.endswith(ending)]
 
+    def real_installs(self, name):
+        """The real "apt-get install" calls (not the dry run, not the size question)."""
+        return [c for c in self.calls() if c.startswith("apt-get ") and " install " in c + " "
+                and c.endswith(" " + name) and " -s " not in c and "--assume-no" not in c]
+
     def installed(self):
         path = self.appdir / "installed.txt"
         return path.read_text().split() if path.exists() else []
@@ -168,9 +183,10 @@ class Apps(unittest.TestCase):
         self.appdir.mkdir(parents=True, exist_ok=True)
         (self.appdir / "installed.txt").write_text("".join(n + "\n" for n in names), newline="\n")
 
-    def age_lists(self, days):
+    def age_lists(self, days, path=None):
         stamp = time.time() - days * 86400
-        os.utime(self.packages, (stamp, stamp))
+        path = path or self.stamp
+        os.utime(path, (stamp, stamp))
 
     # ---- names
     def test_refuses_name_not_in_catalog(self):
@@ -197,18 +213,32 @@ class Apps(unittest.TestCase):
 
     # ---- plan
     def test_plan_reports_sizes(self):
-        result = self.run_apps("plan", "nethack-console")
+        # real "apt-get -s" output has no sizes; they come from the --assume-no run
+        self.assertNotIn("Need to get", DRY_OK)
+        result = self.run_apps("plan", "ninvaders")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.stdout.split("\n")[:3], ["DOWNLOAD 1184", "SPACE 4096", "EXTRA 1"])
-        self.assertFalse([c for c in self.calls() if " -s " not in c and c.endswith("nethack-console")])
+        self.assertEqual(result.stdout.split("\n")[:3], ["DOWNLOAD 108", "SPACE 528", "EXTRA 1"])
+        self.assertTrue([c for c in self.calls() if "--assume-no" in c])
+        self.assertFalse([c for c in self.calls() if " -s " not in c and c.endswith(" install ninvaders")
+                          and "--assume-no" not in c])
 
-    def test_plan_reads_megabytes(self):
-        self.say_fake("dry-install.txt",
-                      "Need to get 12.5 MB of archives.\n"
-                      "After this operation, 25.6 MB of additional disk space will be used.\n"
-                      "Inst nethack-console (3.6 x [mipsel])\n")
-        result = self.run_apps("plan", "nethack-console")
-        self.assertEqual(result.stdout.split("\n")[:3], ["DOWNLOAD 12800", "SPACE 26214", "EXTRA 0"])
+    def test_plan_reports_sizes_in_megabytes(self):
+        self.say_fake("dry-install.txt", fixture("sim-install-git"))
+        self.say_fake("assume-no.txt", fixture("assume-no-git"))
+        result = self.run_apps("plan", "ninvaders")
+        self.assertEqual(result.stdout.split("\n")[:3], ["DOWNLOAD 17510", "SPACE 102195", "EXTRA 8"])
+
+    def test_plan_of_an_installed_program_changes_nothing(self):
+        self.say_fake("dry-install.txt", fixture("sim-install-htop-installed"))
+        self.say_fake("installed-pkgs.txt", "ninvaders\n")
+        result = self.run_apps("plan", "ninvaders")
+        self.assertEqual(result.stdout.split("\n")[:3], ["DOWNLOAD 0", "SPACE 0", "EXTRA 0"])
+
+    def test_plan_nothing_to_install_and_not_installed_is_an_error(self):
+        self.say_fake("dry-install.txt", fixture("sim-install-htop-installed"))
+        result = self.run_apps("plan", "ninvaders")
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(result.stdout.startswith("error "))
 
     def test_plan_refuses_removal(self):
         self.say_fake("dry-install.txt", DRY_OK + "Remv bash [5.2]\n")
@@ -241,7 +271,7 @@ class Apps(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout.strip(),
                          "error No internet. Connect to Wi-Fi in Settings, then try again.")
-        self.assertEqual(self.apt_calls(" install nethack-console"), [])
+        self.assertEqual(self.real_installs("nethack-console"), [])
 
     def test_clock_1970_and_no_internet(self):
         self.say_fake("today", "19700101")
@@ -286,11 +316,10 @@ class Apps(unittest.TestCase):
         self.assertEqual(self.apt_calls(" update"), [])
 
     def test_card_full_after_the_dry_run(self):
-        self.say_fake("free_kb", "50000")     # list is there; 1184 + 4096 kB + 50 MB are needed
+        self.say_fake("free_kb", "50000")     # list is there; 108 + 528 kB + 50 MB are needed
         result = self.run_apps("install", "nethack-console")
-        self.assertEqual(result.stdout.strip(), "error Not enough space: needs 56 MB, 48 MB free.")
-        self.assertEqual(self.apt_calls(" install nethack-console"),
-                         [c for c in self.apt_calls(" install nethack-console") if " -s " in c])
+        self.assertEqual(result.stdout.strip(), "error Not enough space: needs 51 MB, 48 MB free.")
+        self.assertEqual(self.real_installs("nethack-console"), [])
 
     # ---- Debian's list
     def test_update_only_when_old(self):
@@ -300,9 +329,27 @@ class Apps(unittest.TestCase):
         self.age_lists(8)
         self.assertEqual(self.run_apps("plan", "nethack-console").returncode, 0)
         self.assertEqual(len(self.apt_calls(" update")), 1)
-        self.packages.unlink()
+        # a good update renews the stamp, so the next run does not update again
+        self.assertEqual(self.run_apps("plan", "nethack-console").returncode, 0)
+        self.assertEqual(len(self.apt_calls(" update")), 1)
+        self.stamp.unlink()
         self.assertEqual(self.run_apps("plan", "nethack-console").returncode, 0)
         self.assertEqual(len(self.apt_calls(" update")), 2)
+        self.packages.unlink()
+        self.assertEqual(self.run_apps("plan", "nethack-console").returncode, 0)
+        self.assertEqual(len(self.apt_calls(" update")), 3)
+
+    def test_old_list_files_do_not_mean_old_list(self):
+        # apt dates its files with the server's time (bookworm on mipsel is frozen)
+        self.age_lists(200, self.packages)
+        self.assertEqual(self.run_apps("plan", "nethack-console").returncode, 0)
+        self.assertEqual(self.apt_calls(" update"), [])
+
+    def test_failed_update_leaves_no_stamp(self):
+        self.stamp.unlink()
+        self.say_fake("update.rc", "100")
+        self.assertEqual(self.run_apps("plan", "nethack-console").returncode, 1)
+        self.assertFalse(self.stamp.exists())
 
     def test_update_failure_gives_one_reason(self):
         self.packages.unlink()
@@ -341,7 +388,7 @@ class Apps(unittest.TestCase):
         self.assertIn("bookworm main", sources)
         self.assertIn('Check-Valid-Until "false"', (self.aptconf / "91nzeus-archive").read_text())
 
-    def test_archive_switch_only_once(self):
+    def test_failed_archive_retry_restores_sources(self):
         self.packages.unlink()
         self.say_fake("update.txt", "E: The repository 'http://deb.debian.org/debian bookworm "
                                     "Release' does not have a Release file.\n")
@@ -349,8 +396,19 @@ class Apps(unittest.TestCase):
         result = self.run_apps("plan", "nethack-console")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(len(self.apt_calls(" update")), 2)
-        hosts = set(re.findall(r"https?://([^/\s]+)", (self.root / "sources.list").read_text()))
-        self.assertEqual(hosts, {"archive.debian.org"})
+        self.assertEqual((self.root / "sources.list").read_text(), SOURCES)
+        self.assertFalse((self.aptconf / "91nzeus-archive").exists())
+
+    def test_a_single_404_does_not_switch_to_the_archive(self):
+        self.packages.unlink()
+        self.say_fake("update.txt", "Err:1 http://deb.debian.org/debian bookworm InRelease\n"
+                                    "  404  Not Found [IP: 151.101.2.132 80]\n")
+        self.say_fake("update.rc", "100")
+        result = self.run_apps("plan", "nethack-console")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(len(self.apt_calls(" update")), 1)
+        self.assertEqual((self.root / "sources.list").read_text(), SOURCES)
+        self.assertFalse((self.aptconf / "91nzeus-archive").exists())
 
     # ---- install
     def test_install_progress_and_record(self):
@@ -377,12 +435,32 @@ class Apps(unittest.TestCase):
 
     def test_install_runs_apt_with_status_fd_and_low_priority(self):
         self.run_apps("install", "nethack-console")
-        real = [c for c in self.apt_calls(" install nethack-console") if " -s " not in c]
+        real = self.real_installs("nethack-console")
         self.assertEqual(len(real), 1)
         self.assertIn("APT::Status-Fd=3", real[0])
         self.assertIn("-y", real[0])
+        self.assertIn("--no-remove", real[0])
         self.assertNotIn("--allow-unauthenticated", real[0])
         self.assertNotIn("AllowUnauthenticated", real[0])
+
+    def test_install_cleans_the_package_files_afterwards(self):
+        self.assertEqual(self.run_apps("install", "nethack-console").returncode, 0)
+        calls = self.calls()
+        clean = [i for i, c in enumerate(calls) if c == "apt-get clean"]
+        self.assertEqual(len(clean), 1)
+        real = [i for i, c in enumerate(calls) if c in self.real_installs("nethack-console")]
+        self.assertLess(real[0], clean[0])
+
+    def test_installed_but_not_recorded_gets_recorded(self):
+        # e.g. power cut before the record, a repair, or it came in as a dependency
+        self.say_fake("dry-install.txt", fixture("sim-install-htop-installed"))
+        self.say_fake("installed-pkgs.txt", "ninvaders\n")
+        result = self.run_apps("install", "ninvaders")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.stdout.strip().split("\n")[-1], "DONE")
+        self.assertEqual(self.installed(), ["ninvaders"])
+        real = self.real_installs("ninvaders")
+        self.assertEqual(len(real), 1)              # apt marks it as installed on purpose
 
     def test_install_failure_gives_one_reason_and_no_record(self):
         self.say_fake("real.rc", "100")
@@ -439,7 +517,7 @@ class Apps(unittest.TestCase):
         self.assertEqual(self.calls(), [])
         # a dry run that would remove a system package
         self.set_installed("ninvaders", "nethack-console")
-        self.say_fake("dry-remove.txt", "Remv nethack-console [3.6]\nRemv htop [3.2]\n")
+        self.say_fake("dry-remove.txt", "Remv nethack-console [3.6]\n" + fixture("sim-remove-htop"))
         result = self.run_apps("remove", "nethack-console")
         self.assertEqual(result.returncode, 1)
         self.assertTrue(result.stdout.startswith("error "))
@@ -467,13 +545,14 @@ class Apps(unittest.TestCase):
     # ---- status and repair
     def test_status_lists_installed_and_broken(self):
         self.set_installed("ninvaders", "python3-serial", "not-in-catalog")
+        self.say_fake("installed-pkgs.txt", "ninvaders\npython3-serial\nnot-in-catalog\n")
         result = self.run_apps("status")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(result.stdout.split("\n"), ["INSTALLED ninvaders", "INSTALLED python3-serial", ""])
         self.say_fake("audit.txt", "The following packages are only half installed:\n ninvaders\n")
         result = self.run_apps("status")
         self.assertIn("BROKEN", result.stdout.split("\n"))
-        self.assertNotIn("not-in-catalog", "".join(c for c in self.calls() if c.startswith("dpkg -s")))
+        self.assertNotIn("not-in-catalog", "".join(c for c in self.calls() if c.startswith("dpkg-query")))
 
     def test_status_broken(self):
         self.say_fake("audit.txt", "The following packages are in a mess:\n nethack-console\n")

@@ -1,0 +1,35 @@
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  git-man libcurl3-gnutls liberror-perl libgdbm-compat4 libgdbm6 libperl5.36
+  perl perl-modules-5.36
+Suggested packages:
+  gettext-base git-daemon-run | git-daemon-sysvinit git-doc git-email git-gui
+  gitk gitweb git-cvs git-mediawiki git-svn gdbm-l10n sensible-utils perl-doc
+  libterm-readline-gnu-perl | libterm-readline-perl-perl make
+  libtap-harness-archive-perl
+Recommended packages:
+  patch ssh-client
+The following NEW packages will be installed:
+  git git-man libcurl3-gnutls liberror-perl libgdbm-compat4 libgdbm6
+  libperl5.36 perl perl-modules-5.36
+0 upgraded, 9 newly installed, 0 to remove and 0 not upgraded.
+Inst perl-modules-5.36 (5.36.0-7+deb12u3 Debian:12.15/oldstable [all])
+Inst libgdbm6 (1.23-3 Debian:12.15/oldstable [mipsel])
+Inst libgdbm-compat4 (1.23-3 Debian:12.15/oldstable [mipsel])
+Inst libperl5.36 (5.36.0-7+deb12u3 Debian:12.15/oldstable [mipsel])
+Inst perl (5.36.0-7+deb12u3 Debian:12.15/oldstable [mipsel])
+Inst libcurl3-gnutls (7.88.1-10+deb12u15 Debian:12.15/oldstable [mipsel])
+Inst liberror-perl (0.17029-2 Debian:12.15/oldstable [all])
+Inst git-man (1:2.39.5-0+deb12u3 Debian:12.15/oldstable [all])
+Inst git (1:2.39.5-0+deb12u3 Debian:12.15/oldstable [mipsel])
+Conf perl-modules-5.36 (5.36.0-7+deb12u3 Debian:12.15/oldstable [all])
+Conf libgdbm6 (1.23-3 Debian:12.15/oldstable [mipsel])
+Conf libgdbm-compat4 (1.23-3 Debian:12.15/oldstable [mipsel])
+Conf libperl5.36 (5.36.0-7+deb12u3 Debian:12.15/oldstable [mipsel])
+Conf perl (5.36.0-7+deb12u3 Debian:12.15/oldstable [mipsel])
+Conf libcurl3-gnutls (7.88.1-10+deb12u15 Debian:12.15/oldstable [mipsel])
+Conf liberror-perl (0.17029-2 Debian:12.15/oldstable [all])
+Conf git-man (1:2.39.5-0+deb12u3 Debian:12.15/oldstable [all])
+Conf git (1:2.39.5-0+deb12u3 Debian:12.15/oldstable [mipsel])
