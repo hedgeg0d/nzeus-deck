@@ -21,3 +21,4 @@ wifi-on.sh
 wifi-scan.sh
 nzeus-browser
 nzeus-browser-input.py
+nzeus-apps.sh

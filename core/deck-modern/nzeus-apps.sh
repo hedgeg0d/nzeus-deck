@@ -1,0 +1,393 @@
+#!/bin/sh
+# nzeus-apps.sh status | plan NAME | install NAME | remove NAME | repair
+# The App Store's helper. It runs as root, because the Deck does. The App Store
+# (apps/nzeus-gui/appstore.c) never builds an apt command line itself: it calls
+# this script with ONE program name, and reads the lines it prints:
+#
+#   status        INSTALLED name (one per program the store installed),
+#                 BROKEN (an install was interrupted)
+#   plan NAME     DOWNLOAD kb, SPACE kb, EXTRA n   (a dry run: nothing changes)
+#   install NAME  STEP lists|download|install, PROGRESS percent, DONE
+#   remove NAME   DONE
+#   repair        DONE
+#   any problem   one line "error <plain reason>", and exit status 1
+#
+# Safety rules (see docs/specs/2026-11-28-app-store-design.md, 6.4):
+#   - a name must be a row of catalog.tsv AND only a-z 0-9 + . - (never starts
+#     with "-"), or nothing is run;
+#   - an install may not remove anything, and may not need systemd, udev or dbus;
+#   - only programs the store installed (installed.txt) can be removed, and never
+#     one that is part of the system image (image-packages.txt);
+#   - one job at a time (a lock), and never while the Update app is working;
+#   - Debian's own signatures are always checked: no other source, no
+#     "allow unauthenticated".
+# NZ_APPS_* change paths and programs (PC tests only). Works with dash and BusyBox ash.
+export LC_ALL=C DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none
+PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"      # (nzeus-clock, dpkg: after any fake ones)
+
+D=${NZ_DECK_DIR:-/tmp/nzeus-data/nzeus}           # NZEUS Deck's own folder (/data, kept)
+APPDIR=$D/appstore
+INSTALLED=$APPDIR/installed.txt                   # one program name per line
+LOG=$APPDIR/last.log                              # everything apt printed
+DRY=$APPDIR/dry-run.txt                           # the last dry run
+RC=$APPDIR/apt-exit.txt                           # apt's exit status (the pipe hides it)
+CATALOG=${NZ_APPS_CATALOG:-/usr/local/lib/nzeus/appstore/catalog.tsv}
+IMAGE_PKGS=${NZ_APPS_IMAGE_PKGS:-/usr/local/lib/nzeus/appstore/image-packages.txt}
+LOCK=${NZ_APPS_LOCK:-/run/nzeus-apps.lock}
+UPD_LOCK=${NZ_APPS_UPDATE_LOCK:-/run/nzeus-update.lock}
+ROOTFS=${NZ_APPS_ROOT:-/}                         # where free space is measured
+LISTS=${NZ_APPS_LISTS:-/var/lib/apt/lists}        # Debian's list of programs
+SOURCES=${NZ_APPS_SOURCES:-/etc/apt/sources.list}
+APTCONF=${NZ_APPS_APTCONF:-/etc/apt/apt.conf.d}
+SWAPS=${NZ_APPS_SWAPS:-/proc/swaps}
+ZRAM=${NZ_APPS_ZRAM:-/etc/init.d/nzeus-zram}
+
+SPARE_KB=51200                                    # always keep 50 MB free
+LISTS_KB=53248                                    # Debian's list: about 52 MB on the card
+OLD_DAYS=7                                        # the list is renewed after 7 days
+
+say() { echo "$*"; }
+fail() { echo "error $*"; exit 1; }
+
+# ---------------------------------------------------------------- checks
+
+# a name apt may be given: lower-case letters, digits, + . - ; not starting with - or .
+valid_name() {
+    case "$1" in ''|[!a-z0-9]*|*[!a-z0-9+.-]*) return 1 ;; *) return 0 ;; esac
+}
+
+# is it the first column of a catalog row? (whole-line, exact match: no patterns)
+in_catalog() {
+    cut -f1 "$CATALOG" 2>/dev/null | grep -Fxq -- "$1"
+}
+
+# the name must pass both checks before anything else happens
+check_name() {
+    test -n "$1" || fail "No program name given."
+    valid_name "$1" || fail "That is not a program name."
+    test -s "$CATALOG" || fail "The list of programs is missing."
+    in_catalog "$1" || fail "That program is not in the App Store list."
+}
+
+# ---------------------------------------------------------------- lock
+
+# One job at a time. If the owner is gone (power cut, kill -9), take the lock over.
+lock_apps() {
+    test ! -e "$UPD_LOCK" || fail "Another install or update is running. Please wait until it is done."
+    if ! mkdir "$LOCK" 2>/dev/null; then
+        pid=$(cat "$LOCK/pid" 2>/dev/null)
+        if test -n "$pid" && ! kill -0 "$pid" 2>/dev/null; then
+            rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null
+        fi
+        mkdir "$LOCK" 2>/dev/null || fail "Another install or update is running. Please wait until it is done."
+    fi
+    trap 'rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null' 0
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    echo "$$" > "$LOCK/pid"
+    mkdir -p "$APPDIR" || fail "Cannot write to the nzeus folder."
+    : > "$LOG"                                    # a fresh log for this job
+}
+
+# ---------------------------------------------------------------- numbers
+
+# "1,234" "kB" -> kilobytes (apt prints B, kB, MB or GB, MB and GB with one decimal)
+to_kb() {
+    v=$(echo "$1" | tr -d ,)
+    case "$v" in
+        *.*) int=${v%%.*}; frac=${v#*.}; frac=${frac%"${frac#?}"} ;;
+        *) int=$v; frac=0 ;;
+    esac
+    case "$2" in
+        B) echo $(( (int + 1023) / 1024 )) ;;
+        kB) echo $(( int + (frac > 0 ? 1 : 0) )) ;;
+        MB) echo $(( int * 1024 + frac * 1024 / 10 )) ;;
+        GB) echo $(( int * 1048576 + frac * 104858 )) ;;
+        *) echo 0 ;;
+    esac
+}
+
+# free kilobytes on the system
+free_kb() {
+    set -- $(df -kP "$ROOTFS" 2>/dev/null | tail -n 1)
+    case "$4" in ''|*[!0-9]*) echo 0 ;; *) echo "$4" ;; esac
+}
+
+# fail with "Not enough space: needs X MB, Y MB free." unless NEED_KB are free
+need_space() {
+    free=$(free_kb)
+    if test "$free" -lt "$1"; then
+        fail "Not enough space: needs $(( ($1 + 1023) / 1024 )) MB, $(( free / 1024 )) MB free."
+    fi
+}
+
+# ---------------------------------------------------------------- the network and the clock
+
+# the first Debian address in sources.list
+mirror_url() {
+    line=$(grep -m 1 '^deb ' "$SOURCES" 2>/dev/null)
+    for w in $line; do
+        case "$w" in http://*|https://*) echo "${w%/}"; return ;; esac
+    done
+    echo "http://deb.debian.org/debian"
+}
+
+# set the clock from a "Date:" header of Debian's mirror ("Sat, 28 Nov 2026 10:00:00 GMT")
+set_clock_from() {
+    hdr=$1
+    line=$(printf '%s\n' "$hdr" | tr -d '\r' | grep -i '^date:' | tail -n 1)
+    set -- $line
+    day=$3; mon=$4; year=$5; hms=$6
+    case "$day" in [0-9]|[0-9][0-9]) ;; *) return 1 ;; esac
+    case "$year" in [0-9][0-9][0-9][0-9]) ;; *) return 1 ;; esac
+    case "$hms" in [0-9][0-9]:[0-9][0-9]:[0-9][0-9]) ;; *) return 1 ;; esac
+    case "$mon" in
+        Jan) m=01 ;; Feb) m=02 ;; Mar) m=03 ;; Apr) m=04 ;; May) m=05 ;; Jun) m=06 ;;
+        Jul) m=07 ;; Aug) m=08 ;; Sep) m=09 ;; Oct) m=10 ;; Nov) m=11 ;; Dec) m=12 ;;
+        *) return 1 ;;
+    esac
+    case "$day" in ?) day=0$day ;; esac
+    date -u -s "$year-$m-$day $hms" > /dev/null 2>&1 || return 1
+    nzeus-clock save > /dev/null 2>&1                # keep it for the next start (not vital)
+    return 0
+}
+
+# Debian's server must answer. If the clock is older than the list (a fresh card
+# says 1970), apt refuses every download, so set it from the mirror's own answer.
+check_net_and_clock() {
+    hdr=$(curl -sIfL -m 20 "$(mirror_url)/" 2>/dev/null) ||
+        fail "No internet. Connect to Wi-Fi in Settings, then try again."
+    built=$(sed -n '1s/.* built=\([0-9]*\)-\([0-9]*\)-\([0-9]*\).*/\1\2\3/p' "$CATALOG")
+    now=$(date +%Y%m%d 2>/dev/null)
+    case "$built" in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) return 0 ;; esac
+    case "$now" in ''|*[!0-9]*) now=0 ;; esac
+    if test "$now" -lt "$built"; then
+        set_clock_from "$hdr" || fail "The clock is wrong and could not be set."
+    fi
+}
+
+# zram (compressed swap) on, so apt does not run out of memory
+zram_on() {
+    grep -q zram "$SWAPS" 2>/dev/null && return 0
+    test -x "$ZRAM" && "$ZRAM" start > /dev/null 2>&1
+    return 0
+}
+
+# ---------------------------------------------------------------- running apt
+
+# Reads apt's status lines ("pmstatus:pkg:12.5:text", "dlstatus:1:40.0:text") and prints
+# STEP / PROGRESS lines (unless QUIET is set). It always reads to the end.
+progress() {
+    step=""; last=""
+    while IFS=: read -r kind a pct rest; do
+        case "$kind" in
+            dlstatus) want=download ;;
+            pmstatus) want=install ;;
+            *) continue ;;
+        esac
+        if test "$want" != "$step"; then
+            step=$want; last=""
+            test -n "$QUIET" || say "STEP $step"
+        fi
+        pct=${pct%%.*}
+        case "$pct" in ''|*[!0-9]*) continue ;; esac
+        if test "$pct" != "$last"; then
+            last=$pct
+            test -n "$QUIET" || say "PROGRESS $pct"
+        fi
+    done
+}
+
+# run_apt ARGS...: apt at low priority; its text goes to the log, its progress to us.
+# The exit status is kept in a file because a pipe hides it.
+run_apt() {
+    rm -f "$RC"
+    {
+        nice -n 10 apt-get -y -o APT::Status-Fd=3 \
+            -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold \
+            "$@" 3>&1 >> "$LOG" 2>&1 < /dev/null
+        echo "$?" > "$RC"
+    } | progress
+    code=$(cat "$RC" 2>/dev/null)
+    test "$code" = 0
+}
+
+# one plain reason from what apt said
+reason() {
+    if grep -qi "No space left on device" "$LOG"; then
+        echo "Not enough space on the card."
+    elif grep -Eqi "Hash Sum mismatch|File has unexpected size|MD5Sum mismatch|Bad header" "$LOG"; then
+        echo "A download was damaged. Try again."
+    elif grep -Eqi "Could not resolve|Temporary failure|Failed to fetch|Unable to connect|Connection (failed|timed out)|Cannot initiate the connection|Not Found" "$LOG"; then
+        echo "Debian's server did not answer. Try again later."
+    elif grep -Eqi "Cannot allocate memory|Out of memory|Killed" "$LOG"; then
+        echo "Not enough memory. Close other apps and try again."
+    else
+        echo "Something went wrong. Details are in nzeus/appstore/last.log."
+    fi
+}
+
+# Debian moved bookworm to the archive: point sources.list at archive.debian.org
+# (the same Debian, the same signing keys; never anywhere else)
+switch_to_archive() {
+    grep -q 'deb\.debian\.org' "$SOURCES" 2>/dev/null || return 1
+    cp "$SOURCES" "$SOURCES.before-archive" 2>/dev/null
+    sed -e 's#http://deb\.debian\.org/debian#http://archive.debian.org/debian#' \
+        -e 's#http://security\.debian\.org/debian-security#http://archive.debian.org/debian-security#' \
+        "$SOURCES" | grep -v -- '-updates' > "$SOURCES.new" &&
+        mv -f "$SOURCES.new" "$SOURCES" || return 1
+    mkdir -p "$APTCONF"
+    echo 'Acquire::Check-Valid-Until "false";' > "$APTCONF/91nzeus-archive" || return 1
+    return 0
+}
+
+# Debian's list of programs: only when it is missing or older than OLD_DAYS
+refresh_lists() {
+    if find "$LISTS" -maxdepth 1 -name '*Packages*' -mtime -$OLD_DAYS 2>/dev/null | grep -q .; then
+        return 0
+    fi
+    extra=0
+    find "$LISTS" -maxdepth 1 -name '*Packages*' 2>/dev/null | grep -q . || extra=$LISTS_KB
+    need_space $(( SPARE_KB + extra ))
+    say "STEP lists"
+    QUIET=1
+    if ! run_apt update; then
+        # "bookworm" gone from deb.debian.org? Then try the archive, once.
+        if grep 'deb\.debian\.org' "$LOG" | grep -Eqi "does not have a Release file|404|Not Found" &&
+           switch_to_archive; then
+            run_apt update || { QUIET=; fail "$(reason)"; }
+        else
+            QUIET=; fail "$(reason)"
+        fi
+    fi
+    QUIET=
+}
+
+# ---------------------------------------------------------------- dry runs
+
+# dry_run ARGS...: apt-get -s ARGS; the text goes to DRY and the log; returns apt's status
+dry_run() {
+    nice -n 10 apt-get -s -y "$@" > "$DRY" 2>&1 < /dev/null
+    code=$?
+    cat "$DRY" >> "$LOG"
+    return $code
+}
+
+# do_plan NAME: get ready, dry-run the install, refuse anything unsafe, and
+# set DL (kB to download), SP (kB more on the card) and EX (extra packages)
+do_plan() {
+    zram_on
+    check_net_and_clock
+    refresh_lists
+    dry_run install "$1"
+    code=$?
+    if grep -Eq '^Inst (systemd|systemd-sysv|udev|dbus|dbus-daemon|dbus-system-bus-common|libpam-systemd) ' "$DRY"; then
+        fail "This program needs something that is blocked on this system. Nothing was installed."
+    fi
+    if grep -q '^Remv ' "$DRY"; then
+        fail "Installing this would remove other programs, so it was not done."
+    fi
+    if test "$code" != 0; then
+        if grep -Eqi "not going to be installed|unmet dependencies|held broken" "$DRY"; then
+            fail "This program needs something that is blocked on this system. Nothing was installed."
+        elif grep -qi "Unable to locate package" "$DRY"; then
+            fail "Debian's list does not have this program."
+        fi
+        fail "Something went wrong. Details are in nzeus/appstore/last.log."
+    fi
+    n=$(grep -c '^Inst ' "$DRY")
+    test "$n" -gt 0 || fail "This program is already installed."
+    EX=$(( n - 1 ))
+    set -- $(sed -n 's/^Need to get \([0-9][0-9.,]*\) \([kMG]*B\).*/\1 \2/p' "$DRY" | head -n 1)
+    DL=0; test -n "$1" && DL=$(to_kb "$1" "$2")
+    set -- $(sed -n 's/^After this operation, \([0-9][0-9.,]*\) \([kMG]*B\) of additional.*/\1 \2/p' "$DRY" | head -n 1)
+    SP=0; test -n "$1" && SP=$(to_kb "$1" "$2")
+}
+
+# record NAME in installed.txt once (temp file + rename: never half-written)
+record_installed() {
+    grep -Fxq -- "$1" "$INSTALLED" 2>/dev/null && return 0
+    { cat "$INSTALLED" 2>/dev/null; echo "$1"; } > "$INSTALLED.tmp" && mv -f "$INSTALLED.tmp" "$INSTALLED"
+}
+
+# forget the names listed in file $1 (one per line) in installed.txt
+forget_installed() {
+    test -f "$INSTALLED" || return 0
+    grep -Fxv -f "$1" "$INSTALLED" > "$INSTALLED.tmp"
+    mv -f "$INSTALLED.tmp" "$INSTALLED"
+}
+
+# ---------------------------------------------------------------- commands
+
+case "$1" in
+status)
+    test -s "$CATALOG" || fail "The list of programs is missing."
+    # only names that are in the catalog and look right go anywhere near dpkg
+    if test -s "$INSTALLED"; then
+        cut -f1 "$CATALOG" | grep -Fxf "$INSTALLED" | while read -r n; do
+            valid_name "$n" || continue
+            dpkg -s "$n" > /dev/null 2>&1 && say "INSTALLED $n"
+        done
+    fi
+    if test -n "$(dpkg --audit 2>/dev/null)"; then say "BROKEN"; fi
+    ;;
+plan)
+    test $# = 2 || fail "Usage: nzeus-apps.sh plan NAME"
+    check_name "$2"
+    lock_apps
+    do_plan "$2"
+    need_space $(( DL + SP + SPARE_KB ))
+    say "DOWNLOAD $DL"
+    say "SPACE $SP"
+    say "EXTRA $EX"
+    ;;
+install)
+    test $# = 2 || fail "Usage: nzeus-apps.sh install NAME"
+    check_name "$2"
+    lock_apps
+    do_plan "$2"
+    need_space $(( DL + SP + SPARE_KB ))
+    QUIET=
+    run_apt install "$2" || fail "$(reason)"
+    record_installed "$2"
+    say "DONE"
+    ;;
+remove)
+    test $# = 2 || fail "Usage: nzeus-apps.sh remove NAME"
+    check_name "$2"
+    grep -Fxq -- "$2" "$INSTALLED" 2>/dev/null || fail "That program was not installed from the App Store."
+    test -s "$IMAGE_PKGS" || fail "The list of system programs is missing."
+    lock_apps
+    zram_on
+    dry_run remove "$2" || fail "Something went wrong. Details are in nzeus/appstore/last.log."
+    # what apt would remove: never a part of the system image
+    sed -n 's/^Remv \([^ ]*\).*/\1/p' "$DRY" > "$APPDIR/removing.txt"
+    if grep -Fxq -f "$IMAGE_PKGS" "$APPDIR/removing.txt"; then
+        fail "Removing this would break the system, so it was not done."
+    fi
+    QUIET=1
+    run_apt remove "$2" || { QUIET=; fail "$(reason)"; }
+    # tidy up what only this program needed, unless that would touch the system
+    dry_run autoremove
+    sed -n 's/^Remv \([^ ]*\).*/\1/p' "$DRY" > "$APPDIR/autoremoving.txt"
+    if ! grep -Fxq -f "$IMAGE_PKGS" "$APPDIR/autoremoving.txt"; then
+        run_apt autoremove || true
+        cat "$APPDIR/autoremoving.txt" >> "$APPDIR/removing.txt"
+    fi
+    echo "$2" >> "$APPDIR/removing.txt"
+    forget_installed "$APPDIR/removing.txt"
+    rm -f "$APPDIR/removing.txt" "$APPDIR/autoremoving.txt"
+    say "DONE"
+    ;;
+repair)
+    lock_apps
+    zram_on
+    nice -n 10 dpkg --configure -a >> "$LOG" 2>&1 < /dev/null ||
+        fail "Something went wrong. Details are in nzeus/appstore/last.log."
+    QUIET=1
+    run_apt -f install || { QUIET=; fail "$(reason)"; }
+    say "DONE"
+    ;;
+*)
+    echo "usage: nzeus-apps.sh status|plan NAME|install NAME|remove NAME|repair"; exit 2 ;;
+esac
