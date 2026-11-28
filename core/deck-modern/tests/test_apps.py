@@ -51,7 +51,6 @@ reply() {   # NAME: print $FAKE/NAME.txt, exit with $FAKE/NAME.rc
     exit "$(cat "$FAKE/$1.rc" 2>/dev/null || echo 0)"
 }
 case "$s" in
-*" --assume-no "*) reply assume-no ;;
 *" -s "*)
     case "$s" in
     *" autoremove "*) reply dry-autoremove ;;
@@ -79,11 +78,16 @@ exit 0
 ''',
     # dpkg-query: a package is installed when it is a line of $FAKE/installed-pkgs.txt,
     # half-installed when it is a line of $FAKE/half-pkgs.txt; the whole list
-    # (-f '${Package} ${Status}') is $FAKE/dpkg-list.txt
+    # (-f '${Package} ${Status}') is $FAKE/dpkg-list.txt. dpkg itself is installed
+    # unless $FAKE/dpkg-missing is there. A name in $FAKE/query-fails.txt (or every
+    # name, with $FAKE/query-fails-all) makes it fail: no answer, exit 2.
     "dpkg-query": r'''#!/bin/sh
 echo "dpkg-query $*" >> "$FAKE/calls"
 case "$*" in *'${Package}'*) cat "$FAKE/dpkg-list.txt" 2>/dev/null; exit 0 ;; esac
 for last do :; done
+test -e "$FAKE/query-fails-all" && exit 2
+grep -Fxq "$last" "$FAKE/query-fails.txt" 2>/dev/null && exit 2
+if test "$last" = dpkg && ! test -e "$FAKE/dpkg-missing"; then printf 'install ok installed'; exit 0; fi
 if grep -Fxq "$last" "$FAKE/installed-pkgs.txt" 2>/dev/null; then printf 'install ok installed'; exit 0; fi
 if grep -Fxq "$last" "$FAKE/half-pkgs.txt" 2>/dev/null; then printf 'install reinstreq half-installed'; exit 0; fi
 exit 1
@@ -93,7 +97,19 @@ exit 1
 if test -e "$FAKE/grep-v-fails"; then
     case " $* " in *" -Fxv "*) exit 2 ;; esac
 fi
+# "grep -Fxq -f LIST FILE" (the system-image checks) fails: always, or for one file
+case " $* " in *" -Fxq -f "*)
+    test -e "$FAKE/grep-f-fails" && exit 2
+    for last do :; done
+    test -e "$FAKE/grep-f-fails-on" && case "$last" in *"$(cat "$FAKE/grep-f-fails-on")") exit 2 ;; esac
+esac
 exec "$REAL_GREP" "$@"
+''',
+    # apt-cache show: $FAKE/apt-cache.txt (real records), exit $FAKE/apt-cache.rc
+    "apt-cache": r'''#!/bin/sh
+echo "apt-cache $*" >> "$FAKE/calls"
+cat "$FAKE/apt-cache.txt" 2>/dev/null
+exit "$(cat "$FAKE/apt-cache.rc" 2>/dev/null || echo 0)"
 ''',
     "df": r'''#!/bin/sh
 echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
@@ -162,8 +178,7 @@ class Apps(unittest.TestCase):
         )
         (root / "swaps").write_text("/dev/zram0 partition 1\n")
         self.say_fake("dry-install.txt", DRY_OK)
-        self.say_fake("assume-no.txt", fixture("assume-no-ninvaders"))
-        self.say_fake("assume-no.rc", "1")
+        self.say_fake("apt-cache.txt", fixture("apt-cache-show-ninvaders"))
         self.appdir.mkdir(parents=True)
         self.stamp = self.appdir / "lists-updated"
         self.stamp.write_text("")                  # Debian's list was fetched just now
@@ -189,7 +204,7 @@ class Apps(unittest.TestCase):
     def real_installs(self, name):
         """The real "apt-get install" calls (not the dry run, not the size question)."""
         return [c for c in self.calls() if c.startswith("apt-get ") and " install " in c + " "
-                and c.endswith(" " + name) and " -s " not in c and "--assume-no" not in c]
+                and c.endswith(" " + name) and " -s " not in c]
 
     def installed(self):
         path = self.appdir / "installed.txt"
@@ -229,20 +244,38 @@ class Apps(unittest.TestCase):
 
     # ---- plan
     def test_plan_reports_sizes(self):
-        # real "apt-get -s" output has no sizes; they come from the --assume-no run
+        # real "apt-get -s" output has no sizes; they come from apt-cache's records of
+        # exactly the versions the dry run lists (libncurses6 88,356 + ninvaders 19,592
+        # bytes = 106 KiB; 459 + 57 KiB on the card)
         self.assertNotIn("Need to get", DRY_OK)
         result = self.run_apps("plan", "ninvaders")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.stdout.split("\n")[:3], ["DOWNLOAD 108", "SPACE 528", "EXTRA 1"])
-        self.assertTrue([c for c in self.calls() if "--assume-no" in c])
-        self.assertFalse([c for c in self.calls() if " -s " not in c and c.endswith(" install ninvaders")
-                          and "--assume-no" not in c])
+        self.assertEqual(result.stdout.split("\n")[:3], ["DOWNLOAD 106", "SPACE 516", "EXTRA 1"])
+        self.assertIn("apt-cache show --no-all-versions libncurses6=6.4-4 ninvaders=0.1.1-4.1", self.calls())
+
+    def test_plan_never_runs_a_real_install(self):
+        # even "--assume-no" installs when apt has nothing to ask (no extra packages)
+        self.say_fake("dry-install.txt", "Inst ninvaders (0.1.1-4.1 Debian:12.15/oldstable [mipsel])\n"
+                                         "Conf ninvaders (0.1.1-4.1 Debian:12.15/oldstable [mipsel])\n")
+        self.assertEqual(self.run_apps("plan", "ninvaders").returncode, 1)   # (1 record asked, 2 given)
+        for command in ("plan", "plan"):
+            self.say_fake("apt-cache.txt", fixture("apt-cache-show-ninvaders").split("\n\n", 1)[1])
+            self.assertEqual(self.run_apps(command, "ninvaders").returncode, 0)
+        apt = [c for c in self.calls() if c.startswith("apt-get ")]
+        self.assertTrue(apt)
+        self.assertFalse([c for c in apt if " -s " not in c and " install " in c + " "])
+        self.assertFalse([c for c in self.calls() if "--assume-no" in c])
+
+    def test_plan_sizes_of_an_upgrade_use_the_new_version(self):
+        self.say_fake("dry-install.txt", DRY_OK.replace("Inst libncurses6 (", "Inst libncurses6 [6.4-3] ("))
+        self.assertEqual(self.run_apps("plan", "ninvaders").returncode, 0)
+        self.assertIn("apt-cache show --no-all-versions libncurses6=6.4-4 ninvaders=0.1.1-4.1", self.calls())
 
     def test_plan_reports_sizes_in_megabytes(self):
         self.say_fake("dry-install.txt", fixture("sim-install-git"))
-        self.say_fake("assume-no.txt", fixture("assume-no-git"))
+        self.say_fake("apt-cache.txt", fixture("apt-cache-show-git"))
         result = self.run_apps("plan", "ninvaders")
-        self.assertEqual(result.stdout.split("\n")[:3], ["DOWNLOAD 17510", "SPACE 102195", "EXTRA 8"])
+        self.assertEqual(result.stdout.split("\n")[:3], ["DOWNLOAD 16697", "SPACE 97437", "EXTRA 8"])
 
     def test_plan_of_an_installed_program_changes_nothing(self):
         self.say_fake("dry-install.txt", fixture("sim-install-htop-installed"))
@@ -682,28 +715,25 @@ class Apps(unittest.TestCase):
 
     # ---- apt stops before it answers (I3)
     def test_plan_with_no_size_answer_fails_plainly(self):
-        # dpkg's lock held by apt in the Terminal: no "Need to get" line at all
-        self.say_fake("assume-no.txt",
-                      "E: Could not get lock /var/lib/dpkg/lock-frontend. It is held by process 4242 (apt)\n"
-                      "E: Unable to acquire the dpkg frontend lock (/var/lib/dpkg/lock-frontend), "
-                      "is another process using it?\n")
-        self.say_fake("assume-no.rc", "100")
+        # apt-cache fails: never "0 MB", never "it is on the card already"
+        self.say_fake("apt-cache.txt", "E: The package cache file is corrupted\n")
+        self.say_fake("apt-cache.rc", "100")
         result = self.run_apps("plan", "ninvaders")
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stdout.strip(),
-                         "error Another program is using the package manager. Close it and try again.")
+        self.assertEqual(result.stdout.strip(), "error Something went wrong. Details are in nzeus/appstore/last.log.")
         self.assertNotIn("DOWNLOAD", result.stdout)
 
     def test_plan_after_a_power_cut_points_at_repair(self):
-        self.say_fake("assume-no.txt", "E: dpkg was interrupted, you must manually run "
-                                       "'dpkg --configure -a' to correct the problem.\n")
-        self.say_fake("assume-no.rc", "100")
+        self.say_fake("dry-install.txt", "E: dpkg was interrupted, you must manually run "
+                                         "'dpkg --configure -a' to correct the problem.\n")
+        self.say_fake("dry-install.rc", "100")
         result = self.run_apps("plan", "ninvaders")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout.strip(), "error An earlier install was interrupted. Press B, then A to repair it.")
 
-    def test_plan_with_no_size_answer_and_no_known_reason(self):
-        self.say_fake("assume-no.txt", "Reading package lists...\n")
+    def test_plan_with_a_missing_size_record_is_an_error(self):
+        # one record for two packages: the sizes would be too small
+        self.say_fake("apt-cache.txt", fixture("apt-cache-show-ninvaders").split("\n\n", 1)[0] + "\n")
         result = self.run_apps("plan", "ninvaders")
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout.strip(), "error Something went wrong. Details are in nzeus/appstore/last.log.")
@@ -717,7 +747,7 @@ class Apps(unittest.TestCase):
 
     # ---- the install right after its plan (M1)
     def size_questions(self):
-        return [c for c in self.calls() if "--assume-no" in c]
+        return [c for c in self.calls() if c.startswith("apt-cache show")]
 
     def test_install_after_its_plan_does_not_ask_for_sizes_again(self):
         self.assertEqual(self.run_apps("plan", "ninvaders").returncode, 0)
@@ -767,6 +797,33 @@ class Apps(unittest.TestCase):
         self.assertFalse((self.root / "apps.lock").exists())   # the lock is given back
         self.assertFalse((self.appdir / "gone.txt").exists())
 
+    def test_status_does_not_tidy_when_dpkg_query_fails(self):
+        # a crash, no memory, or a damaged dpkg list: no answer is not "removed"
+        self.set_installed("ninvaders", "nethack-console", "python3-serial")
+        home = "ninvaders\nnethack-console\n"
+        (self.appdir / "home.txt").write_text(home, newline="\n")
+        self.say_fake("installed-pkgs.txt", "ninvaders\n")
+        self.say_fake("query-fails.txt", "python3-serial\n")   # one name without an answer
+        self.assertEqual(self.run_apps("status").returncode, 0)
+        self.assertEqual(self.installed(), ["ninvaders", "nethack-console", "python3-serial"])
+        self.assertEqual(self.home(), home)
+        (self.fake / "query-fails.txt").unlink()
+        (self.fake / "query-fails-all").write_text("")         # every query fails (exit 2)
+        result = self.run_apps("status")
+        self.assertEqual(result.returncode, 0)
+        self.assertNotIn("INSTALLED", result.stdout)
+        self.assertEqual(self.installed(), ["ninvaders", "nethack-console", "python3-serial"])
+        self.assertEqual(self.home(), home)
+        (self.fake / "query-fails-all").unlink()
+        (self.fake / "dpkg-missing").write_text("")            # dpkg itself looks not installed
+        self.run_apps("status")
+        self.assertEqual(self.installed(), ["ninvaders", "nethack-console", "python3-serial"])
+        self.assertFalse((self.root / "apps.lock").exists())
+        (self.fake / "dpkg-missing").unlink()                  # all well again: the two removed ones go
+        self.run_apps("status")
+        self.assertEqual(self.installed(), ["ninvaders"])
+        self.assertEqual(self.home(), "ninvaders\n")
+
     def test_status_does_not_tidy_while_a_job_runs(self):
         self.set_installed("ninvaders", "nethack-console")
         (self.appdir / "home.txt").write_text("ninvaders\nnethack-console\n", newline="\n")
@@ -790,7 +847,7 @@ class Apps(unittest.TestCase):
 
     # ---- the system list on an updated console (I7)
     DPKG_LIST = ("bash install ok installed\nnano deinstall ok config-files\n"
-                 "libc6 hold ok installed\ncoreutils install ok installed\n")
+                 "libc6 hold ok installed\ncoreutils install ok installed\ndpkg install ok installed\n")
 
     def test_system_list_made_before_the_first_install(self):
         image = self.root / "image-packages.txt"
@@ -798,13 +855,45 @@ class Apps(unittest.TestCase):
         self.say_fake("dpkg-list.txt", self.DPKG_LIST)
         result = self.run_apps("install", "ninvaders")
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertEqual(image.read_bytes(), b"bash\ncoreutils\nlibc6\n")
+        self.assertEqual(image.read_bytes(), b"bash\ncoreutils\ndpkg\nlibc6\n")
         self.assertFalse((self.root / "image-packages.txt.tmp").exists())
         # then removing works, and still never touches the system
         self.say_fake("dry-remove.txt", "Remv ninvaders [0.1]\nRemv coreutils [9.1]\n")
         self.assertIn("break the system", self.run_apps("remove", "ninvaders").stdout)
         self.say_fake("dry-remove.txt", "Remv ninvaders [0.1]\n")
         self.assertEqual(self.run_apps("remove", "ninvaders").stdout.strip(), "DONE")
+
+    def test_system_list_without_dpkg_and_libc6_is_not_made(self):
+        image = self.root / "image-packages.txt"
+        image.unlink()
+        for listing in ("bash install ok installed\nlibc6 install ok installed\n",     # no dpkg
+                        "bash install ok installed\ndpkg install ok installed\n",      # no libc6
+                        ""):                                                             # nothing
+            with self.subTest(listing=listing):
+                self.say_fake("dpkg-list.txt", listing)
+                self.assertEqual(self.run_apps("plan", "ninvaders").returncode, 0)
+                self.assertFalse(image.exists())
+                self.assertFalse((self.root / "image-packages.txt.tmp").exists())
+
+    def test_image_checks_fail_closed_when_grep_fails(self):
+        # grep's "it failed" (exit 2) must never count as "no system package"
+        self.set_installed("nethack-console")
+        self.say_fake("dry-remove.txt", "Remv nethack-console [3.6]\n")
+        self.say_fake("dry-fix.txt", "Remv nethack-console [3.6]\n")
+        (self.fake / "grep-f-fails").write_text("")
+        for command in (("plan-remove", "nethack-console"), ("remove", "nethack-console"), ("repair",)):
+            with self.subTest(command=command):
+                result = self.run_apps(*command)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertTrue(result.stdout.startswith("error "), result.stdout)
+        self.assertFalse([c for c in self.calls() if c.startswith("apt-get ") and " -s " not in c])
+        self.assertEqual(self.installed(), ["nethack-console"])
+        # an autoremove dry run whose check fails is skipped (the removal itself is done)
+        (self.fake / "grep-f-fails").unlink()
+        self.say_fake("dry-autoremove.txt", "Remv libextra [1.0]\n")
+        self.say_fake("grep-f-fails-on", "autoremoving.txt")
+        self.assertEqual(self.run_apps("remove", "nethack-console").stdout.strip(), "DONE")
+        self.assertEqual([c for c in self.apt_calls(" autoremove") if " -s " not in c], [])
 
     def test_system_list_not_made_once_the_store_has_installed_something(self):
         image = self.root / "image-packages.txt"

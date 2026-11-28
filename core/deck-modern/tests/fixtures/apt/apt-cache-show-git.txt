@@ -1,0 +1,199 @@
+Package: perl-modules-5.36
+Source: perl
+Version: 5.36.0-7+deb12u3
+Installed-Size: 17817
+Maintainer: Niko Tyni <ntyni@debian.org>
+Architecture: all
+Replaces: libansicolor-perl (<< 5.01), libarchive-tar-perl (<< 2.40), libattribute-handlers-perl (<< 1.02), libautodie-perl (<< 2.34), libcpan-meta-perl (<< 2.150010), libcpan-meta-requirements-perl (<< 2.140), libcpan-meta-yaml-perl (<< 0.018), libdigest-perl (<< 1.20), libexperimental-perl (<< 0.028), libextutils-cbuilder-perl (<< 0.280236), libextutils-command-perl (<< 7.64), libextutils-install-perl (<< 2.20), libextutils-parsexs-perl (<< 3.450000), libfile-spec-perl (<< 3.8400), libhttp-tiny-perl (<< 0.080), libi18n-langtags-perl (<< 0.45), libio-zlib-perl (<< 1.11), libjson-pp-perl (<< 4.07000), liblocale-maketext-perl (<< 1.31), liblocale-maketext-simple-perl (<< 0.21.01), libmath-bigint-perl (<< 1.999830), libmath-complex-perl (<< 1.5902), libmodule-corelist-perl (<< 5.20220520), libmodule-load-conditional-perl (<< 0.74), libmodule-load-perl (<< 0.36), libmodule-metadata-perl (<< 1.000037), libnet-perl (<< 1:3.14), libnet-ping-perl (<< 2.74), libparams-check-perl (<< 0.38), libparent-perl (<< 0.238), libparse-cpan-meta-perl (<< 2.150010), libperl-ostype-perl (<< 1.010), libpod-escapes-perl (<< 1.07), libpod-simple-perl (<< 3.43), libtest-harness-perl (<< 3.44), libtest-simple-perl (<< 1.302190), libtest-tester-perl (<< 1.302190), libtest-use-ok-perl (<< 1.302190), libtext-balanced-perl (<< 2.04), libthread-queue-perl (<< 3.14), libtime-local-perl (<< 1.3000), libunicode-collate-perl (<< 1.31), libversion-perl (<< 1:0.9929), perl-base (<< 5.22.0~), perl-modules, podlators-perl (<< 4.14)
+Provides: perl-modules
+Depends: perl-base (>= 5.36.0-1)
+Pre-Depends: dpkg (>= 1.17.17)
+Recommends: perl (>= 5.36.0-1)
+Conflicts: perl-modules (<< 5.22.0~)
+Breaks: libansicolor-perl (<< 5.01), libarchive-tar-perl (<< 2.40), libattribute-handlers-perl (<< 1.02), libautodie-perl (<< 2.34), libcpan-meta-perl (<< 2.150010), libcpan-meta-requirements-perl (<< 2.140), libcpan-meta-yaml-perl (<< 0.018), libdigest-perl (<< 1.20), libexperimental-perl (<< 0.028), libextutils-cbuilder-perl (<< 0.280236), libextutils-command-perl (<< 7.64), libextutils-install-perl (<< 2.20), libextutils-parsexs-perl (<< 3.450000), libfile-spec-perl (<< 3.8400), libhttp-tiny-perl (<< 0.080), libi18n-langtags-perl (<< 0.45), libio-zlib-perl (<< 1.11), libjson-pp-perl (<< 4.07000), liblocale-maketext-perl (<< 1.31), liblocale-maketext-simple-perl (<< 0.21.01), libmath-bigint-perl (<< 1.999830), libmath-complex-perl (<< 1.5902), libmodule-corelist-perl (<< 5.20220520), libmodule-load-conditional-perl (<< 0.74), libmodule-load-perl (<< 0.36), libmodule-metadata-perl (<< 1.000037), libnet-perl (<< 1:3.14), libnet-ping-perl (<< 2.74), libparams-check-perl (<< 0.38), libparent-perl (<< 0.238), libparse-cpan-meta-perl (<< 2.150010), libperl-ostype-perl (<< 1.010), libpod-escapes-perl (<< 1.07), libpod-simple-perl (<< 3.43), libtest-harness-perl (<< 3.44), libtest-simple-perl (<< 1.302190), libtest-tester-perl (<< 1.302190), libtest-use-ok-perl (<< 1.302190), libtext-balanced-perl (<< 2.04), libthread-queue-perl (<< 3.14), libtime-local-perl (<< 1.3000), libunicode-collate-perl (<< 1.31), libversion-perl (<< 1:0.9929), maildirsync (<< 1.2-2.1), perl (<< 5.36.0~), podlators-perl (<< 4.14)
+Description: Core Perl modules
+Multi-Arch: foreign
+Homepage: http://dev.perl.org/perl5/
+Description-md5: ab17cfb8b1e97734a43782844ffb8c81
+Tag: role::shared-lib
+Section: libs
+Priority: optional
+Filename: pool/main/p/perl/perl-modules-5.36_5.36.0-7+deb12u3_all.deb
+Size: 2815332
+MD5sum: c29fd5fafd4101158f100fe326002371
+SHA256: 3d237ccb1ea32727b6573d43c67d78337aa928a81148d36cef54b369a07c240a
+
+Package: libgdbm6
+Source: gdbm
+Version: 1.23-3
+Installed-Size: 193
+Maintainer: Nicolas Mora <babelouest@debian.org>
+Architecture: mipsel
+Depends: libc6 (>= 2.34)
+Suggests: gdbm-l10n (= 1.23-3)
+Description: GNU dbm database routines (runtime version) 
+Multi-Arch: same
+Homepage: https://gnu.org/software/gdbm
+Description-md5: 24b8412dee6fcbfee343c973abac1e5a
+Tag: role::shared-lib
+Section: libs
+Priority: optional
+Filename: pool/main/g/gdbm/libgdbm6_1.23-3_mipsel.deb
+Size: 72380
+MD5sum: f7cf736b44e738095435d7f09d0c7be2
+SHA256: 4bbf69b8c5a59f3621592b5602f9e8810eab0c4f37753ed5542527188f14e94d
+
+Package: libgdbm-compat4
+Source: gdbm
+Version: 1.23-3
+Installed-Size: 123
+Maintainer: Nicolas Mora <babelouest@debian.org>
+Architecture: mipsel
+Depends: libc6 (>= 2.33), libgdbm6 (>= 1.16)
+Description: GNU dbm database routines (legacy support runtime version) 
+Multi-Arch: same
+Homepage: https://gnu.org/software/gdbm
+Description-md5: e041f7347ee540d2afa27ad04295de1b
+Tag: role::shared-lib
+Section: libs
+Priority: optional
+Filename: pool/main/g/gdbm/libgdbm-compat4_1.23-3_mipsel.deb
+Size: 47952
+MD5sum: 4ebe7aa8c3673ba88daa7a5ca55da38e
+SHA256: fa88726ab0158303feb7b9976ec91d53e2b685f37ebc351bdbae9492b20f6a02
+
+Package: libperl5.36
+Source: perl
+Version: 5.36.0-7+deb12u3
+Installed-Size: 24860
+Maintainer: Niko Tyni <ntyni@debian.org>
+Architecture: mipsel
+Replaces: libarchive-tar-perl (<= 1.38-2), libcompress-raw-bzip2-perl (<< 2.103), libcompress-raw-zlib-perl (<< 2.105), libcompress-zlib-perl (<< 2.106), libdigest-md5-perl (<< 2.58), libdigest-sha-perl (<< 6.02), libencode-perl (<< 3.17), libio-compress-base-perl (<< 2.106), libio-compress-bzip2-perl (<< 2.106), libio-compress-perl (<< 2.106), libio-compress-zlib-perl (<< 2.106), libmime-base64-perl (<< 3.16), libmodule-corelist-perl (<< 2.14-2), libstorable-perl (<< 3.26), libsys-syslog-perl (<< 0.36), libthreads-perl (<< 2.27), libthreads-shared-perl (<< 1.64), libtime-hires-perl (<< 1.9770), libtime-piece-perl (<< 1.3401), perl (<< 5.22.0~), perl-base (<< 5.22.0~)
+Depends: libbz2-1.0, libc6 (>= 2.35), libcrypt1 (>= 1:4.1.0), libdb5.3, libgdbm-compat4 (>= 1.18-3), libgdbm6 (>= 1.21), zlib1g (>= 1:1.2.2.3), perl-modules-5.36 (>= 5.36.0-7+deb12u3)
+Suggests: sensible-utils
+Breaks: libcompress-raw-bzip2-perl (<< 2.103), libcompress-raw-zlib-perl (<< 2.105), libcompress-zlib-perl (<< 2.106), libdigest-md5-perl (<< 2.58), libdigest-sha-perl (<< 6.02), libencode-perl (<< 3.17), libfilter-perl (<< 1.60), libio-compress-base-perl (<< 2.106), libio-compress-bzip2-perl (<< 2.106), libio-compress-perl (<< 2.106), libio-compress-zlib-perl (<< 2.106), libmime-base64-perl (<< 3.16), libstorable-perl (<< 3.26), libsys-syslog-perl (<< 0.36), libthreads-perl (<< 2.27), libthreads-shared-perl (<< 1.64), libtime-hires-perl (<< 1.9770), libtime-piece-perl (<< 1.3401)
+Description: shared Perl library
+Multi-Arch: same
+Homepage: http://dev.perl.org/perl5/
+Description-md5: 9f2b8bcf7a6d0534303f5c1c5a29866d
+Tag: role::shared-lib
+Section: libs
+Priority: optional
+Filename: pool/main/p/perl/libperl5.36_5.36.0-7+deb12u3_mipsel.deb
+Size: 3566828
+MD5sum: 7a38d9d6fb2ab92b35fbe50aafa533d7
+SHA256: a534944038362a22eb740b31112c190c08ec2523c463ac86ca0b6cf4dda1869f
+
+Package: perl
+Version: 5.36.0-7+deb12u3
+Installed-Size: 670
+Maintainer: Niko Tyni <ntyni@debian.org>
+Architecture: mipsel
+Replaces: perl-base (<< 5.36.0-2), perl-modules (<< 5.22.0~)
+Provides: libansicolor-perl (= 5.01), libarchive-tar-perl (= 2.40), libattribute-handlers-perl (= 1.02), libautodie-perl (= 2.34), libcompress-raw-bzip2-perl (= 2.103), libcompress-raw-zlib-perl (= 2.105), libcompress-zlib-perl (= 2.106), libcpan-meta-perl (= 2.150010), libcpan-meta-requirements-perl (= 2.140), libcpan-meta-yaml-perl (= 0.018), libdigest-md5-perl (= 2.58), libdigest-perl (= 1.20), libdigest-sha-perl (= 6.02), libencode-perl (= 3.17), libexperimental-perl (= 0.028), libextutils-cbuilder-perl (= 0.280236), libextutils-command-perl (= 7.64), libextutils-install-perl (= 2.20), libextutils-parsexs-perl (= 3.450000), libfile-spec-perl (= 3.8400), libhttp-tiny-perl (= 0.080), libi18n-langtags-perl (= 0.45), libio-compress-base-perl (= 2.106), libio-compress-bzip2-perl (= 2.106), libio-compress-perl (= 2.106), libio-compress-zlib-perl (= 2.106), libio-zlib-perl (= 1.11), libjson-pp-perl (= 4.07000), liblocale-maketext-perl (= 1.31), liblocale-maketext-simple-perl (= 0.21.01), libmath-bigint-perl (= 1.999830), libmath-complex-perl (= 1.5902), libmime-base64-perl (= 3.16), libmodule-corelist-perl (= 5.20220520), libmodule-load-conditional-perl (= 0.74), libmodule-load-perl (= 0.36), libmodule-metadata-perl (= 1.000037), libnet-perl (= 1:3.14), libnet-ping-perl (= 2.74), libparams-check-perl (= 0.38), libparent-perl (= 0.238), libparse-cpan-meta-perl (= 2.150010), libperl-ostype-perl (= 1.010), libpod-escapes-perl (= 1.07), libpod-simple-perl (= 3.43), libstorable-perl (= 3.26), libsys-syslog-perl (= 0.36), libtest-harness-perl (= 3.44), libtest-simple-perl (= 1.302190), libtest-tester-perl (= 1.302190), libtest-use-ok-perl (= 1.302190), libtext-balanced-perl (= 2.04), libthread-queue-perl (= 3.14), libthreads-perl (= 2.27), libthreads-shared-perl (= 1.64), libtime-hires-perl (= 1.9770), libtime-local-perl (= 1.3000), libtime-piece-perl (= 1.3401), libunicode-collate-perl (= 1.31), libversion-perl (= 1:0.9929), libversion-requirements-perl, podlators-perl (= 4.14)
+Depends: perl-base (= 5.36.0-7+deb12u3), perl-modules-5.36 (>= 5.36.0-7+deb12u3), libperl5.36 (= 5.36.0-7+deb12u3)
+Pre-Depends: dpkg (>= 1.17.17)
+Recommends: netbase
+Suggests: perl-doc, libterm-readline-gnu-perl | libterm-readline-perl-perl, make, libtap-harness-archive-perl
+Conflicts: libjson-pp-perl (<< 2.27200-2)
+Breaks: apt-show-versions (<< 0.22.10), libdist-inkt-perl (<< 0.024-5), libmarc-charset-perl (<< 1.35-3), libperl-dev (<< 5.24.0~), perl-doc (<< 5.36.0-1), perl-modules-5.22, perl-modules-5.24, perl-modules-5.26 (<< 5.26.2-5)
+Description: Larry Wall's Practical Extraction and Report Language
+Multi-Arch: allowed
+Homepage: http://dev.perl.org/perl5/
+Description-md5: 603cb1e5fe66da8106c364f4e9b84082
+Build-Essential: yes
+Tag: devel::interpreter, devel::lang:perl, devel::library, implemented-in::c,
+ implemented-in::perl, interface::commandline, role::devel-lib,
+ role::metapackage, role::program
+Section: perl
+Priority: standard
+Filename: pool/main/p/perl/perl_5.36.0-7+deb12u3_mipsel.deb
+Size: 238900
+MD5sum: df6da34257c98d7f5b34c86b815f7f63
+SHA256: 052f735f0d0a76b709e241608cb52e81e7e3253596feee7ae3e1c3c6c23b4ffc
+
+Package: libcurl3-gnutls
+Source: curl
+Version: 7.88.1-10+deb12u15
+Installed-Size: 838
+Maintainer: Alessandro Ghedini <ghedo@debian.org>
+Architecture: mipsel
+Depends: libbrotli1 (>= 0.6.0), libc6 (>= 2.34), libgnutls30 (>= 3.7.5), libgssapi-krb5-2 (>= 1.17), libidn2-0 (>= 0.6), libldap-2.5-0 (>= 2.5.4), libnettle8, libnghttp2-14 (>= 1.50.0), libpsl5 (>= 0.16.0), librtmp1 (>= 2.3), libssh2-1 (>= 1.7.0), libzstd1 (>= 1.5.2), zlib1g (>= 1:1.1.4)
+Recommends: ca-certificates
+Description: easy-to-use client-side URL transfer library (GnuTLS flavour)
+Multi-Arch: same
+Homepage: https://curl.se/
+Description-md5: 785baf29d91f9f781677a7f569940052
+Tag: role::shared-lib
+Section: libs
+Priority: optional
+Filename: pool/main/c/curl/libcurl3-gnutls_7.88.1-10+deb12u15_mipsel.deb
+Size: 364908
+MD5sum: 2e367380272a945947aa79391f6d9a74
+SHA256: 305c159deab6182878e88a164ca7d38430bee636553b127d3c5dc097dc3968be
+
+Package: liberror-perl
+Version: 0.17029-2
+Installed-Size: 73
+Maintainer: Debian Perl Group <pkg-perl-maintainers@lists.alioth.debian.org>
+Architecture: all
+Depends: perl:any
+Description: Perl module for error/exception handling in an OO-ish way
+Multi-Arch: foreign
+Homepage: https://metacpan.org/release/Error
+Description-md5: 7c2a471a2833eff06851f0e4e06c4e8c
+Tag: devel::debugger, devel::lang:perl, devel::library, implemented-in::perl,
+ role::devel-lib
+Section: perl
+Priority: optional
+Filename: pool/main/libe/liberror-perl/liberror-perl_0.17029-2_all.deb
+Size: 29032
+MD5sum: eaea5a1493871ce13a915c37094f03e3
+SHA256: 5a466348531b9c38c8e5ccb18c231f27a98b9fdab61b37ea22592553de5d2ced
+
+Package: git-man
+Source: git
+Version: 1:2.39.5-0+deb12u3
+Installed-Size: 2107
+Maintainer: Jonathan Nieder <jrnieder@gmail.com>
+Architecture: all
+Description: fast, scalable, distributed revision control system (manual pages)
+Multi-Arch: foreign
+Homepage: https://git-scm.com/
+Description-md5: 0c79f507738c0cb72351c8ae551ee47d
+Tag: devel::doc, interface::commandline, role::documentation, role::program,
+ scope::utility, works-with-format::man, works-with::software:source,
+ works-with::text, works-with::vcs
+Section: doc
+Priority: optional
+Filename: pool/main/g/git/git-man_2.39.5-0+deb12u3_all.deb
+Size: 2053236
+MD5sum: e6f873095ecedd26f2a97037284c1798
+SHA256: 904dbd8dbc3db34c6780fb0abfe35816d4a90a490126ef0a055a77a0c5dcab82
+
+Package: git
+Version: 1:2.39.5-0+deb12u3
+Installed-Size: 50756
+Maintainer: Jonathan Nieder <jrnieder@gmail.com>
+Architecture: mipsel
+Provides: git-completion, git-core
+Depends: libc6 (>= 2.34), libcurl3-gnutls (>= 7.56.1), libexpat1 (>= 2.0.1), libpcre2-8-0 (>= 10.34), zlib1g (>= 1:1.2.2), perl, liberror-perl, git-man (>> 1:2.39.5), git-man (<< 1:2.39.5-.)
+Recommends: ca-certificates, patch, less, ssh-client
+Suggests: gettext-base, git-daemon-run | git-daemon-sysvinit, git-doc, git-email, git-gui, gitk, gitweb, git-cvs, git-mediawiki, git-svn
+Breaks: bash-completion (<< 1:1.90-1), cogito (<= 0.18.2+), dgit (<< 5.1~), git-buildpackage (<< 0.6.5), git-el (<< 1:2.32.0~rc2-1~), gitosis (<< 0.2+20090917-7), gitpkg (<< 0.15), guilt (<< 0.33), openssh-client (<< 1:6.8), stgit (<< 0.15), stgit-contrib (<< 0.15)
+Description: fast, scalable, distributed revision control system
+Multi-Arch: foreign
+Homepage: https://git-scm.com/
+Description-md5: c1f968556452a190fe359bffd151c012
+Tag: devel::lang:perl, devel::library, devel::rcs, implemented-in::c,
+ implemented-in::perl, implemented-in::shell, interface::text-mode,
+ network::client, network::server, protocol::ssh, protocol::tcp,
+ role::devel-lib, role::program, works-with::file,
+ works-with::software:source, works-with::vcs
+Section: vcs
+Priority: optional
+Filename: pool/main/g/git/git_2.39.5-0+deb12u3_mipsel.deb
+Size: 7908944
+MD5sum: 3d8750e219961eff0eeb711163454afe
+SHA256: 002f7e0af0bf2e77145cc7cb09992ddedb61645da93634379136e24d5ac361a4
+

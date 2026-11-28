@@ -356,15 +356,29 @@ do_plan() {
     fi
     EX=$(( n - 1 ))
     if test "$2" = again && planned_sizes "$1"; then return 0; fi
-    # "apt-get -s" stops before it prints sizes; a real run that answers "no" prints them
-    nice -n 10 apt-get --assume-no --no-remove install "$1" > "$SIZES" 2>&1 < /dev/null
+    plan_sizes "$n"
+}
+
+# plan_sizes N: DL and SP for the N packages the dry run would install, from
+# apt-cache's records of exactly those versions: Size (bytes of the .deb) and
+# Installed-Size (KiB on the card). Never a real "apt-get install" (even with
+# --assume-no, apt installs without asking when nothing extra comes in).
+plan_sizes() {
+    # "Inst ninvaders (0.1.1-4.1 Debian:12.15/oldstable [mipsel])" -> ninvaders=0.1.1-4.1
+    # ("Inst libc6 [2.36-9] (2.36-9+deb12u14 ...)" is an upgrade: the new version)
+    set -- $(sed -n 's/^Inst \([^ ]*\) \(\[[^]]*\] \)\{0,1\}(\([^ ]*\) .*/\1=\3/p' "$DRY")
+    nice -n 10 apt-cache show --no-all-versions "$@" > "$SIZES" 2>&1 < /dev/null
+    code=$?
     cat "$SIZES" >> "$LOG"
-    # no size lines: apt stopped early (the package manager is busy, a broken install...)
-    grep -Eq '^(Need to get|After this operation)' "$SIZES" || fail "$(reason)"
-    set -- $(sed -n 's/^Need to get \([0-9][0-9.,]*\) \([kMG]*B\).*/\1 \2/p' "$SIZES" | head -n 1)
-    DL=0; test -n "$1" && DL=$(to_kb "$1" "$2")
-    set -- $(sed -n 's/^After this operation, \([0-9][0-9.,]*\) \([kMG]*B\) of additional.*/\1 \2/p' "$SIZES" | head -n 1)
-    SP=0; test -n "$1" && SP=$(to_kb "$1" "$2")
+    test "$code" = 0 || fail "$(reason)"
+    # packages, sizes found, KiB to download (rounded up), KiB on the card
+    set -- $(awk '/^Package: / { p++ }
+                  /^Size: / { s += $2; ns++ }
+                  /^Installed-Size: / { i += $2; ni++ }
+                  END { printf "%d %d %d %d %d\n", p, ns, ni, (s + 1023) / 1024, i }' "$SIZES")
+    test "$1" = "$n" && test "$2" = "$n" && test "$3" = "$n" ||
+        fail "Something went wrong. Details are in nzeus/appstore/last.log."
+    DL=$4; SP=$5
 }
 
 # planned_sizes NAME: DL and SP from the last plan, if it was for NAME (0 = found)
@@ -384,22 +398,36 @@ planned_sizes() {
 make_image_list() {
     test -s "$IMAGE_PKGS" && return 0
     test -e "$INSTALLED" && return 0              # too late: the store has installed things
+    # (a list without dpkg and libc6 is not a real one: dpkg's list is damaged)
     dpkg-query -W -f='${Package} ${Status}\n' 2>/dev/null |
         sed -n 's/^\([^ ]*\) .* ok installed$/\1/p' | sort -u > "$IMAGE_PKGS.tmp" 2>/dev/null &&
-        test -s "$IMAGE_PKGS.tmp" && mv -f "$IMAGE_PKGS.tmp" "$IMAGE_PKGS" ||
+        grep -qx dpkg "$IMAGE_PKGS.tmp" && grep -qx libc6 "$IMAGE_PKGS.tmp" &&
+        mv -f "$IMAGE_PKGS.tmp" "$IMAGE_PKGS" ||
         rm -f "$IMAGE_PKGS.tmp" 2>/dev/null
     return 0
 }
 
-# dpkg's word for a package: "install ok installed", "deinstall ok config-files", ...
-# ("" = dpkg does not know it)
+# dpkg's word for a package, in ST: "install ok installed", "deinstall ok
+# config-files", ... and dpkg-query's exit status in QRC: 0 = it knows the
+# package, 1 = it does not (ST is ""), anything else = it failed (no answer)
 pkg_status() {
-    dpkg-query -W -f='${Status}' "$1" 2>/dev/null
+    ST=$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null)
+    QRC=$?
 }
 
 # is the package on the system? (dpkg's own word for it)
 is_installed() {
-    test "$(pkg_status "$1")" = "install ok installed"
+    pkg_status "$1"
+    test "$QRC" = 0 && test "$ST" = "install ok installed"
+}
+
+# image_hit FILE: does FILE (package names, one per line) name a part of the
+# system image? 0 = yes, 1 = no, 2 = the lists can't be read (callers refuse)
+image_hit() {
+    test -s "$1" || return 1                      # nothing in it
+    test -s "$IMAGE_PKGS" || return 2
+    grep -Fxq -f "$IMAGE_PKGS" "$1"
+    case $? in 0) return 0 ;; 1) return 1 ;; *) return 2 ;; esac
 }
 
 # was an install or removal cut off? (dpkg --audit, or journal files that dpkg
@@ -456,9 +484,12 @@ check_remove() {
     zram_on
     dry_run remove "$1" || fail "$(reason)"
     sed -n 's/^Remv \([^ ]*\).*/\1/p' "$DRY" > "$APPDIR/removing.txt"
-    if grep -Fxq -f "$IMAGE_PKGS" "$APPDIR/removing.txt"; then
-        fail "Removing this would break the system, so it was not done."
-    fi
+    image_hit "$APPDIR/removing.txt"
+    case $? in
+        1) ;;
+        0) fail "Removing this would break the system, so it was not done." ;;
+        *) fail "The list of system programs can't be read, so nothing was removed." ;;
+    esac
 }
 
 # ---------------------------------------------------------------- commands
@@ -468,24 +499,40 @@ status)
     test -s "$CATALOG" || fail "The list of programs is missing."
     # only names that are in the catalog and look right go anywhere near dpkg
     if test -s "$INSTALLED"; then
-        # tidy up only when no job is running (a job may be installing one right now)
+        # tidy up only when no job is running (a job may be installing one right
+        # now), and only when dpkg answers properly: a dpkg-query that fails (or a
+        # damaged dpkg list after a power cut) must never make programs look removed
         tidy=0
-        take_lock && tidy=1 && : > "$GONE"
+        if take_lock; then
+            if is_installed dpkg; then
+                tidy=1
+                : > "$GONE"
+                rm -f "$GONE.unsure"
+            else
+                drop_lock
+                trap - 0 INT TERM
+            fi
+        fi
         cut -f1 "$CATALOG" | grep -Fxf "$INSTALLED" | while read -r n; do
             valid_name "$n" || continue
-            st=$(pkg_status "$n")
-            case "$st" in
-                "install ok installed") say "INSTALLED $n" ;;
-                # removed some other way (e.g. apt in the Terminal): forget it
-                ""|*" not-installed"|*" config-files") test "$tidy" = 1 && echo "$n" >> "$GONE" ;;
-            esac
+            pkg_status "$n"
+            if test "$QRC" = 0 && test "$ST" = "install ok installed"; then
+                say "INSTALLED $n"
+            elif test "$tidy" = 1; then
+                case "$QRC:$ST" in
+                    # removed some other way (e.g. apt in the Terminal): forget it
+                    1:|0:*" not-installed"|0:*" config-files") echo "$n" >> "$GONE" ;;
+                    0:*) ;;                       # half-installed: kept (Repair finishes it)
+                    *) : > "$GONE.unsure" ;;      # no answer from dpkg: tidy nothing this time
+                esac
+            fi
         done
         if test "$tidy" = 1; then
-            if test -s "$GONE"; then
+            if test -s "$GONE" && ! test -e "$GONE.unsure"; then
                 forget_installed "$GONE"
                 home_forget "$GONE"
             fi
-            rm -f "$GONE"
+            rm -f "$GONE" "$GONE.unsure"
             drop_lock
             trap - 0 INT TERM
         fi
@@ -540,7 +587,8 @@ remove)
     # tidy up what only this program needed, unless that would touch the system
     dry_run autoremove
     sed -n 's/^Remv \([^ ]*\).*/\1/p' "$DRY" > "$APPDIR/autoremoving.txt"
-    if ! grep -Fxq -f "$IMAGE_PKGS" "$APPDIR/autoremoving.txt"; then
+    image_hit "$APPDIR/autoremoving.txt"
+    if test $? = 1; then                          # (only a clear "no": else it is skipped)
         run_apt autoremove || true
         cat "$APPDIR/autoremoving.txt" >> "$APPDIR/removing.txt"
     fi
@@ -558,10 +606,9 @@ repair)
     # may never remove a part of the system image
     dry_run -f install || fail "$(reason)"
     sed -n 's/^Remv \([^ ]*\).*/\1/p' "$DRY" > "$APPDIR/removing.txt"
-    if test -s "$APPDIR/removing.txt"; then
-        test -s "$IMAGE_PKGS" && ! grep -Fxq -f "$IMAGE_PKGS" "$APPDIR/removing.txt" ||
-            fail "Repairing would remove a part of the system, so it was not done. Details are in nzeus/appstore/last.log."
-    fi
+    image_hit "$APPDIR/removing.txt"
+    test $? = 1 ||
+        fail "Repairing would remove a part of the system, so it was not done. Details are in nzeus/appstore/last.log."
     QUIET=1
     run_apt -f install || { QUIET=; fail "$(reason)"; }
     forget_installed "$APPDIR/removing.txt"       # (what the repair undid is not installed any more)

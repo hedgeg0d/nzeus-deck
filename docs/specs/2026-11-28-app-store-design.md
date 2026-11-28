@@ -311,10 +311,12 @@ Safety rules:
   card (18 MB of lists plus a 34 MB package cache). The screen says "Getting
   Debian's list of programs. First time only, about a minute."
 - **Checking takes time:** working out what an install needs (the `plan` step: a
-  dry run of 15 to 20 seconds on the console, then apt's size question, about as
-  long) takes about 40 seconds, so the screen shows "Checking..." with a spinner
-  during that time. The install that follows reuses the plan's sizes and only
-  repeats the dry run (the safety checks).
+  dry run of 15 to 20 seconds on the console, then `apt-cache show` for the exact
+  versions it lists, whose `Size` and `Installed-Size` give the sizes; never a real
+  `apt-get install`, which with nothing to ask would simply install) takes about 30
+  seconds (the `apt-cache` part is not measured yet), so the screen shows
+  "Checking..." with a spinner during that time. The install that follows reuses
+  the plan's sizes and only repeats the dry run (the safety checks).
 - **RAM:** the helper makes sure zram swap is on (the existing `nzeus-zram`
   service) before running apt, and runs apt at low priority (`nice`), so the
   Deck stays responsive.

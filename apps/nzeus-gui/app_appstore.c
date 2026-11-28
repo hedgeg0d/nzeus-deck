@@ -496,7 +496,7 @@ static void show(void)
         lv_label_set_text(S.title, "Checking...");
         if (S.kind == JOB_REMOVE) lv_label_set_text_fmt(S.body, "Working out what removing %s involves. This takes about 20 seconds.", S.name);
         else if (S.step == STEP_LISTS) lv_label_set_text(S.body, "Getting Debian's list of programs. First time only, about a minute.");
-        else lv_label_set_text_fmt(S.body, "Working out what %s needs. This takes about 40 seconds.", S.name);
+        else lv_label_set_text_fmt(S.body, "Working out what %s needs. This takes about 30 seconds.", S.name);
         break;
     case ST_INSTALLING:
         if (S.kind == JOB_NONE) {
