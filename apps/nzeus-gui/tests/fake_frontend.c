@@ -2553,7 +2553,16 @@ int main(int argc, char **argv)
             for (int j = 0; j < as_count(); j++) marked += as_get(j)->installed;
             check(marked == 1 && as_get(as_find("htop"))->installed, "App Store catalog: other status lines are ignored");
 
-            /* the Home pages: home.txt keeps only programs still installed (installed.txt) */
+            /* the Home pages. First a change before anything read home.txt: it is
+             * read first, so the tiles already there are kept (nothing else in
+             * this program has touched home.txt yet) */
+            file_put(home, "htop\n");
+            as_home_add("2048");
+            check(file_is(home, "htop\n2048\n") && as_home_count() == 2,
+                  "App Store Home: adding before home.txt was read keeps the tiles already there");
+            as_home_remove("2048");
+            check(file_is(home, "htop\n"), "App Store Home: removing keeps the others");
+            /* home.txt keeps only programs still installed (installed.txt) */
             file_put(home, "htop\nmc\npython3-yaml\nhtop\n");
             n = as_home_load();
             check(n == 1 && as_home_count() == 1 && !strcmp(as_home_name(0), "htop") && as_home_name(1) == NULL &&
@@ -2571,6 +2580,32 @@ int main(int argc, char **argv)
             check(as_home_count() == 1 && !as_home_has("htop") && as_home_has("2048") && file_is(home, "2048\n"),
                   "App Store Home: remove -> gone from home.txt");
             check(as_home_load() == 1 && !strcmp(as_home_name(0), "2048"), "App Store Home: read back the same");
+            /* installed.txt there but unreadable (here: a folder): keep every tile, don't save */
+            file_put(home, "2048\nmc\n");
+            rename(NZ_DIR "/appstore/installed.txt", NZ_DIR "/appstore/installed.keep");
+            mkdir(NZ_DIR "/appstore/installed.txt", 0755);
+            n = as_home_load();
+            check(n == 2 && file_is(home, "2048\nmc\n"),
+                  "App Store Home: installed.txt can't be read -> the tiles are kept and home.txt is not rewritten");
+            rmdir(NZ_DIR "/appstore/installed.txt");
+            rename(NZ_DIR "/appstore/installed.keep", NZ_DIR "/appstore/installed.txt");
+            /* home.txt itself unreadable (a folder): change nothing, leave nothing behind */
+            unlink(home);
+            mkdir(home, 0755);
+            as_home_load();
+            as_home_add("htop");
+            struct stat hst;
+            check(stat(home, &hst) == 0 && S_ISDIR(hst.st_mode) && access(NZ_DIR "/appstore/home.txt.new", F_OK) != 0,
+                  "App Store Home: home.txt can't be read -> an add changes nothing");
+            rmdir(home);
+            /* a full card while saving (home.txt.new -> /dev/full): the good home.txt stays */
+            file_put(home, "2048\n");
+            as_home_load();
+            if (symlink("/dev/full", NZ_DIR "/appstore/home.txt.new") != 0) {}
+            as_home_add("htop");
+            check(file_is(home, "2048\n") && access(NZ_DIR "/appstore/home.txt.new", F_OK) != 0,
+                  "App Store Home: a failed save keeps the old home.txt (no cut-off file)");
+            unlink(NZ_DIR "/appstore/home.txt.new");
 
             /* missing or damaged lists: -1, nothing kept, no crash */
             as_load();                                      /* (a second load replaces the first) */
@@ -2587,6 +2622,14 @@ int main(int argc, char **argv)
             file_put(bad, "#nzeus-appstore 1 built=2026-11-28 debian=12.15\n"
                           "2048\tgames\tprog\tT\t180\t0.20\t2048\t\tSlide tiles\textra\n");
             check(as_load() == -1, "App Store catalog: a row with too many columns -> -1");
+            {   /* a zero byte inside the file (would end the text early: a half list) */
+                static const char nul_list[] = "#nzeus-appstore 1 built=2026-11-28 debian=12.15\n"
+                                               "2048\tgames\tprog\tT\t180\t0.20\t2048\t\tSlide tiles\n"
+                                               "\0bastet\tgames\tprog\tS\t240\t0.43\tbastet\t\tBlocks\n";
+                FILE *nf = fopen(bad, "wb");
+                if (nf) { fwrite(nul_list, 1, sizeof nul_list - 1, nf); fclose(nf); }
+                check(as_load() == -1 && as_count() == 0, "App Store catalog: a zero byte inside -> -1");
+            }
             file_put(bad, "#nzeus-appstore 1 built=2026-11-28 debian=12.15\n");
             check(as_load() == 0 && as_list(AS_CAT_GAMES, out, 64) == 0, "App Store catalog: an empty list is not damaged (0 programs)");
             file_put(bad, "");

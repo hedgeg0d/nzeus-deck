@@ -330,7 +330,7 @@ class Helpers(unittest.TestCase):
         publisher.MODERN_BIN, publisher.DECK_MODERN = str(self.binary), str(helpers)
         publisher.EMOJI_DIR = str(emoji_dir) if emoji_dir else None
         try:
-            shutil.rmtree(self.server)
+            shutil.rmtree(self.server, ignore_errors=True)   # (gone after a refused publish)
             publisher.build_modern(str(self.server), "fixture", KEY, emoji)
         finally:
             publisher.MODERN_BIN, publisher.DECK_MODERN, publisher.EMOJI_DIR = saved
@@ -372,10 +372,22 @@ class Helpers(unittest.TestCase):
         result = self.run_update("install")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.root / "appstore/catalog.tsv").read_bytes(), CATALOG_ROW)
-        # a file that is not an App Store list is refused on the PC already
-        (helper_copy / "appstore/catalog.tsv").write_bytes(b"name\tcategory\n")
-        with self.assertRaises(SystemExit):
-            self.publish(helpers=helper_copy)
+        # a list the console could not read is refused on the PC already
+        header, row = CATALOG_ROW.split(b"\n")[:2]
+        bad_lists = {
+            "not a list": b"name\tcategory\n",
+            "CR LF": CATALOG_ROW.replace(b"\n", b"\r\n"),
+            "8 fields": header + b"\n" + row.rsplit(b"\t", 1)[0] + b"\n",
+            "10 fields": header + b"\n" + row + b"\textra\n",
+            "no name": header + b"\n" + row[len(b"2048"):] + b"\n",
+            "zero byte": CATALOG_ROW + b"\0",
+            "no last line end": CATALOG_ROW[:-1],
+        }
+        for case, data in bad_lists.items():
+            with self.subTest(case=case):
+                (helper_copy / "appstore/catalog.tsv").write_bytes(data)
+                with self.assertRaises(SystemExit):
+                    self.publish(helpers=helper_copy)
 
     def test_publisher_emoji_only_when_asked_and_only_when_made(self):
         pack = self.fake_emoji_pack()

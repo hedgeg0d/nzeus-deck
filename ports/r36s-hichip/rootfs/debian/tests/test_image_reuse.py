@@ -45,6 +45,9 @@ Path(os.environ['FAKE_SUDO_LOG']).write_text(json.dumps(sys.argv[1:]))
                 self.assertEqual(actual.get('authorized_keys'), value)
                 paths = [p for p, _, _ in provenance.mapping(actual['authorized_keys'] == 'yes')]
                 self.assertEqual('/root/.ssh/authorized_keys' in paths, value == 'yes')
+                # the App Store's two files are explained, not "unmapped"
+                self.assertIn('/usr/local/lib/nzeus/appstore/catalog.tsv', paths)
+                self.assertIn('/usr/local/lib/nzeus/appstore/image-packages.txt', paths)
 
     def test_generic_image_removes_inherited_owner_key_and_obsolete_helper(self):
         with tempfile.TemporaryDirectory(prefix='nzeus-image-reuse-') as folder:
@@ -57,7 +60,13 @@ Path(os.environ['FAKE_SUDO_LOG']).write_text(json.dumps(sys.argv[1:]))
             stub.write_text('obsolete stub')
             other = stub.parent / 'owner-local-tool'
             other.write_text('preserve unrelated tool')
-            env = dict(os.environ, NZ_NO_AUTHORIZED_KEYS='1', NZ_AUTHORIZED_KEYS='/does/not/exist')
+            # the App Store step needs a list and the image's dpkg list
+            status = root / 'var/lib/dpkg/status'
+            status.parent.mkdir(parents=True)
+            status.write_text('Package: bash\nStatus: install ok installed\n')
+            catalog = HERE.parents[3] / 'apps/nzeus-gui/tests/appstore_catalog.tsv'
+            env = dict(os.environ, NZ_NO_AUTHORIZED_KEYS='1', NZ_AUTHORIZED_KEYS='/does/not/exist',
+                       NZ_CATALOG=str(catalog))
             result = subprocess.run(['sh', str(HERE / 'apply-overlay.sh'), str(root)],
                                     env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

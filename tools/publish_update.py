@@ -67,6 +67,28 @@ def load_key(make=False):
     return key_hex, bytes.fromhex(key_hex)
 
 
+def catalog_problem(path):
+    """What is wrong with an App Store list, or "" if the console can read it:
+    the '#nzeus-appstore 1 ' first line, then rows of exactly 9 tab-separated
+    fields with a name, Linux line ends (LF), no zero bytes."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if b"\r" in data:
+        return "Windows line ends (CR LF)"
+    if b"\0" in data:
+        return "a zero byte inside"
+    if not data.endswith(b"\n"):
+        return "the last line has no line end"
+    lines = data[:-1].split(b"\n")
+    if not lines[0].startswith(b"#nzeus-appstore 1 "):
+        return "not an App Store list (no '#nzeus-appstore 1' first line)"
+    for number, line in enumerate(lines[1:], start=2):
+        fields = line.split(b"\t")
+        if len(fields) != 9 or not fields[0]:
+            return f"line {number} has {len(fields)} fields, not 9 (or no name)"
+    return ""
+
+
 def deck_files(emoji=False):
     """[(path in the list, file on this PC)] - exits on anything missing or wrong."""
     if not os.path.isfile(MODERN_BIN):
@@ -113,9 +135,9 @@ def deck_files(emoji=False):
     # without it the update leaves the console's own list as it is
     catalog = os.path.join(DECK_MODERN, "appstore", "catalog.tsv")
     if os.path.isfile(catalog):
-        with open(catalog, "rb") as f:
-            if not f.readline().startswith(b"#nzeus-appstore 1 "):
-                sys.exit(f"{catalog} is not an App Store list (no '#nzeus-appstore 1' first line)")
+        problem = catalog_problem(catalog)
+        if problem:
+            sys.exit(f"{catalog}: {problem} - not published")
         files.append(("appstore/catalog.tsv", catalog))
     else:
         print(f"note: no App Store list ({catalog}): the console keeps the one it has")

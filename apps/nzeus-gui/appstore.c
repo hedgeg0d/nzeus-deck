@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <errno.h>
+#include <unistd.h>
 #include <sys/stat.h>
 #include "appstore.h"
 #include "settings.h"
@@ -103,8 +105,10 @@ int as_load(void)
     long size = 0;
     text = read_file(as_catalog_path(), &size);
     if (!text) return -1;
-    /* the first line must say what this is */
-    if (strncmp(text, "#nzeus-appstore 1", 17) || !strchr(" \r\n", text[17])) {   /* (or "...1" = end of file) */
+    /* a zero byte inside would end the text early (a half list): damaged.
+     * The first line must say what this is. */
+    if ((long)strlen(text) != size ||
+        strncmp(text, "#nzeus-appstore 1", 17) || !strchr(" \r\n", text[17])) {   /* (or "...1" = end of file) */
         as_free();
         return -1;
     }
@@ -260,18 +264,21 @@ void as_set_installed_from_status(const char *status_lines)
 
 static char home[HOME_MAX][HOME_NAME_LEN];
 static int home_n;
+static int home_loaded;       /* 1 = home.txt was read (or there is none yet): safe to save */
 
-/* is `name` a line of installed.txt? */
+/* is `name` a line of installed.txt? 1 = yes, 0 = no (or no file yet: nothing
+ * installed), -1 = the file is there but can't be read (then we can't tell) */
 static int installed_on_card(const char *name)
 {
     FILE *f = fopen(INSTALLED_FILE, "r");
-    if (!f) return 0;
+    if (!f) return errno == ENOENT ? 0 : -1;
     char line[256];
     int found = 0;
     while (!found && fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = '\0';
         found = !strcmp(line, name);
     }
+    if (!found && ferror(f)) found = -1;
     fclose(f);
     return found;
 }
@@ -283,37 +290,49 @@ static int is_library(const char *name)
     return e && e->is_lib;
 }
 
-/* write home.txt again (temp file + rename: never half-written) */
+/* write home.txt again: into home.txt.new, then rename it over home.txt, and
+ * only if every byte reached the card (a full card must not leave a cut-off
+ * home.txt in place of the good one) */
 static void home_save(void)
 {
     mkdir(APPSTORE_DIR, 0755);
     FILE *f = fopen(HOME_FILE ".new", "w");
     if (!f) return;
     for (int i = 0; i < home_n; i++) fprintf(f, "%s\n", home[i]);
-    if (fclose(f) == 0) rename(HOME_FILE ".new", HOME_FILE);
-    else remove(HOME_FILE ".new");
+    int ok = fflush(f) == 0 && !ferror(f) && fsync(fileno(f)) == 0;
+    if (fclose(f) != 0) ok = 0;
+    if (!ok || rename(HOME_FILE ".new", HOME_FILE) != 0) remove(HOME_FILE ".new");
 }
 
 int as_home_load(void)
 {
     home_n = 0;
+    home_loaded = 0;
     FILE *f = fopen(HOME_FILE, "r");
-    if (!f) return 0;
+    if (!f) {
+        if (errno == ENOENT) home_loaded = 1;   /* no tiles yet; anything else: don't touch it */
+        return 0;
+    }
     char line[256];
-    int dropped = 0;
+    int dropped = 0, unsure = 0;
     while (fgets(line, sizeof line, f)) {
         line[strcspn(line, "\r\n")] = '\0';
         if (!line[0]) continue;
+        int inst = installed_on_card(line);
+        if (inst < 0) unsure = 1;            /* installed.txt can't be read: keep the name */
         /* keep a name only if it is still installed, not a library, not twice */
         if (strlen(line) >= HOME_NAME_LEN || home_n >= HOME_MAX || as_home_has(line) ||
-            !installed_on_card(line) || is_library(line)) {
+            inst == 0 || is_library(line)) {
             dropped = 1;
             continue;
         }
         strcpy(home[home_n++], line);
     }
+    int read_ok = !ferror(f);
     fclose(f);
-    if (dropped) home_save();
+    if (!read_ok) return home_n;              /* half read: show it, never save over it */
+    home_loaded = 1;
+    if (dropped && !unsure) home_save();      /* (when unsure, home.txt stays as it is) */
     return home_n;
 }
 
@@ -331,18 +350,27 @@ int as_home_has(const char *name)
     return 0;
 }
 
+/* read home.txt first if that hasn't happened yet (saving a list that was never
+ * read would wipe the owner's tiles); 0 = it can't be read, change nothing */
+static int home_ready(void)
+{
+    if (!home_loaded) as_home_load();
+    return home_loaded;
+}
+
 void as_home_add(const char *name)
 {
     const AsEntry *e = as_get(as_find(name));
     /* only programs from the list, never a library, never twice */
-    if (!e || e->is_lib || as_home_has(name) || strlen(name) >= HOME_NAME_LEN || home_n >= HOME_MAX) return;
+    if (!e || e->is_lib || strlen(name) >= HOME_NAME_LEN || !home_ready() ||
+        as_home_has(name) || home_n >= HOME_MAX) return;
     strcpy(home[home_n++], name);
     home_save();
 }
 
 void as_home_remove(const char *name)
 {
-    if (!name) return;
+    if (!name || !home_ready()) return;
     for (int i = 0; i < home_n; i++) {
         if (strcmp(home[i], name)) continue;
         /* move the ones after it up by one */

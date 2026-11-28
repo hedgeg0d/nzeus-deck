@@ -224,12 +224,13 @@ if test "$FLAVOUR" = debian; then
     put "$CAT" "$AS/catalog.tsv" 644
     ST=$ROOT/var/lib/dpkg/status
     test -s "$ST" || die "no Debian package list $ST (the packages must be installed first)"
-    # one name per "install ok installed" entry (dpkg's list is blocks of lines,
-    # a blank line between packages)
+    # one name per installed package: its Status line ends "ok installed"
+    # ("install ok installed", or "hold ok installed" for a held one). dpkg's
+    # list is blocks of lines, a blank line between packages.
     awk '/^Package: / { p = $2 }
          /^Status: /  { s = $0 }
-         /^$/         { if (p != "" && s == "Status: install ok installed") print p; p = ""; s = "" }
-         END          { if (p != "" && s == "Status: install ok installed") print p }' "$ST" |
+         /^$/         { if (p != "" && s ~ / ok installed$/) print p; p = ""; s = "" }
+         END          { if (p != "" && s ~ / ok installed$/) print p }' "$ST" |
         LC_ALL=C sort -u > "$AS/image-packages.txt"
     test -s "$AS/image-packages.txt" || die "no installed packages found in $ST"
     chmod 644 "$AS/image-packages.txt"
