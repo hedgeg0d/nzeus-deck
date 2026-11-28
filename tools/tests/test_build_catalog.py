@@ -52,6 +52,22 @@ class ClassifyTests(unittest.TestCase):
         pk = world(pkg("supertux", "libsdl2-2.0-0", section="games"), pkg("libsdl2-2.0-0"))
         self.assertNotIn("supertux", run(pk, {"supertux": {"usr/games/supertux"}}))
 
+    def test_drops_graphics_library_families(self):
+        # found on the console: Atomic Tanks (Allegro 4) printed "Unable to start Allegro"
+        for lib in ("liballegro4.4", "python3-pygame", "libgtkmm-3.0-1v5", "libfltk1.1",
+                    "libsdl-ttf2.0-0", "libsdl-perl", "libgtk3-perl", "libx11-protocol-perl",
+                    "libwxgtk3.2-1", "libglu1-mesa", "libvulkan1", "libdirectfb-1.7-7",
+                    "gir1.2-gtk-3.0"):
+            pk = world(pkg("game", lib, section="games"), pkg(lib))
+            self.assertNotIn("game", run(pk, {"game": {"usr/games/game"}}), lib)
+
+    def test_keeps_lookalike_non_graphics_libraries(self):
+        # names that only look graphical: wx's non-screen base, a storage library,
+        # a database, an image loader
+        for lib in ("libwxbase3.2-1", "libglusterd0", "libtkrzw1", "libgdk-pixbuf-2.0-0"):
+            pk = world(pkg("tool", lib), pkg(lib))
+            self.assertIn("tool", run(pk, {"tool": {"usr/bin/tool"}}), lib)
+
     def test_drops_gui_section(self):
         pk = world(pkg("someapp", section="x11"))
         self.assertNotIn("someapp", run(pk, {"someapp": {"usr/bin/someapp"}}))

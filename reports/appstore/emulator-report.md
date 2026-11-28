@@ -90,8 +90,12 @@ The same test over the whole candidate list: **10,195 packages tested**.
 
 Only the 9,985 that came out **ok** were kept. The other 210 stay out of the store.
 After a review, 56 of those 9,985 were taken out again (see "Rules added after the
-full run" below), so `core/deck-modern/appstore/catalog.tsv` lists **9,929**
-(6,605 programs and 3,324 Python libraries).
+full run" below), giving 9,929. The first console test then found Atomic Tanks
+("Unable to start Allegro"): it printed its credits, so the emulator counted it as
+started. The screen rule now also matches whole families of graphics libraries by
+name (Allegro, SDL 1, pygame, gtkmm, FLTK, GL/GLU, Vulkan, DirectFB and more), which
+took out 58 more, so `core/deck-modern/appstore/catalog.tsv` lists **9,871**
+(6,551 programs and 3,320 Python libraries).
 Every row has label S (Should run) until the owner tries programs on a real console
 and fills `tools/appstore/tested.txt`.
 

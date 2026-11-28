@@ -63,6 +63,17 @@ GUI_LIBS = {
     "libxft2", "libx11-xcb1", "tk8.6", "python3-tk", "libtk8.6", "python3-gi",
     "libqt5widgets5", "libqt6widgets6",
 }
+# ... and whole families of graphics libraries, by the start of the name (the
+# exact list above missed Allegro 4, pygame, gtkmm and others: Atomic Tanks got
+# in and said "Unable to start Allegro" on the console).
+GUI_PREFIX = re.compile(
+    r"^(liballegro|libsdl|python3-pygame|libgtk|gir1\.2-gtk|libqt|libx11|libxcb"
+    r"|libgl[0-9x]|libglu[0-9]|libegl|libgles|libopengl|libglew|libglut|freeglut|libglfw"
+    r"|libvulkan|libwayland|libsfml|libcsfml|libclutter|libfltk|libwxgtk|libxaw|libxt6"
+    r"|libxext|libxft|libxmu|libxpm|libxrender|libxrandr|libxi6|libxinerama|libxcursor"
+    r"|libxxf86|libxss|libsvga|libdirectfb|libggi|libtk8|tk8|python3-tk|python3-pyqt"
+    r"|python3-wx|libsmpeg|libguichan|libcegui|libogre|libirrlicht|libclanlib|libplib"
+    r"|libosg|libraylib)")
 GUI_SECTIONS = {"x11", "gnome", "kde", "xfce"}
 
 # The Deck has no systemd, so a program that needs one of these (anywhere down
@@ -419,7 +430,7 @@ def classify(pk, contents, image_pkgs, stats=None, image_versions=None):
         if pk[n].get("Section", "").split("/")[-1] in GUI_SECTIONS:
             return True
         for alts in dependency_clauses(pk[n]):
-            if all(a in GUI_LIBS for a in alts):
+            if all(a in GUI_LIBS or GUI_PREFIX.match(a) for a in alts):
                 return True
         return False
 

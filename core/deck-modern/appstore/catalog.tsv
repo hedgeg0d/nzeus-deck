@@ -41,7 +41,6 @@ acl	tools	prog	S	328	2.3.1-3	chacl		access control list - utilities
 acme	programming	prog	S	391	1:0.97~svn20211115+ds-1+b1	acme		Multi-platform cross assembler for 6502/6510/65816 CPU
 acme-tiny	tools	prog	S	1093	1:5.0.1-1	acme-tiny		letsencrypt tiny Python client
 acmetool	internet	prog	S	10610	0.2.2-1+b4	acmetool		automatic certificate acquisition tool for Let's Encrypt
-aconnectgui	media	prog	S	211682	0.9.0rc2-1-10.1	aconnectgui		graphical ALSA sequencer connection manager
 acorn-fdisk	tools	prog	S	93	3.0.6-12	acorn-fdisk		partition editor for Acorn/RISC OS machines
 acpi	tools	prog	S	86	1.7-1.2	acpi		displays information on ACPI devices
 acpica-tools	programming	prog	S	2761	20200925-8	acpibin		ACPICA tools for the development and debug of ACPI tables
@@ -61,7 +60,6 @@ adun-core	science	prog	S	59799	0.81-14+b3	AdunCore		Molecular Simulator
 advancecomp	tools	prog	S	1372	2.5-1	advdef		collection of recompression utilities
 aegean	science	prog	S	22381	0.16.0+dfsg-2	canon-gff3		integrated genome analysis toolkit
 aesfix	tools	prog	S	42	1.0.1-8	aesfix		tool for correcting bit errors in an AES key schedule
-aeskulap	science	prog	S	161938	0.2.2-beta2+git20190406.ef77f01-4+b1	aeskulap		medical image viewer and DICOM network client
 aeson-pretty	tools	prog	S	38870	0.8.9-1+b2	aeson-pretty		JSON pretty-printing tool
 aespipe	tools	prog	S	157	2.4d-1.1	aespipe		AES-encryption tool with loop-AES support
 aewan	tools	prog	S	904	1.0.01-5+b1	aewan		ASCII-art Editor Without A Name
@@ -89,7 +87,6 @@ ale	media	prog	S	912	0.9.0.3-5	ale		synthetic capture engine and renderer
 alembic	python	prog	S	13230	1.8.1-2	alembic		lightweight database migration tool for SQLAlchemy
 alevtd	internet	prog	S	1033	3.107-1.1	alevtd		HTTP daemon for teletext pages
 alex	programming	prog	S	12349	3.2.7.1-3	alex		lexical analyser generator for Haskell
-alex4	games	prog	S	2903	1.1-9	alex4		Alex the Allegator 4 - a retro platform game
 alfa	science	prog	S	4732	2.2-1+b1	alfa		Automated Line Fitting Algorithm
 alfred	internet	prog	S	410	2023.0-1	alfred		Almighty Lightweight Fact Remote Exchange Daemon
 algol68g	programming	prog	S	1692	3.1.2-1	a68g		Implementation of Algol 68 as defined by the Revised Report
@@ -101,7 +98,6 @@ alpine	internet	prog	S	8765	2.26+dfsg-1	alpine		Text-based email client, friendl
 alpine-chroot-install	tools	prog	S	38	0.14.0-1	alpine-chroot-install		bootstrap Alpine Linux into a chroot
 alpine-pico	tools	prog	S	816	2.26+dfsg-1	pico.alpine		Simple text editor from Alpine, a text-based email client
 alsa-tools	media	prog	S	5191	1.2.5-3	as10k1		Console based ALSA utilities for specific hardware
-alsamixergui	media	prog	S	211721	0.9.0rc2-1-10.1+b1	alsamixergui		graphical soundcard mixer for ALSA soundcard driver
 altermime	internet	prog	S	7469	0.3.10-12	altermime		utility used to alter mime-encoded mailpacks
 altree	science	prog	S	48521	1.3.2-1+b3	altree		program to perform phylogeny-based association and localizat
 alure-utils	tools	prog	S	2434	1.2-9+b2	alurecdplay		AL Utilities REtooled (utilities)
@@ -128,7 +124,6 @@ ancient	tools	prog	S	585	2.0.0-2	ancient		decompression routines for ancient for
 andi	science	prog	S	4320	0.14-2	andi		Efficient Estimation of Evolutionary Distances
 android-boringssl	tools	prog	S	2193	13.0.0+r24-2	bssl-tool		Google's internal fork of OpenSSL for the Android SDK - tool
 android-sdk-libsparse-utils	tools	prog	S	497	1:29.0.6-28	append2simg		Android sparse image creation tool
-angrydd	games	prog	S	78391	1.0.1-14	angrydd		Angry Drunken Dwarves - falling blocks puzzle game
 animals	games	prog	S	2111	201207131226-2.1	animals		Traditional AI animal guessing engine using a binary tree DB
 ann-tools	science	prog	S	315	1.1.2+doc-9+b1	ann2fig		Approximate Nearest Neighbor Searching library (tools)
 anomaly	tools	prog	S	56	1.1.0-3+b1	anomaly		detect anomalous data in a numeric stream
@@ -214,7 +209,6 @@ arch-test	tools	prog	S	243	0.20-1	arch-test		detect architectures supported by y
 archivemount	tools	prog	S	40584	0.8.7-1+b1	archivemount		mounts an archive for access as a file system
 archmage	tools	prog	S	5606	1:0.4.2.1-2	archmage		CHM (Compiled HTML) Decompressor
 archmbox	internet	prog	S	46796	4.10.0-6	archmbox		simple email archiver written in perl
-ardentryst	games	prog	S	103120	1.71-9	ardentryst		Action/RPG sidescoller, focused on story and character devel
 arduino-builder	electronics	prog	S	3019	1.3.25-4+b3	arduino-builder		Command line tool for compiling Arduino sketches
 arduino-ctags	tools	prog	S	391	5.8-arduino11-2	arduino-ctags		Arduino fork of exuberant ctags
 arename	media	prog	S	44313	4.1-1	arename		automatic audio file renaming tool
@@ -258,7 +252,6 @@ astronomical-almanac	science	prog	S	517	5.6-7	aa		astronomical almanac - calcula
 astropy-utils	science	prog	S	74694	5.2.1-2+deb12u1	fits2bitmap		Command line tools from astropy
 astyle	programming	prog	S	841	3.1-3+b1	astyle		Source code indenter for C, C++, Objective-C, C#, and Java
 asused	tools	prog	S	43915	3.72-14	asused		tool to check IPv4 allocations and assignments as stored in 
-atanks	games	prog	S	12941	6.6~dfsg-1	atanks		tank-battling game
 ataqv	science	prog	S	27661	1.3.0+ds-2	ataqv		ATAC-seq QC and visualization
 atdts	programming	prog	S	1031	2.10.0-2+b3	atdts		OCaml code generator for TypeScript
 atf-sh	tools	prog	S	398	0.21-6	atf-sh		Automated Test Framework (shell library)
@@ -308,7 +301,6 @@ autopoint	programming	prog	S	1845	0.21-12	autopoint		tool for setting up gettext
 autopostgresqlbackup	tools	prog	S	51419	1.1-1.1	autopostgresqlbackup		Automated tool to make periodic backups of PostgreSQL databa
 autoproject	programming	prog	S	48717	0.20-14	autoproject		create a skeleton source package for a new program
 autopsy	tools	prog	S	108850	2.24-5	autopsy		graphical interface to SleuthKit
-autorenamer	tools	prog	S	145344	0.6-1	autorenamer		program to rename files to make them sort in given order
 autorevision	programming	prog	S	71	1.22-2	autorevision		extracts revision metadata from your VCS repository
 autossh	internet	prog	S	6206	1.4g-1	autossh		Automatically restart SSH sessions and tunnels
 autosuspend	tools	prog	S	17240	4.2.0-1.1	autosuspend		daemon to suspend a system in case of inactivity
@@ -352,15 +344,12 @@ balboa	internet	prog	S	11565	2.0.0+ds-5+b9	balboa		Passive DNS database with Gra
 balboa-backend-rocksdb	internet	prog	S	14283	2.0.0+ds-5+b9	balboa-rocksdb		RocksDB backend for balboa
 bali-phy	science	prog	S	93041	3.6.1+dfsg-1	bali-phy		Bayesian Inference of Alignment and Phylogeny
 balloon	programming	prog	S	1578	1.1.1-2+b4	balloon		Password hashing with Balloon in pure Go (program)
-ballz	games	prog	S	5020	1.0.4-1.1	ballz		B.A.L.L.Z. - platform/puzzle game where you control a rollin
 bam	programming	prog	S	447	0.5.1-3	bam		fast and flexible build system
-bambam	games	prog	S	74528	1.2.1+dfsg-1	bambam		keyboard mashing and doodling game for babies
 bamclipper	science	prog	S	54806	1.0.0-3	bamclipper.sh		Remove gene-specific primer sequences from SAM/BAM alignment
 bamkit	science	prog	S	8480	0.0.1+git20170413.ccd079d-3	bamcleanheader.py		tools for common BAM file manipulations
 bamtools	science	prog	S	1574	2.5.2+dfsg-4	bamtools		toolkit for manipulating BAM (genome alignment) files
 bar	tools	prog	S	117	1.11.1-4	bar		Show information about a data transfer
 barcode	media	prog	S	717	0.99-6	barcode		Utility for barcode generation
-baresip-core	internet	prog	S	241871	1.0.0-4+b3	baresip		portable and modular SIP user-agent - core parts
 barman	tools	prog	S	5415	3.4.0-1	barman		Backup and Recovery Manager for PostgreSQL
 barman-cli	tools	prog	S	5357	3.4.0-1	barman-wal-archive		Client utilities for the integration of Barman in PostgreSQL
 barman-cli-cloud	tools	prog	S	88597	3.4.0-1	barman-cloud-backup		Cloud client utilities for the integration of Barman in Post
@@ -636,7 +625,6 @@ capistrano	tools	prog	S	35779	3.17.2-1	cap		tool to execute commands in parallel
 capnproto	programming	prog	S	6741	0.9.2-2	capnp		tool for working with the Cap'n Proto data interchange forma
 capstats	internet	prog	S	491	0.31-1	capstats		command-line tool for collecting network interface statistic
 capstone-tool	tools	prog	S	5023	4.0.2-5	cstool		lightweight multi-architecture disassembly framework - comma
-carburetor	internet	prog	S	158592	4.0-2	carburetor		GTK frontend for Tractor
 cargo-binutils	tools	prog	S	32074	0.3.5-2+b2	cargo-cov		Proxy for LLVM tools like llvm-nm, llvm-objdump and llvm-siz
 cargo-c	programming	prog	S	69386	0.9.14-1+b1	cargo-capi		Helper program to build and install c-like libraries
 cargo-lichking	programming	prog	S	3161	0.9.0-1+b2	cargo-lichking		Display or check licensing of Rust dependencies
@@ -793,7 +781,6 @@ circos	science	prog	S	150781	0.69.9+dfsg-2	circos		plotter for visualizing data
 cisco7crack	tools	prog	S	24	0.0~git20121221.f1c21dd-2	cisco7crack		Crypt and decrypt the cisco type 7 passwords
 citadel-client	internet	prog	S	49266	916-4	citadel		complete and feature-rich groupware server (command line cli
 civetweb	internet	prog	S	369	1.15+dfsg-4	civetweb		embeddable web server with optional CGI, SSL and Lua support
-cjs	programming	prog	S	174201	5.6.0-1	cjs		Mozilla-based javascript bindings for the Cinnamon platform
 ckati	programming	prog	S	659	10.0.0+r32+git20220314.09dfa26c4e59-7+b2	ckati		experimental GNU make clone
 ckermit	internet	prog	S	3505	402~beta08-1	iksd		serial and network communications package
 ckon	science	prog	S	45117	0.7.1-5+b2	ckon		automatic build tool for ROOT data analysis software
@@ -804,7 +791,6 @@ clamfs	tools	prog	S	5893	1.2.0-2.1	clamfs		user-space anti-virus protected file 
 clamz	tools	prog	S	899	0.5-2.1	clamz		command-line program to download MP3's from Amazon
 clang-format-13	programming	prog	S	227570	1:13.0.1-11+b2	clang-format-13		Tool to format C/C++/Obj-C code
 clasp	programming	prog	S	2048	3.3.5-4.2	clasp		conflict-driven nogood learning answer set solver
-clawsker	internet	prog	S	191534	1.3.7-1	clawsker		Configuration tweaker for Claws Mail
 clblast-tests	science	prog	S	51441	1.5.3-3	clblast_test_xamax		Tests for CLBlast
 clblast-utils	science	prog	S	13528	1.5.3-3	clblast_tuner_copy_fast		Utilities for CLBlast
 clc-intercal	programming	prog	S	45206	1:1.0~4pre1.-94.-2-5.1	intercalc		Compiler for the INTERCAL language
@@ -841,7 +827,6 @@ clpeak	programming	prog	S	312	1.1.2-1	clpeak		Profile OpenCL devices to find pea
 clustalo	science	prog	S	1061	1.2.4-7	clustalo		General-purpose multiple sequence alignment program for prot
 clustalw	science	prog	S	912	2.1+lgpl-7	clustalw		global multiple nucleotide or peptide sequence alignment
 clustershell	internet	prog	S	1374	1.9.1-1	clubak		Distributed shell that provides an efficient Python interfac
-clusterssh	tools	prog	S	64161	4.16-4	clusterssh		administer multiple ssh or rsh shells simultaneously
 clzip	tools	prog	S	186	1.13-5	clzip		C, lossless data compressor based on the LZMA algorithm
 cmake	programming	prog	S	85164	3.25.1-1	cmake		cross-platform, open-source make system
 cmake-curses-gui	programming	prog	S	95968	3.25.1-1	ccmake		curses based user interface for CMake (ccmake)
@@ -1283,7 +1268,6 @@ ding	tools	prog	S	8038	1.9-6	ding		Graphical dictionary lookup program for Unix 
 dir2ogg	media	prog	S	8489	0.13-1	dir2ogg		audio file converter into ogg-vorbis format
 dirb	internet	prog	S	1465	2.22+dfsg-5	dirb		URL bruteforcing tool
 dircproxy	internet	prog	S	223	1.0.5-6.1	dircproxy		IRC proxy for people who use IRC from different workstations
-directvnc	tools	prog	S	214045	0.7.8-1	directvnc		VNC client using the framebuffer as display
 direnv	tools	prog	S	7003	2.32.1-2+b4	direnv		Utility to set directory specific environment variables
 direwolf	electronics	prog	S	16355	1.6+dfsg-3	direwolf		Soundcard TNC for APRS
 dirmngr	tools	prog	S	2957	2.2.40-1.1+deb12u2	dirmngr		GNU privacy guard - network certificate management service
@@ -1404,7 +1388,6 @@ dq	internet	prog	S	291	20230101-1	dq		DNS/DNSCurve query tool
 dqcache	internet	prog	S	728	20230101-1	dqcache		DNS/DNSCurve recursive server
 draai	media	prog	S	64848	20201215-2	draai		Command-line music player for MPD
 draco	media	prog	S	7325	1.5.5+dfsg-2	draco_decoder		Encoder and decoder for 3D geometric meshes and point clouds
-drawing	media	prog	S	151461	1.0.2-1	drawing		simple drawing application for the GNOME desktop
 drbl	tools	prog	S	51004	5.2.7-1	Forcevideo-drbl-live		diskless remote boot, and a disk cloning utility
 drc	media	prog	S	613	3.2.3~dfsg0-1	drc		digital room correction
 drool	tools	prog	S	2358	2.0.0-3	drool		DNS Replay Tool
@@ -1610,9 +1593,7 @@ evolver-nox	science	prog	S	6772	2.70+ds-8+b1	evolver-nox-d		Surface Evolver - wi
 ewf-tools	tools	prog	S	9227	20140813-1+b1	ewfacquire		collection of tools for reading and writing EWF files
 exa	tools	prog	S	3726	0.10.1-4+b1	exa		Modern replacement for ls
 exactimage	media	prog	S	10945	1.0.2-11+b2	bardecode		fast image manipulation programs
-exadrums	media	prog	S	155858	0.7.0-1	exadrums		Software drum module (graphical user interface)
 examl	science	prog	S	66532	3.0.22-3+b2	examl		Exascale Maximum Likelihood (ExaML) code for phylogenetic in
-excellent-bifurcation	games	prog	S	3462	0.0.20071015-9	excellent-bifurcation		abstract vertical shooter with two sides to play on
 execline	tools	prog	S	3733	2.9.3.0-1	execlineb		small and non-interactive scripting language
 exempi	media	prog	S	2007	2.6.3-1	exempi		command line tool to manipulate XMP metadata
 exfat-fuse	tools	prog	S	762	1.3.0+git20220115-2	mount.exfat-fuse		read and write exFAT driver for FUSE
@@ -1858,7 +1839,6 @@ fping	internet	prog	S	99	5.1-1	fping		sends ICMP ECHO_REQUEST packets to network
 fplll-tools	science	prog	S	27899	5.4.4-3	fplll		Tools to compute LLL-reduction of Euclidian lattices
 fq	tools	prog	S	10404	0.3.0-1+b1	fq		jq for binary formats (program)
 francine	tools	prog	S	85	0.99.8+orig-2.1	francine		feature rich ansi console login engine
-freealchemist	games	prog	S	73397	0.5-2	freealchemist		simpler figure block game
 freeaptx-utils	tools	prog	S	73	0.1.1-2	freeaptxdec		Utility tools for Free implementation of aptX
 freebayes	science	prog	S	8672	1.3.6-2	freebayes		Bayesian haplotype-based polymorphism discovery and genotypi
 freecdb	tools	prog	S	101	0.76	cdbdump		creating and reading constant databases
@@ -1911,7 +1891,6 @@ ftpwatch	internet	prog	S	43682	1.24	ftpwatch		Notifies you of changes on remote 
 fullquottel	internet	prog	S	802	0.1.5-1	fullquottel		tool for recognizing top-posted e-mail and usenet replies
 funcoeszz	tools	prog	S	6499	21.1-1	funcoeszz		script with 170+ useful mini applications
 funnelweb	programming	prog	S	240	3.2-5+b1	fw		literate-programming tool
-funnyboat	games	prog	S	77174	1.5-11	funnyboat		side scrolling arcade shooter game on a steamboat
 funtools	science	prog	S	143042	1.4.8-1	funcalc		Minimal buy-in FITS utility package
 fuse	tools	prog	S	680	2.9.9-6+b1	fusermount		Filesystem in Userspace
 fuse-convmvfs	tools	prog	S	740	0.2.6-2+b2	convmvfs		mirrors a whole filesystem tree from one charset to another
@@ -1979,7 +1958,6 @@ gap-core	science	prog	S	57070	4.12.1-2	gap		GAP computer algebra system, core co
 gap-nq	science	prog	S	14240	2.5.9-1	anu-nq		GAP nq - Nilpotent Quotients of Finitely Presented Groups
 gappa	science	prog	S	3822	1.4.1-1	gappa		Automatic generation of proofs of arithmetic properties
 garagemq	programming	prog	S	11373	0.0~git20200204.15e6a9d+ds-4+b6	garagemq		AMQP message broker implemented with golang
-garden-of-coloured-lights	games	prog	S	6093	1.0.9-2	garden		abstract vertical shooter with music elements
 garli	science	prog	S	3467	2.1-7	garli		phylogenetic analysis of molecular sequence data using maxim
 garli-mpi	science	prog	S	67820	2.1-7	garli-mpi		phylogenetic analysis of molecular sequence data using maxim
 garmin-forerunner-tools	tools	prog	S	1340	0.10repacked-14	garmin_dump		retrieve data from Garmin Forerunner/Edge GPS devices
@@ -2172,7 +2150,6 @@ gitlint	tools	prog	S	99095	0.18.0-2	gitlint		Git commit message linter
 gitolite3	programming	prog	S	104212	3.6.12-1	gitolite		SSH-based gatekeeper for git repositories (version 3)
 gitpkg	programming	prog	S	138726	0.30	gitpkg		tools for maintaining Debian packages with git
 gitsome	tools	prog	S	101288	0.8.0+ds-8	gitsome		Supercharged Git/Shell Autocompleter with GitHub Integration
-gjs	programming	prog	S	175924	1.74.2-1+deb12u1	gjs		Mozilla-based javascript bindings for the GNOME platform (cl
 gkermit	internet	prog	S	88	2.01-2	gkermit		G-Kermit file transfer program
 gla11y	programming	prog	S	66	0.4-2	gla11y		Automatic check of accessibility of .ui files
 glam2	science	prog	S	1555	1064-9	glam2		gapped protein motifs from unaligned sequences
@@ -2364,7 +2341,6 @@ gphotofs	tools	prog	S	73063	0.5-6	gphotofs		filesystem to mount digital cameras
 gpiod	tools	prog	S	665	1.6.3-1+b3	gpiodetect		Tools for interacting with Linux GPIO character device - bin
 gpp	programming	prog	S	199	2.27-1	gpp		general-purpose preprocessor with customizable syntax
 gprbuild	programming	prog	S	70111	2023.0.0-3	gprbuild		multi-language extensible build tool
-gprename	tools	prog	S	196010	20210415-1	gprename		complete batch renamer for Linux
 gpscorrelate	media	prog	S	46581	2.0-3	gpscorrelate		correlates digital photos with GPS data filling EXIF fields 
 gpsd	tools	prog	S	2196	3.22-4.1+deb12u1	gpsd		Global Positioning System - daemon
 gpsd-tools	tools	prog	S	1841	3.22-4.1+deb12u1	cgps		Global Positioning System - tools
@@ -2415,7 +2391,6 @@ grokj2k-tools	media	prog	S	45847	10.0.5-1	grk_compress		command-line tools for t
 gron	tools	prog	S	5429	0.7.1-1+b6	gron		tool to transform JSON into discrete, greppable assignments
 groonga-bin	tools	prog	S	18094	13.0.0+dfsg-3~deb12u1	grndb		Commands for Groonga
 groonga-plugin-suggest	tools	prog	S	16238	13.0.0+dfsg-3~deb12u1	groonga-suggest-create-dataset		Suggest plugin for Groonga
-grop	tools	prog	S	151286	2:0.10-1.2	grop		Graphic interface for the porg package manager/organizer
 growisofs	media	prog	S	184	7.1-14	growisofs		DVD+-RW/R recorder
 gsasl	programming	prog	S	1129	2.2.0-1+deb12u1	gsasl		GNU SASL command line utility
 gsl-bin	science	prog	S	3848	2.7.1+dfsg-5+deb12u1	gsl-histogram		GNU Scientific Library (GSL) -- binary package
@@ -2523,7 +2498,6 @@ hexcurse	tools	prog	S	552	1.58-1.4	hexcurse		Ncurses-based hex editor with many 
 hexec	programming	prog	S	115	0.2.1-4	hexec		Command line tool to hook into exec calls
 hexedit	tools	prog	S	555	1.6-1	hexedit		viewer and editor in hexadecimal or ASCII for files or devic
 hexer	tools	prog	S	262	1.0.6-1	hexer		interactive binary editor with a Vi-like interface
-hexxagon	games	prog	S	120797	1.0pl1-4	hexxagon		Hexagonal Ataxx clone
 hexyl	tools	prog	S	915	0.8.0-2+b5	hexyl		Command-line hex viewer with colored output
 hey	programming	prog	S	6893	0.1.4-2+b4	hey		Sends some load to a web application
 hfd-service-tools	tools	prog	S	58726	0.2.0-1	hfd-service-tools-leds		Tools to detect and configure devices
@@ -2757,7 +2731,6 @@ inotify-hookable	programming	prog	S	49617	0.09-2	inotify-hookable		blocking comm
 inotify-tools	tools	prog	S	388	3.22.6.0-4	fsnotifywait		command-line programs providing a simple interface to inotif
 input-pad	tools	prog	S	144099	1.0.99.20210817-2+b1	input-pad		On-screen Input Pad to Send Characters with Mouse
 input-remapper-daemon	tools	prog	S	9576	1.5.0-1.1	input-remapper-control		Input device button mapping tool (daemon)
-input-remapper-gtk	tools	prog	S	154166	1.5.0-1.1	input-remapper-gtk		Input device button mapping tool (GUI)
 input-utils	tools	prog	S	48	1.0-1.1+b1	input-events		utilities for the input layer of the Linux kernel
 inputattach	tools	prog	S	67	1:1.8.1-1	inputattach		utility to connect serial-attached peripherals to the input 
 install-info	tools	prog	S	276	6.8-6+b1	install-info		Manage installed documentation in info format
@@ -2940,7 +2913,6 @@ karma-tools	tools	prog	S	1915	0.1.2-8	chprop		Rio Karma access library [tools]
 kas	programming	prog	S	123464	3.1-2	kas		Setup tool for bitbake based projects
 kati	programming	prog	S	4344	10.0.0+r32+git20220314.09dfa26c4e59-7+b2	kati		experimental GNU make clone
 kawari8	games	prog	S	9154	8.2.8-11+b2	kawari_decode2		Pseudo AI Shiori module used to create ghosts for Ukagaka
-kball	games	prog	S	12505	0.0.20041216-11	kball		game of skill and reflexes for all the family
 kbd	tools	prog	S	2853	2.5.1-1+b1	chvt		Linux console font and keytable utilities
 kbtin	tools	prog	S	475	2.1-2	kbtin		tintin++ style text-based MUD client
 kbuild	programming	prog	S	3612	1:0.1.9998svn3572+dfsg-1	bld_signames		framework for writing simple makefiles for complex tasks
@@ -2988,8 +2960,6 @@ konwert	tools	prog	S	44474	1.8-13.2	konwert		Charset conversion for files or ter
 kpcli	tools	prog	S	55486	3.8.1-1.1	kpcli		command line interface to KeePassX password manager database
 kraken2	science	prog	S	127730	2.1.2-2	kraken2		taxonomic classification system using exact k-mer matches
 kramdown	programming	prog	S	35051	2.4.0-2	kramdown		Fast, pure-Ruby Markdown-superset converter - kramdown comma
-krank	games	prog	S	136771	0.7+dfsg2-4	krank		game of dexterity where you match stones together
-kraptor	games	prog	S	12512	0.0.20040403+ds-2	kraptor		Classic shoot 'em up scroller game
 krb5-gss-samples	internet	prog	S	213	1.20.1-2+deb12u5	gss-client		MIT Kerberos GSS Sample applications
 krb5-kdc-ldap	internet	prog	S	47321	1.20.1-2+deb12u5	kdb5_ldap_util		MIT Kerberos key server (KDC) LDAP plugin
 krb5-multidev	tools	prog	S	18768	1.20.1-2+deb12u5	krb5-config.mit		development files for MIT Kerberos without Heimdal conflict
@@ -3009,7 +2979,6 @@ kubectx	programming	prog	S	42	0.9.3-1	kubectx		Fast way to switch between cluste
 kubernetes-split-yaml	programming	prog	S	3706	0.3.0-1+b6	kubernetes-split-yaml		Split a giant yaml file into one file per Kubernetes resourc
 kubetail	programming	prog	S	34	1.6.5-2	kubetail		Aggregate logs from multiple Kubernetes pods into one stream
 kup-client	internet	prog	S	43786	0.3.6-2.1	gpg-sign-all		kernel.org upload tool
-kupfer	tools	prog	S	150041	0+v320-1	kupfer		fast and lightweight desktop summoner/launcher
 kuvert	internet	prog	S	72342	2.2.5	kuvert		wrapper that encrypts or signs outgoing mail
 kwalify	tools	prog	S	33658	0.7.2-9	kwalify		parser, schema validator, and data-binding tool for YAML and
 kwstyle	programming	prog	S	1219	1.1.0~git20200506.b253a2b-1	KWStyle		Style checker for source code
@@ -3094,7 +3063,6 @@ lieer	internet	prog	S	41228	1.3-11	gmi		Fast fetch and two-way tag synchronizati
 lifelines	tools	prog	S	2803	3.0.61-3	btedit		text-based genealogy software
 lift	programming	prog	S	6234	2.6.1-1	lift		Integration and functional testing framework
 lighter	science	prog	S	181	1.1.2-7	lighter		fast and memory-efficient sequencing error corrector
-lightyears	games	prog	S	75186	1.5.0-2	lightyears		single player real-time strategy game with steampunk sci-fi
 lilv-utils	media	prog	S	570	0.24.14-1	lilv-bench		library for simple use of LV2 plugins (runtime files)
 lilypond	tools	prog	S	135247	2.24.1-2	lilypond		program for typesetting sheet music
 limnoria	internet	prog	S	5112	2023.1.28-1	supybot		robust and user-friendly Python IRC bot
@@ -3115,7 +3083,6 @@ linuxinfo	tools	prog	S	193	4.1.2-3	linuxinfo		Displays extended system informati
 linuxptp	tools	prog	S	1096	3.1.1-4+b2	hwstamp_ctl		Precision Time Protocol (PTP, IEEE1588) implementation for L
 liquidctl	tools	prog	S	56411	1.12.1-1	liquidctl		CLI and Python drivers for AIO liquid coolers and other devi
 liquidprompt	tools	prog	S	230	2.1.2-1	liquidprompt_activate		adaptative prompt for bash & zsh
-liquidwar	games	prog	S	8866	5.6.5-2	liquidwar		truly original multiplayer wargame
 liquidwar-server	games	prog	S	138	5.6.5-2	liquidwar-server		Liquid War server
 lisaac	programming	prog	S	5077	1:0.39~rc1-3.1	lisaac		Object-oriented language based on prototype
 listadmin	internet	prog	S	54152	2.42-1.3	listadmin		command line mailman moderator queue manipulation
@@ -3407,7 +3374,6 @@ meep-mpi-default	science	prog	S	134690	1.25.0-2	meep		software package for FDTD 
 meep-openmpi	science	prog	S	134680	1.25.0-2	meep		software package for FDTD simulation, parallel (OpenMPI) ver
 megadepth	science	prog	S	2705	1.2.0-4	megadepth		computes coverage from BigWig and BAM sequencing files
 megatools	tools	prog	S	5034	1.11.0-1	megatools		Command-line client for the Mega cloud storage service
-membernator	tools	prog	S	73409	1.1.0-4	membernator		Tool to scan membership cards to establish if they are valid
 members	tools	prog	S	28	20080128.1+nmu1	members		Shows the members of a group; by default, all members
 memdump	tools	prog	S	45	1.01-9	memdump		utility to dump memory contents to standard output
 memo	tools	prog	S	49	1.7.1-4	memo		unix-style note-taking software
@@ -3964,7 +3930,6 @@ oggvideotools	media	prog	S	30441	0.9.1-6+b2	mkThumbs		toolbox for manipulating a
 oggz-tools	tools	prog	S	969	1.1.1-8+b1	oggz		utilities for mangling Ogg streams
 ogmtools	media	prog	S	845	1:1.5-4.1+b1	dvdxchap		Tools for manipulating Ogg multimedia streams
 ognibuild	programming	prog	S	23160	0.0.18+git20230208.1.9b890a2-1	deb-fix-build		Detect and run any build system
-ogre-1.12-tools	programming	prog	S	245685	1.12.10+dfsg2-3+b1	OgreMeshUpgrader		3D Object-Oriented Graphics Rendering Engine (tools)
 ohai	tools	prog	S	38115	16.13.0-3	ohai		Detects data about your operating system and reports it in J
 ohcount	tools	prog	S	43390	4.0.0-3	ohcount		Source code line counter
 oidc-agent-cli	tools	prog	S	8719	4.2.6-1	oidc-add		Commandline tool for obtaining OpenID Connect Access tokens 
@@ -3975,7 +3940,6 @@ omniidl	programming	prog	S	1284	4.2.5+ds1-1.1+b1	omniidl		omniORB IDL to C++ and
 omniorb	programming	prog	S	5867	4.2.5+ds1-1.1+b1	catior		IOR and naming service utilities for omniORB
 omniorb-nameserver	programming	prog	S	5684	4.2.5+ds1-1.1+b1	omniNames		omniORB naming service
 ondir	tools	prog	S	45	0.2.3+git0.55279f03-1	ondir		Automate tasks specific to certain directories in the shell
-oneisenough	games	prog	S	73651	0.40-6	oneisenough		2D platform game about the epic struggle of balls
 oneliner-el	programming	prog	S	44038	0.3.6-9.2	el		extensions of Emacs standard shell-mode
 onesixtyone	internet	prog	S	149	0.3.4-1	onesixtyone		fast and simple SNMP scanner
 onionshare-cli	internet	prog	S	27952	2.6-5~deb12u1	onionshare-cli		Share a file over Tor Hidden Services anonymously and secure
@@ -3989,7 +3953,6 @@ opari2	programming	prog	S	615	2.0.7-2	opari2		OpenMP Pragma And Region Instrumen
 open-adventure	games	prog	S	499	1.12-1	advent		colossal cave adventure, the 1995 430-point version
 open-infrastructure-storage-tools	tools	prog	S	129	20190301-lts1-5	ceph-dns		Additional utilities to manage Ceph
 open-infrastructure-system-build	tools	prog	S	4582	20190301-lts1-3	lb		Build Debian-based system images
-open-invaders	games	prog	S	6848	0.3-8	open-invaders		Space Invaders clone
 open-isns-utils	internet	prog	S	542	0.101-0.2+b1	isnsadm		Internet Storage Name Service - client utilities
 open-jtalk	media	prog	S	863	1.11-3	open_jtalk		Japanese text-to-speech system
 openal-info	media	prog	S	1323	1:1.19.1-2	openal-info		Informational utility for the OpenAL audio API
@@ -4087,7 +4050,6 @@ otp	tools	prog	S	84	1:1.2.2-2	otp		Generator for One Time Pads or Passwords
 otpw-bin	tools	prog	S	99	1.5-2	otpw-gen		OTPW programs for generating OTPW lists
 ots	tools	prog	S	44016	0.5.0-8	ots		Open Text Summarizer
 outguess	tools	prog	S	315	1:0.4-2	outguess		universal steganographic tool
-overgod	games	prog	S	4370	1.0-6	overgod		bi-directional scrolling arcade game
 ovn-central	internet	prog	S	29250	23.03.1-1~deb12u2	ovn-northd		OVN central components
 ovn-controller-vtep	internet	prog	S	22374	23.03.1-1~deb12u2	ovn-controller-vtep		OVN vtep controller
 ovn-docker	internet	prog	S	26377	23.03.1-1~deb12u2	ovn-docker-overlay-driver		OVN Docker drivers
@@ -4145,7 +4107,6 @@ pan-spectroscopy	tools	prog	S	2429	0.4	pan-spectroscopy		X-Rays and Neutron spec
 pan-tomography	tools	prog	S	2429	0.4	pan-tomography		Photons and Neutrons (PAN) Blend tomography
 pandoc	tools	prog	S	261630	2.17.1.1-2~deb12u1	pandoc		general markup converter
 pandoc-citeproc-preamble	programming	prog	S	46349	1.7-1	pandoc-citeproc-preamble		insert a preamble before Pandoc's bibliography
-pangzero	games	prog	S	86981	1.4.1+git20121103-6	pangzero		action game that involves popping balloons with a harpoon
 panicparse	programming	prog	S	11325	2.3.0-1	panicparse		Crash your app in style (compiled Go binaries)
 panoramisk	internet	prog	S	87	1.4-2	panoramisk		asyncio based library to play with asterisk (Python 3 binary
 paperkey	tools	prog	S	59	1.6-1	paperkey		extract just the secret information out of OpenPGP secret ke
@@ -4185,7 +4146,6 @@ patatt	tools	prog	S	115645	0.6.3-1	patatt		utility for cryptographic attestation
 patch	programming	prog	S	297	2.7.6-7	patch		Apply a diff file to an original
 patchelf	tools	prog	S	285	0.14.3-1+b1	patchelf		modify properties of ELF executables
 patchutils	tools	prog	S	44239	0.4.2-1	combinediff		Utilities to work with patches
-pathological	games	prog	S	83223	1.1.3-17	pathological		puzzle game involving paths and marbles
 pathspider	internet	prog	S	22175	2.0.1-3	pspdr		Internet path transparency measurement tool
 patman	science	prog	S	350	1.2.2+dfsg-8+b1	patman		rapid alignment of short sequences to large databases
 patool	tools	prog	S	229	1.12-5	patool		command line archive file manager
@@ -4677,9 +4637,7 @@ pyprof2calltree	programming	prog	S	46	1.4.5-1	pyprof2calltree		visualise Python 
 pypump-shell	python	prog	S	28244	0.7-4	pypump-shell		interface to the pump.io APIs (pypump-shell program)
 pypy3	python	prog	S	41032	7.3.11+dfsg-2+deb12u3	pypy3		fast alternative implementation of Python 3.x - PyPy interpr
 pyqi	python	prog	S	1783	0.3.2+dfsg-9	pyqi		Python framework for wrapping general commands in multiple i
-pyracerz	games	prog	S	78121	0.2+dfsg-1	pyracerz		multiplayer top view 2D racing game
 pysassc	internet	prog	S	3532	0.22.0-1	pysassc		SASS for Python: command line utility for libsass
-pysiogame	games	prog	S	97092	4.20.01-1	pysiogame		educational activity pack for kids
 pysrs-bin	python	prog	S	140	1.0.4-2	envfrom2srs		Python SRS (Sender Rewriting Scheme) binaries
 pytest-benchmark	programming	prog	S	3622	3.2.2-3	pytest-benchmark		tool for inspecting benchmark data from pytest-benchmark
 python-dev-is-python3	python	prog	S	49628	3.11.2-1+deb12u1	pdb		symlinks /usr/bin/python-config to python3-config
@@ -5812,7 +5770,6 @@ python3-gmplot	python	lib	S	3999	1.2.0-3	gmplot		matplotlib-like interface to pl
 python3-gmpy2	python	lib	S	1822	2.1.2-2+b1	gmpy2		interfaces GMP to Python 3 for fast, unbound-precision compu
 python3-gnocchiclient	python	lib	S	66522	7.0.7-3	gnocchiclient		bindings to the OpenStack Gnocchi API - Python 3.x
 python3-gnupg	python	lib	S	17058	0.4.9-1	gnupg		Python wrapper for the GNU Privacy Guard (Python 3.x)
-python3-goocalendar	python	lib	S	152538	0.7.2-1	goocalendar		Calendar widget for GTK+ using PyGoocanvas (Python 3)
 python3-google-auth	python	lib	S	1587	1.5.1-3	google		Google Authentication Library - Python 3.x
 python3-google-auth-httplib2	python	lib	S	2203	0.1.0-3	google_auth_httplib2		Google Authentication Library: httplib2 transport
 python3-google-auth-oauthlib	python	lib	S	9882	0.4.2-1	google_auth_oauthlib		oauthlib integration with google-auth
@@ -6230,7 +6187,6 @@ python3-lttnganalyses	python	lib	S	8666	0.6.1-3	lttnganalyses		LTTng 2.0 trace a
 python3-lttngust	python	lib	S	2046	2.13.5-1	lttngust		LTTng 2.0 Userspace Tracer (Python 3 UST agent)
 python3-lttoolbox	python	lib	S	39857	3.7.1-1+b2	lttoolbox		Apertium lexical processing modules and tools (Python 3 modu
 python3-luma.core	python	lib	S	55805	2.4.0-1	luma		component library providing a Pillow-compatible drawing canv
-python3-luma.emulator	python	lib	S	121385	1.4.0-3	luma		library provides a series of pseudo-display devices for luma
 python3-luma.lcd	python	lib	S	55933	2.10.0-1	luma		library interfacing small LCD displays
 python3-luma.led-matrix	python	lib	S	55872	1.7.0-1	luma		library interfacing LED matrix displays
 python3-luma.oled	python	lib	S	55969	3.10.0-1	luma		library interfacing OLED matrix displays
@@ -6518,7 +6474,6 @@ python3-openbabel	python	lib	S	72237	3.1.1+dfsg-9+b3	openbabel		Chemical toolbox
 python3-opencv-apps	python	lib	S	1894	2.0.2-8	opencv_apps		opencv_apps Robot OS package - Python 3 bindings
 python3-opendht	python	lib	S	4212	2.4.12-7	opendht		Python 3 bindings for libopendht C++ library
 python3-openflow	python	lib	S	457	2019.2-3	pyof		low level library to parse OpenFlow messages
-python3-opengl	python	lib	S	218301	3.1.6+dfsg-3	OpenGL		Python bindings to OpenGL (Python 3)
 python3-openid	python	lib	S	578	3.2.0-2	openid		Python3 OpenID package for modern servers and consumers
 python3-openid-cla	python	lib	S	667	1.2-3	openid_cla		OpenID CLA extension for python-openid (Python 3)
 python3-openid-teams	python	lib	S	675	1.2-3	openid_teams		OpenID teams extension for python-openid (Python 3)
@@ -6686,7 +6641,6 @@ python3-pgpdump	python	lib	S	88	1.5-3	pgpdump		PGP packet parser library (Python
 python3-pgpy	python	lib	S	4497	0.6.0-1	pgpy		OpenPGP (Pretty Good Privacy) RFC 4880 implementation in Pyt
 python3-pgq	python	lib	S	1891	3.7.1-1	pgq		PgQ queue processing for Python
 python3-pgspecial	python	lib	S	2607	2.0.1-2	pgspecial		Meta-commands handler for Postgres Database (Python 3)
-python3-pgzero	python	lib	S	73482	1.2.post4+dfsg-2	pgzero		Zero-boilerplate games programming framework based on Pygame
 python3-phabricator	python	lib	S	96	0.7.0-1.1	phabricator		Phabricator Python API Bindings (Python 3)
 python3-phat	python	lib	S	3114	1.6-2+b4	phat		Python 3 interface for the PHAT library
 python3-phcpy	python	lib	S	44566	2.4.86+dfsg-4+b4	phcpy		general-purpose solver for polynomial systems (Python)
@@ -8073,7 +8027,6 @@ radiant	science	prog	S	1205	2.8.1+dfsg-2	kronatools_updateTaxonomy		explore hier
 radio	media	prog	S	97	3.107-1.1	radio		ncurses-based radio application
 radon	programming	prog	S	3489	5.1.0-2	radon		Python tool to compute code metrics (Python3)
 radvdump	internet	prog	S	95	1:2.19-1	radvdump		dumps Router Advertisements
-rafkill	games	prog	S	13061	1.2.2-7	rafkill		vertical shoot'em-up similar to Raptor: Call of the Shadows
 ragel	programming	prog	S	3095	6.10-4	ragel		compiles finite state machines into code in various language
 ragout	science	prog	S	20379	2.3-4	ragout		Reference-Assisted Genome Ordering UTility
 rainbows	programming	prog	S	34165	5.0.0-2.1	rainbows		HTTP server for sleepy Rack applications
@@ -8487,7 +8440,6 @@ scalpel	tools	prog	S	102	1.60-10	scalpel		fast filesystem-independent file recov
 scamper	tools	prog	S	3383	20211212-1.1	scamper		parallel Internet measurement utility
 scanmem	tools	prog	S	238	0.17-5	scanmem		locate and modify a variable in a running process
 scanssh	internet	prog	S	1023	2.0-4.3	scanssh		get SSH server versions for an entire network
-scantool	electronics	prog	S	2189	2.1-2.1	scantool		OBD-II vehicle diagnostic scanner
 scantv	media	prog	S	2584	3.107-1.1	scantv		television channel-scanner
 sccache	programming	prog	S	6065	0.4.0~~pre6-1+b1	sccache		compiler cache for fast recompilation of C/C++/Rust code
 scdoc	tools	prog	S	43	1.11.2-1	scdoc		Simple man page generator written for POSIX systems written 
@@ -8561,7 +8513,6 @@ sdparm	tools	prog	S	459	1.12-1	sdparm		Output and modify SCSI device parameters
 sdpb	science	prog	S	12650	1.0-4+b1	sdpb		Semidefinite program solver
 seafile-cli	tools	prog	S	7989	8.0.10-1	seaf-cli		Client CLI for the Seafile Client
 seafile-daemon	internet	prog	S	7847	8.0.10-1	seaf-daemon		Client daemon for the Seafile Client
-seahorse-adventures	games	prog	S	100779	1.1+dfsg-6	seahorse-adventures		help Barbie the seahorse float on bubbles to the moon
 search-ccsb	tools	prog	S	53672	0.5-5	search-ccsb		BibTeX search tool
 search-citeseer	tools	prog	S	53617	0.3-3	search-citeseer		BibTeX search tool
 searx	internet	prog	S	104669	1.1.0+dfsg1-1	searx-checker		Privacy-respecting metasearch engine
@@ -8641,7 +8592,6 @@ shntool	tools	prog	S	285	3.0.10-1+b1	shntool		multi-purpose tool for manipulatin
 shoogle	programming	prog	S	13991	0.1.4-10	shoogle		Google API from the command line
 shorewall-core	internet	prog	S	9533	5.2.8-2	shorewall		Shorewall core components
 shove	programming	prog	S	36	0.8.4-2	shove		test tool for shell scripts with TAP outputs
-showq	media	prog	S	121743	0.4.1+git20200907-1	showq		MIDI controllable audio player
 shtool	programming	prog	S	44120	2.0.8-10	shtool		portable shell tool from the GNU project
 shunit2	programming	prog	S	116	2.1.8-3	shunit2		unit test framework for Bourne based shell scripts
 shush	tools	prog	S	934	1.2.3-5.1	shush		runs a command and optionally reports its output by mail
@@ -8682,7 +8632,6 @@ simutrans-makeobj	games	prog	S	419	123.0.1-1	makeobj		data file compiler for Sim
 since	tools	prog	S	44	1.1-7	since		tail(1) work-alike that saves and uses state information
 singular-ui	science	prog	S	34889	1:4.3.1-p3+ds-2	Singular		Computer Algebra System for Polynomial Computations -- conso
 singular-ui-xterm	science	prog	S	39720	1:4.3.1-p3+ds-2	TSingular		Computer Algebra System for Polynomial Computations -- xterm
-singularity	games	prog	S	76545	1.0.0-1	singularity		game where one becomes the singularity
 sinntp	internet	prog	S	54	1.6-4	sinntp		tiny non-interactive NNTP client
 sip-tester	internet	prog	S	4992	1:3.6.1-1+b2	sipp		Performance testing tool for the SIP protocol
 sip-tools	programming	prog	S	9731	6.7.7+dfsg-1	sip-build		Python bindings generator for C/C++ libraries — command line
@@ -8759,7 +8708,6 @@ snacc	programming	prog	S	1386	1.3.1-9	snacc		ASN.1 to C or C++ or IDL compiler
 snap	science	prog	S	2822	2013-11-29-11	exonpairs		location of genes from DNA sequence with hidden markov model
 snap-templates	programming	prog	S	19397	1.0.0.2-4+b1	snap-framework		scaffolding CLI for the Snap Framework
 snapper	tools	prog	S	45442	0.10.4-1	snapper		Linux filesystem snapshot management tool
-snapper-gui	tools	prog	S	155690	0git.960a94834f-5	snapper-gui		graphical user interface for snapper
 snapraid	tools	prog	S	610	12.2-1	snapraid		backup program for disk arrays
 snarf	internet	prog	S	88	7.0-9+b1	snarf		command-line URL grabber
 snd-nox	media	prog	S	25192	23.1-1	snd.nox		Sound file editor (cmdline)
@@ -8796,7 +8744,6 @@ softether-vpnbridge	internet	prog	S	8092	5.01.9674+git20200806+8181039+dfsg2-2+b
 softether-vpnclient	internet	prog	S	8092	5.01.9674+git20200806+8181039+dfsg2-2+b2	vpnclient		multiprotocol VPN program (client)
 softether-vpncmd	internet	prog	S	5343	5.01.9674+git20200806+8181039+dfsg2-2+b2	vpncmd		multiprotocol VPN program (command-line tools)
 softhsm2	tools	prog	S	2033	2.6.1-2.1	softhsm2-dump-file		cryptographic store accessible through a PKCS #11
-solarwolf	games	prog	S	76023	1.5+dfsg1-6	solarwolf		Collect the boxes and don't become mad
 solid-auth	programming	prog	S	103532	0.91-1	solid_auth		Solid authentication tool
 sollya	science	prog	S	69967	8.0+ds-2+b1	sollya		library for safe floating-point code development -- tool
 solo1-cli	tools	prog	S	10192	0.1.1-4	solo		command line interface for SoloKeys Solo 1
@@ -8927,7 +8874,6 @@ staticsite	internet	prog	S	61214	2.3-1	ssite		Static site generator
 statnews	internet	prog	S	47561	2.6	statnews		Extracts useful statistics out of a newsgroup or mailing lis
 statserial	tools	prog	S	489	1.1-25	statserial		Displays serial port modem status lines
 statsprocessor	tools	prog	S	41	0.11+git20160316-3	sp32		word generator based on per-position Markov chains
-stax	games	prog	S	3184	1.37-2+b1	stax		collection of puzzle games similar to Tetris Attack
 stayrtr	internet	prog	S	25628	0.5.1-2+b1	stayrtr		RPKI to Router server
 stdsyslog	tools	prog	S	32	0.03.3-4	stdsyslog		log a program's output to the system log
 stealth	tools	prog	S	2139	4.03.03-1	stealth		stealthy File Integrity Checker
@@ -9050,7 +8996,6 @@ systemd-standalone-tmpfiles	tools	prog	S	398	252.39-1~deb12u2	systemd-tmpfiles		
 systemtap	programming	prog	S	15000	4.8-2	stap		instrumentation system for Linux
 systemtap-runtime	programming	prog	S	764	4.8-2	stap-merge		instrumentation system for Linux (runtime component)
 systraq	tools	prog	S	56988	20201231-1	systraq		monitor your system and warn when system files change
-systray-mdstat	tools	prog	S	203462	1.2.0-2	systray-mdstat		Notifies about Linux Software RAID changes in system tray
 sysv-rc-conf	tools	prog	S	44880	0.99-10	sysv-rc-conf		SysV init runlevel configuration tool for the terminal
 sysvbanner	tools	prog	S	84	1:1.0-18	sysvbanner		System-V banner clone
 t-coffee	science	prog	S	3243	13.45.0.4846264+really13.41.0.28bdc39+dfsg-1	t_coffee		Multiple Sequence Alignment
@@ -9546,7 +9491,6 @@ vim-scripts	tools	prog	S	45953	20210124.2	dtd2vim		plugins for vim, adding bells
 vim-tiny	tools	prog	S	2152	2:9.0.1378-2+deb12u2	vim.tiny		Vi IMproved - enhanced vi editor - compact version
 vinetto	tools	prog	S	58536	1:0.8.0-3	vinetto		forensics tool to examine Thumbs.db files
 vip-manager	internet	prog	S	7323	1.0.2-6+b2	vip-manager		Patroni virtual IP manager
-virgl-server	tools	prog	S	4192	0.10.4-1	virgl_test_server		virtual GPU for KVM virtualization - vtest server used
 virt-what	tools	prog	S	100	1.25-1	virt-what		detect if we are running in a virtual machine
 virtnbdbackup	tools	prog	S	168795	1.9.15-1	virtnbdbackup		Backup utility for libvirt
 vis	tools	prog	S	2210	0.8-1	vis		Modern, legacy free, simple yet efficient vim-like editor
@@ -9647,7 +9591,6 @@ whatmaps	tools	prog	S	2420	0.0.13-1	whatmaps		tool to find processes mapping sha
 whatweb	programming	prog	S	52592	0.5.5-1	whatweb		Next generation web scanner
 when	tools	prog	S	43818	1.1.45-1	when		tiny personal calendar
 whichman	tools	prog	S	65	2.4-10	whichman		Fault tolerant search utilities: whichman, ftff, ftwhich
-whichwayisup	games	prog	S	74405	0.7.9-9	whichwayisup		2D platform game with a slight rotational twist
 whiff	programming	prog	S	43723	0.008-1	whiff		helper to find the first executable of a series of alternati
 whiptail	tools	prog	S	755	0.52.23-1+b1	whiptail		Displays user-friendly dialog boxes from shell scripts
 whitakers-words	tools	prog	S	17444	0.2020.10.27-1.3	whitakers-words		Latin word parser and translation aid
@@ -9665,7 +9608,6 @@ wikipedia2text	tools	prog	S	43951	0.14-4	wikipedia2text		displays Wikipedia arti
 wikitrans	tools	prog	S	242	1.3-2	wikitrans		MediaWiki markup translator (utility)
 wildmidi	media	prog	S	220	0.4.3-1	wildmidi		software MIDI player
 wimtools	tools	prog	S	42578	1.13.6-1	mkwinpeimg		Tools for manipulating Windows Imaging files
-wing	games	prog	S	3898	0.7-32+b1	wing		Galaga-like arcade game
 winpr-utils	tools	prog	S	38858	2.11.7+dfsg1-6~deb12u1	winpr-hash		Windows Portable Runtime library command line utilities
 winregfs	tools	prog	S	513	0.7-4	fsck.winregfs		Windows registry FUSE filesystem
 winrmcp	programming	prog	S	6388	0.0~git20180921.c76d91c-2+b5	winrmcp		tool for copying files to remote Windows machines using WinR
