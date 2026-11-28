@@ -3076,7 +3076,7 @@ int main(int argc, char **argv)
                 }
                 /* apt says an earlier install was cut off (dpkg's journal): the error
                  * asks status again, so B goes to the repair screen */
-                file_put("/tmp/fake_apps/plan_error", "An earlier install was interrupted. Press B, then A to repair it.");
+                file_put("/tmp/fake_apps/plan_error", "An earlier install was interrupted. Press {back}, then {accept} to repair it.");
                 file_put("/tmp/fake_apps/broken", "");
                 tap(13); frames(2); tap(13); frames(2);
                 WAIT_FOR(app_appstore_state() != S_CHECKING); frames(30);
@@ -3166,6 +3166,55 @@ int main(int argc, char **argv)
                 file_put(inst, "");
                 file_put(home, "");
                 home_refresh();
+            }
+
+            /* Settings > Controls > Confirm button = B (hedgeg0d's PR #5): the store's hints,
+             * its texts and its questions name the button that really confirms, and a
+             * physical B confirms in the store too */
+            {
+                settings_set("accept_button", "b");
+                nz_hints_refresh();
+                file_put(inst, "");
+                file_put(home, "");
+                if (system("rm -f /tmp/fake_apps/calls /tmp/fake_apps/plan_error") != 0) {}
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(10);
+                tap(5); frames(2);                            /* RIGHT: the programs */
+                tap(14); frames(2);                           /* physical B = confirm: the details */
+                lv_obj_t *what = popup_label(apps_focused()->root, "Install", 8);
+                lv_obj_t *cap = what ? lv_obj_get_child(lv_obj_get_parent(what), (int32_t)lv_obj_get_index(what) - 1) : NULL;
+                lv_obj_t *back = popup_label(apps_focused()->root, "Back", 8);
+                lv_obj_t *bcap = back ? lv_obj_get_child(lv_obj_get_parent(back), (int32_t)lv_obj_get_index(back) - 1) : NULL;
+                check(app_appstore_state() == S_DETAILS && cap && !strcmp(lv_label_get_text(cap), "B") &&
+                      bcap && !strcmp(lv_label_get_text(bcap), "A"),
+                      "Confirm = B: physical B opens a program's page; its hints say B Install, A Back");
+                save("core_appstore_11_accept_b");
+                for (int k = 0; k < 40 && !nzui_active(); k++) {   /* B: install (once the store knows what is installed) */
+                    tap(14); frames(2);
+                    WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+                    if (!nzui_active()) frames(10);
+                }
+                check(nzui_active() && popup_label(lv_layer_top(), "B  Yes", 8) && popup_label(lv_layer_top(), "A  No", 8),
+                      "Confirm = B: the install question shows B Yes, A No");
+                tap(13); frames(2);                           /* physical A = no */
+                check(!nzui_active() && !file_contains("/tmp/fake_apps/calls", "install "),
+                      "Confirm = B: physical A answers no (nothing is installed)");
+                file_put("/tmp/fake_apps/plan_error", "An earlier install was interrupted. Press {back}, then {accept} to repair it.");
+                tap(14); frames(2);                           /* B: install again -> the helper's error */
+                WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+                check(app_appstore_state() == S_ERROR && strstr(app_appstore_text(), "Press A, then B to repair it."),
+                      "Confirm = B: the helper's {back}/{accept} message names A then B");
+                unlink("/tmp/fake_apps/plan_error");
+                tap(13); frames(5);                           /* A = back: the list */
+                tap(13); frames(3);                           /* A = back: the store closes */
+                app_runprog_open("true", "");
+                WAIT_FOR(!app_runprog_running() && app_runprog_status()[0]);
+                check(strstr(app_runprog_status(), "Program ended (press A)") != NULL,
+                      "Confirm = B: the program screen's note says press A (the back button)");
+                tap(13); frames(3);                           /* physical A = back: it closes */
+                check(apps_focused() == NULL, "Confirm = B: physical A leaves the ended program");
+                settings_set("accept_button", "a");
+                nz_hints_refresh();
             }
 
             /* NZEUS apps (spec section 13, docs/GAMES-APPS.md): community apps from

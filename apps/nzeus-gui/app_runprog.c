@@ -4,7 +4,7 @@
  * Handheld mode: the program gets the whole 640 x 480 screen, 80 x 24
  * letters (vtwidget.c), with no title bar. A short note over it says
  * "START: menu, close the program" for 3 s; the same kind of note later says
- * "Program ended (press B)". (Desktop mode: the program is in a window.)
+ * "Program ended (press {back})". (Desktop mode: the program is in a window.)
  *
  * Fit to screen (on from the start for games; START menu for any program):
  * many small games use only a corner of the 80 x 24 letters (2048: 28 x 16).
@@ -137,8 +137,8 @@ static void apply_keys(const char *keys)
 /* show a short note; ms = how long (0 = until something replaces it) */
 static void show_note(const char *text, int ms)
 {
-    snprintf(R.status, sizeof R.status, "%s", text);
-    lv_label_set_text(R.note, R.status);
+    nz_button_text(R.note, text);                    /* ({back}: the button Settings > Controls chose) */
+    snprintf(R.status, sizeof R.status, "%s", lv_label_get_text(R.note));
     lv_obj_clear_flag(R.note, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(R.note);
     R.note_until = ms ? nzeus_tick_ms() + (uint32_t)ms : 0;
@@ -255,7 +255,7 @@ static void show_help(void)
     const char *x = R.map[BT_X].key == KEYBOARD ? "type (on-screen keyboard)" : R.map[BT_X].name;
     snprintf(text, sizeof text,
              "Buttons for this program\n"
-             "A = %s     B = %s     Y = %s\n"
+             "{accept} = %s     {back} = %s     Y = %s\n"
              "X = %s\n"
              "L1 = %s     R1 = %s\n"
              "D-pad = arrow keys\n"
@@ -320,23 +320,23 @@ static void create(NzApp *a, lv_obj_t *root)
     if (R.cols < MIN_COLS) R.cols = MIN_COLS;
     if (R.rows < MIN_ROWS) R.rows = MIN_ROWS;
 
-    if (!R.command[0]) { show_note("No program to show (press B)", 0); return; }
+    if (!R.command[0]) { show_note("No program to show (press {back})", 0); return; }
     char path[1200];
     if (!find_program(R.command, path, sizeof path)) {
         char msg[CMD_MAX + 40];
-        snprintf(msg, sizeof msg, "Could not start %s (press B)", R.command);
+        snprintf(msg, sizeof msg, "Could not start %s (press {back})", R.command);
         show_note(msg, 0);
         return;
     }
     R.vt = vtw_create(root, R.cols, R.rows);
-    if (!R.vt) { show_note("Not enough memory for the program (press B)", 0); return; }
+    if (!R.vt) { show_note("Not enough memory for the program (press {back})", 0); return; }
     lv_obj_align(R.vt, LV_ALIGN_TOP_MID, 0, 0);
     vtw_set_colors(R.vt, theme()->term_fg, theme()->term_bg);
     char *argv[] = { path, NULL };                    /* one program, by its full path: no shell needed */
     int pty = getenv("NZ_FORCE_PIPES") ? 0 : 1;       /* (tests: the pipe way, a system without PTYs) */
     if (vtw_spawn(R.vt, argv, pty) != 0) {
         char msg[CMD_MAX + 40];
-        snprintf(msg, sizeof msg, "Could not start %s (press B)", R.command);
+        snprintf(msg, sizeof msg, "Could not start %s (press {back})", R.command);
         show_note(msg, 0);
         R.ended = 1;
         return;
@@ -367,10 +367,10 @@ static void tick(NzApp *a)
     R.ended = 1;
     if (vtw_child_exit_code(R.vt) == 127 && !R.stopping) {   /* 127: it could not be started */
         char msg[CMD_MAX + 40];
-        snprintf(msg, sizeof msg, "Could not start %s (press B)", R.command);
+        snprintf(msg, sizeof msg, "Could not start %s (press {back})", R.command);
         show_note(msg, 0);
     } else {
-        show_note("Program ended (press B)", 0);
+        show_note("Program ended (press {back})", 0);
     }
 }
 

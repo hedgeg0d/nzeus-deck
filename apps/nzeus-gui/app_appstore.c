@@ -467,7 +467,7 @@ static void details_text(const AsEntry *e, char *s, size_t n)
             k += snprintf(s + k, n - k, "\n\nGame and BIOS files are not included. Add your own.");
         if (k < 0 || (size_t)k >= n) return;
         if (e->installed && e->newer)
-            snprintf(s + k, n - k, "\n\nA newer version was tested. Press A to update.");
+            snprintf(s + k, n - k, "\n\nA newer version was tested. Press {accept} to update.");
         else if (e->installed)
             snprintf(s + k, n - k, "\n\nInstalled. %s", as_home_has(e->name) ? "On the Home screen." : "Hidden from the Home screen.");
         return;
@@ -517,7 +517,7 @@ static void show(void)
         if (!e) break;
         lv_label_set_text(S.title, e->name);
         details_text(e, s, sizeof s);
-        lv_label_set_text(S.body, s);
+        nz_button_text(S.body, s);                  /* ({accept}: follows Settings > Controls) */
         break;
     case ST_CHECKING:
         lv_label_set_text(S.title, "Checking...");
@@ -551,25 +551,25 @@ static void show(void)
         } else {
             lv_label_set_text_fmt(S.title, "Installed: %s", S.name);
             NzAppInfo ai;
-            if (e && e->is_lib) lv_label_set_text_fmt(S.body, "Use it in Python:  import %s\n\nPress A to open Python.", e->command);
+            if (e && e->is_lib) nz_button_text_fmt(S.body, "Use it in Python:  import %s\n\nPress {accept} to open Python.", e->command);
             else if (e && e->nzapp && nzapps_read(e->name, &ai) == 0 && !strcmp(ai.type, "hub"))
-                lv_label_set_text(S.body, "Press A to open it. The Games tile is on the Home screen's extra pages, "
+                nz_button_text(S.body, "Press {accept} to open it. The Games tile is on the Home screen's extra pages, "
                                           "and Settings has a Games page.");
             else if (e && e->nzapp && nzapps_read(e->name, &ai) == 0 && ai.system[0])
-                lv_label_set_text_fmt(S.body, "Copy your own games to the SD card, folder nzeus/games/roms/%s "
-                                              "(USB or the Files app).\n\nPress A to open it.", ai.system);
-            else lv_label_set_text(S.body, "Press A to open it. It has a tile on the Home screen too.");
+                nz_button_text_fmt(S.body, "Copy your own games to the SD card, folder nzeus/games/roms/%s "
+                                           "(USB or the Files app).\n\nPress {accept} to open it.", ai.system);
+            else nz_button_text(S.body, "Press {accept} to open it. It has a tile on the Home screen too.");
         }
         break;
     case ST_ERROR:
         if (S.kind == JOB_REMOVE) lv_label_set_text_fmt(S.title, "Could not remove %s", S.name);
         else if (S.kind == JOB_REPAIR) lv_label_set_text(S.title, "Could not repair");
         else lv_label_set_text_fmt(S.title, "Could not install %s", S.name);
-        lv_label_set_text(S.body, S.error);
+        nz_button_text(S.body, S.error);              /* (the helper may say "{back}, then {accept}") */
         break;
     case ST_BROKEN:
         lv_label_set_text(S.title, "An install was interrupted");
-        lv_label_set_text(S.body, "Press A to repair it. This finishes the install, or undoes it, so programs can be installed again.");
+        nz_button_text(S.body, "Press {accept} to repair it. This finishes the install, or undoes it, so programs can be installed again.");
         break;
     case ST_NO_CATALOG:
         lv_label_set_text(S.title, "App Store");

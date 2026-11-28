@@ -302,7 +302,7 @@ reason() {
     if grep -Eqi "Could not get lock|Unable to acquire the dpkg" "$LOG"; then
         echo "Another program is using the package manager. Close it and try again."
     elif grep -qi "dpkg was interrupted" "$LOG"; then
-        echo "An earlier install was interrupted. Press B, then A to repair it."
+        echo "An earlier install was interrupted. Press {back}, then {accept} to repair it."   # (the store shows its buttons)
     elif grep -qi "No space left on device" "$LOG"; then
         echo "Not enough space on the card."
     elif grep -Eqi "Hash Sum mismatch|File has unexpected size|MD5Sum mismatch|Bad header" "$LOG"; then

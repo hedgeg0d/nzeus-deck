@@ -781,7 +781,7 @@ class Apps(unittest.TestCase):
         self.say_fake("dry-install.rc", "100")
         result = self.run_apps("plan", "ninvaders")
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stdout.strip(), "error An earlier install was interrupted. Press B, then A to repair it.")
+        self.assertEqual(result.stdout.strip(), "error An earlier install was interrupted. Press {back}, then {accept} to repair it.")
 
     def test_plan_with_a_missing_size_record_is_an_error(self):
         # one record for two packages: the sizes would be too small
