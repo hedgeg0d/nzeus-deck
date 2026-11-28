@@ -384,22 +384,24 @@ ok "usbhost wrappers call the installed copies" "grep -q '^exec /bin/sh /usr/loc
 ok "no Wi-Fi settings file in the image (only the example)" "! test -e '$R/data/nzeus/wifi.conf' && ! find '$R' -name wifi.conf | grep -q ."
 ok "release file says NZEUS_ROOTFS_LAYOUT=1" "grep -qx NZEUS_ROOTFS_LAYOUT=1 '$R/etc/nzeus-rootfs-release'"
 printf -- '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----\n' > "$T/private_key_test"
-mkdir -p "$T/root-x"; out=$(NZ_AUTHORIZED_KEYS=$T/private_key_test sh "$HERE/apply-overlay.sh" "$T/root-x" debian 2>&1); rc=$?
+mkdir -p "$T/root-x"; out=$(NZ_CATALOG=$CATF NZ_APPSTORE_UNTESTED=1 NZ_AUTHORIZED_KEYS=$T/private_key_test sh "$HERE/apply-overlay.sh" "$T/root-x" debian 2>&1); rc=$?
 ok "apply-overlay: a PRIVATE key is refused" "test $rc != 0 && echo '$out' | grep -q 'PRIVATE key' && ! test -e '$T/root-x/root/.ssh/authorized_keys'"
 printf 'this is not a key\n' > "$T/bad.pub"
-out=$(NZ_AUTHORIZED_KEYS=$T/bad.pub sh "$HERE/apply-overlay.sh" "$T/root-x" debian 2>&1); rc=$?
+out=$(NZ_CATALOG=$CATF NZ_APPSTORE_UNTESTED=1 NZ_AUTHORIZED_KEYS=$T/bad.pub sh "$HERE/apply-overlay.sh" "$T/root-x" debian 2>&1); rc=$?
 ok "apply-overlay: a non-key line is refused" "test $rc != 0"
 C=$T/crlfcopy/ports/r36s-hichip/rootfs/debian
 mkdir -p "$C" && cp -a "$HERE/." "$C/" && mkdir -p "$T/crlfcopy/ports/r36s-hichip/usbnet" "$T/crlfcopy/ports/r36s-hichip/usbhost" "$T/crlfcopy/apps" && cp -a "$REPO/ports/r36s-hichip/usbnet/." "$T/crlfcopy/ports/r36s-hichip/usbnet/" && cp -a "$REPO/ports/r36s-hichip/usbhost/." "$T/crlfcopy/ports/r36s-hichip/usbhost/" && cp -a "$REPO/apps/frontend-modern" "$T/crlfcopy/apps/"
 printf 'echo hi\r\n' >> "$C/overlay/usr/local/sbin/nzeus-clock"
-mkdir -p "$T/root-crlf"; out=$(sh "$C/apply-overlay.sh" "$T/root-crlf" debian 2>&1); rc=$?
+mkdir -p "$T/root-crlf"; out=$(NZ_CATALOG=$CATF NZ_APPSTORE_UNTESTED=1 sh "$C/apply-overlay.sh" "$T/root-crlf" debian 2>&1); rc=$?
 ok "apply-overlay: a script with Windows line ends is refused" "test $rc != 0 && echo '$out' | grep -q CRLF"
 # Reuse only the PC fixture: a missing required helper must fail the image build.
+# (These refusal runs are test images: the test list, NZ_APPSTORE_UNTESTED=1, so the
+# App Store's release rule doesn't stop them before the check they are about.)
 cp "$OVL/usr/local/sbin/nzeus-clock" "$C/overlay/usr/local/sbin/nzeus-clock"
 mkdir -p "$T/crlfcopy/core" && cp -a "$REPO/core/deck-modern" "$T/crlfcopy/core/"
 rm -f "$T/crlfcopy/core/deck-modern/python"
 mkdir -p "$T/root-missing-helper"
-out=$(sh "$C/apply-overlay.sh" "$T/root-missing-helper" debian 2>&1); rc=$?
+out=$(NZ_CATALOG=$CATF NZ_APPSTORE_UNTESTED=1 sh "$C/apply-overlay.sh" "$T/root-missing-helper" debian 2>&1); rc=$?
 ok "apply-overlay: missing required Deck helper is refused" "test $rc != 0 && echo '$out' | grep -q 'missing .*deck-modern/python'"
 RB=$T/root-buildroot; mkdir -p "$RB"
 out=$(NZ_EMOJI_DIR=$T/no-emoji-here sh "$HERE/apply-overlay.sh" "$RB" buildroot 2>&1); rc=$?
@@ -415,7 +417,7 @@ cp "$ASHBB" "$FR/bin/busybox"; ln -s busybox "$FR/bin/sh"; ln -s ../bin/busybox 
 mknod "$FR/dev/console" c 5 1; mknod "$FR/dev/null" c 1 3; chmod 1777 "$FR/tmp"
 echo 'root:x:0:0:root:/root:/bin/sh' > "$FR/etc/passwd"; echo 'nzuser:x:1000:1000::/home/nzuser:/bin/sh' >> "$FR/etc/passwd"
 mkdir -p "$FR/home/nzuser"; chown 1000:1000 "$FR/home/nzuser"
-NZ_AUTHORIZED_KEYS=$T/test.pub sh "$HERE/apply-overlay.sh" "$FR" debian > /dev/null
+NZ_CATALOG=$CATF NZ_APPSTORE_UNTESTED=1 NZ_AUTHORIZED_KEYS=$T/test.pub sh "$HERE/apply-overlay.sh" "$FR" debian > /dev/null
 IMG=$T/out/rootfs.ext4; mkdir -p "$T/out"; rm -f "$IMG" "$IMG.info"
 out=$(bash "$HERE/make-image.sh" "$FR" "$IMG" 2>&1); rc=$?
 echo "$out" | sed 's/^/    /'
