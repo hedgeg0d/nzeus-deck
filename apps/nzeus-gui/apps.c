@@ -17,7 +17,7 @@
 #include "theme.h"
 
 #define HEADER_H  30
-#define MAX_APPS  24
+#define MAX_APPS  32
 #define MAX_STACK 8
 
 static NzApp *registry[MAX_APPS];
@@ -231,7 +231,8 @@ void apps_mode_changed(void)
 /* the built-in apps (one file each) */
 extern NzApp app_terminal, app_files, app_editor, app_settings, app_python, app_images, app_wifi, app_media,
              app_arduino, app_car, app_claude, app_electronics, app_web,
-             app_taskmgr, app_calculator, app_notes, app_clock, app_whatsapp, app_probe, app_devtools, app_health, app_btscan, app_update;
+             app_taskmgr, app_calculator, app_notes, app_clock, app_whatsapp, app_probe, app_devtools, app_health, app_btscan, app_update,
+             app_appstore;
 extern int (*files_open_audio_fn)(const char *path);   /* app_files.c */
 int app_media_open(const char *path);                  /* app_media.c */
 extern int (*files_open_image_fn)(const char *path);   /* app_files.c */
@@ -272,6 +273,7 @@ void apps_init(void)
     apps_register(&app_health);
     apps_register(&app_btscan);
     apps_register(&app_update);
+    apps_register(&app_appstore);
     files_open_audio_fn = app_media_open;
     files_open_image_fn = app_images_open;
     files_open_text_fn = app_editor_open_file;       /* text files open in the Editor */

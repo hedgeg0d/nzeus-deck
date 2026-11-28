@@ -1,0 +1,907 @@
+/* app_appstore.c - the App Store (Tools list): Debian programs for the
+ * console, installed with the A button.
+ *
+ * The screen: the categories on the left, the programs of the chosen one on
+ * the right (100 rows a page; L1/R1 = the last / next page). D-pad left/right
+ * moves between the two lists. X = search (name and summary, every category).
+ * A on a program = its details page:
+ *   A = Install (or Open, or Open Python for a Python library)
+ *   Y = Remove (only programs the store installed)
+ *   X = Hide from Home / Show on Home (installed programs)      B = Back
+ *
+ * The list of programs comes from appstore.c (catalog.tsv). The real work is
+ * done by NZ_DIR/bin/nzeus-apps.sh (core/deck-modern), which prints lines:
+ *   status        INSTALLED name ..., and BROKEN if an install was cut off
+ *   plan NAME     STEP lists (maybe), DOWNLOAD kb, SPACE kb, EXTRA n
+ *   install NAME  STEP lists|download|install, PROGRESS percent (per step), DONE
+ *   remove NAME   DONE          repair   DONE
+ *   any problem   one line "error <plain reason>" (shown as it is)
+ *
+ * An install keeps running when the store is closed (stopping apt half-way
+ * would leave things broken), so its job lives outside the app, in a session
+ * of its own (setsid). Its output goes to NZ_DIR/appstore/job.log and what it
+ * is to job.txt ("install ninvaders"): opening the store again, even after a
+ * Deck restart, picks it up. */
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "lvgl.h"
+#include "app_runprog.h"
+#include "apps.h"
+#include "appstore.h"
+#include "bgjob.h"
+#include "home.h"
+#include "hw.h"
+#include "icons.h"
+#include "nzlist.h"
+#include "nzui.h"
+#include "settings.h"
+#include "theme.h"
+#include "ui.h"
+
+#define APPS_SH     NZ_DIR "/bin/nzeus-apps.sh"
+#define STORE_DIR   NZ_DIR "/appstore"
+#define JOB_LOG     STORE_DIR "/job.log"     /* the job's output (on the card: kept after a restart) */
+#define JOB_INFO    STORE_DIR "/job.txt"     /* which job: "install NAME", "remove NAME" or "repair" */
+#define STATUS_LOG  "/tmp/nzeus-apps-status.log"
+#define PLAN_LOG    "/tmp/nzeus-apps-plan.log"
+#define LOCK_DIR    "/run/nzeus-apps.lock"   /* the helper's lock (NZ_APPS_LOCK changes it, for tests) */
+#define PAGE        100                      /* program rows on screen at a time */
+#define LOW_BATTERY 30                       /* below this (and not charging): ask first */
+#define CAT_SEARCH  AS_CAT_COUNT             /* the "Search: ..." category */
+#define LEFT_W      214                      /* the categories' width */
+
+enum { ST_LIST, ST_DETAILS, ST_CHECKING, ST_INSTALLING, ST_REMOVING, ST_DONE,
+       ST_ERROR, ST_BROKEN, ST_REPAIRING, ST_NO_CATALOG };
+enum { JOB_NONE, JOB_INSTALL, JOB_REMOVE, JOB_REPAIR };
+enum { STEP_NONE, STEP_LISTS, STEP_DOWNLOAD, STEP_INSTALL };
+
+/* install / remove / repair: keeps running when the app is closed */
+static BgJob job;
+
+static struct {
+    int state;
+    int on_progs;                        /* 1 = the programs list has the D-pad, 0 = the categories */
+    int cats[AS_CAT_COUNT + 1], ncats;   /* the categories on the left, in screen order */
+    int cat;                             /* the category shown on the right */
+    int *idx, nidx;                      /* its programs (catalog numbers), every page */
+    int page;
+    int prog;                            /* the program on the details page (catalog number) */
+    char search[48];                     /* the last search ("" = none yet) */
+    int broken;                          /* status said BROKEN */
+    int kind;                            /* JOB_*: what is being checked / installed / removed */
+    char name[96];                       /* ... and its name */
+    int step, pct;                       /* the job's step (STEP_*) and that step's percent (-1 = none yet) */
+    char error[200];
+    char rowtext[200];                   /* (for tests) */
+    BgJob status_job, plan_job;
+    lv_timer_t *timer;
+    lv_obj_t *head_bar, *head, *page_lbl, *panes, *msg, *title, *body, *bar, *spinner, *hint_bar, *hint;
+    NzList *left, *right;
+} S;
+
+static void show(void);
+
+/* ---------------------------------------------------------------- small helpers */
+
+/* 90 -> "0.1 MB", 2150 -> "2.1 MB", 61000 -> "60 MB" */
+static void size_text(long kb, char *out, size_t n)
+{
+    if (kb <= 0) { snprintf(out, n, "0 MB"); return; }
+    if (kb >= 10 * 1024) { snprintf(out, n, "%ld MB", (kb + 512) / 1024); return; }
+    long tenths = (kb * 10 + 512) / 1024;          /* rounded to a tenth of a MB */
+    if (tenths < 1) tenths = 1;                     /* (never "0.0 MB" for something) */
+    snprintf(out, n, "%ld.%ld MB", tenths / 10, tenths % 10);
+}
+
+/* only names like "python3-serial" go into a command line (a-z 0-9 + . -) */
+static int safe_name(const char *s)
+{
+    if (!s || !*s || *s == '-' || *s == '.' || strlen(s) > 90) return 0;
+    for (; *s; s++)
+        if (!((*s >= 'a' && *s <= 'z') || (*s >= '0' && *s <= '9') || *s == '+' || *s == '.' || *s == '-')) return 0;
+    return 1;
+}
+
+/* the helper's error text, with a capital first letter */
+static void set_error(const char *text)
+{
+    snprintf(S.error, sizeof S.error, "%.199s", text);   /* (a long one is cut to fit) */
+    if (S.error[0] >= 'a' && S.error[0] <= 'z') S.error[0] = (char)(S.error[0] - 'a' + 'A');
+}
+
+/* a whole small text file (the helper's answer) into a new block; NULL = none */
+static char *read_text(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) return NULL;
+    char *buf = malloc(64 * 1024);
+    size_t n = buf ? fread(buf, 1, 64 * 1024 - 1, f) : 0;
+    fclose(f);
+    if (buf) buf[n] = '\0';
+    return buf;
+}
+
+/* does the text have this line? (e.g. "BROKEN") */
+static int has_line(const char *text, const char *line)
+{
+    size_t n = strlen(line);
+    for (const char *p = text; p && *p; p = strchr(p, '\n'), p = p ? p + 1 : NULL)
+        if (!strncmp(p, line, n) && (p[n] == '\n' || p[n] == '\r' || p[n] == '\0')) return 1;
+    return 0;
+}
+
+/* ---------------------------------------------------------------- the job (outside the app) */
+
+static const char *lock_dir(void)
+{
+    const char *p = getenv("NZ_APPS_LOCK");
+    return p && *p ? p : LOCK_DIR;
+}
+
+/* is a helper job running right now? (its lock is there and its program alive) */
+static int lock_alive(void)
+{
+    char path[200], line[32];
+    struct stat st;
+    if (stat(lock_dir(), &st) != 0) return 0;
+    snprintf(path, sizeof path, "%s/pid", lock_dir());
+    FILE *f = fopen(path, "r");
+    if (!f) return 1;                               /* just made: its number isn't written yet */
+    int pid = 0;
+    if (fgets(line, sizeof line, f)) pid = atoi(line);
+    fclose(f);
+    return pid <= 0 || kill(pid, 0) == 0 || errno == EPERM;
+}
+
+/* our job, or one from before a Deck restart, or anything else holding the lock */
+static int job_running(void)
+{
+    return bgjob_poll(&job) || lock_alive();
+}
+
+/* job.txt -> S.kind and S.name (JOB_NONE: no job.txt, not a job of the store's) */
+static void read_job_info(void)
+{
+    char line[160] = "";
+    S.kind = JOB_NONE;
+    S.name[0] = '\0';
+    FILE *f = fopen(JOB_INFO, "r");
+    if (!f) return;
+    if (!fgets(line, sizeof line, f)) line[0] = '\0';
+    fclose(f);
+    line[strcspn(line, "\r\n")] = '\0';
+    if (!strncmp(line, "install ", 8)) { S.kind = JOB_INSTALL; snprintf(S.name, sizeof S.name, "%.95s", line + 8); }
+    else if (!strncmp(line, "remove ", 7)) { S.kind = JOB_REMOVE; snprintf(S.name, sizeof S.name, "%.95s", line + 7); }
+    else if (!strcmp(line, "repair")) S.kind = JOB_REPAIR;
+}
+
+/* the job's output so far: its step and percent, an error; returns 1 after DONE */
+static int read_job_log(void)
+{
+    char line[300];
+    int done = 0;
+    FILE *f = fopen(JOB_LOG, "r");
+    S.step = STEP_NONE;
+    S.pct = -1;
+    S.error[0] = '\0';
+    if (!f) return 0;
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if (!strcmp(line, "STEP lists")) { S.step = STEP_LISTS; S.pct = -1; }
+        else if (!strcmp(line, "STEP download")) { S.step = STEP_DOWNLOAD; S.pct = -1; }
+        else if (!strcmp(line, "STEP install")) { S.step = STEP_INSTALL; S.pct = -1; }
+        else if (!strncmp(line, "PROGRESS ", 9)) S.pct = atoi(line + 9);
+        else if (!strcmp(line, "DONE")) done = 1;
+        else if (!strncmp(line, "error ", 6)) set_error(line + 6);
+    }
+    fclose(f);
+    if (S.pct > 100) S.pct = 100;
+    return done;
+}
+
+/* the state that shows a running job of this kind */
+static int working_state(int kind)
+{
+    return kind == JOB_REMOVE ? ST_REMOVING : kind == JOB_REPAIR ? ST_REPAIRING : ST_INSTALLING;
+}
+
+static int is_working(int state)
+{
+    return state == ST_INSTALLING || state == ST_REMOVING || state == ST_REPAIRING;
+}
+
+/* follow a job that is already running (opened again, or after a restart) */
+static void follow_job(void)
+{
+    read_job_info();
+    read_job_log();
+    S.state = working_state(S.kind);
+}
+
+static void start_job(int kind, const char *program)
+{
+    static const char *const words[] = { "", "install", "remove", "repair" };
+    char cmd[200], name[96];
+    snprintf(name, sizeof name, "%s", kind == JOB_REPAIR ? "" : program);   /* (a copy: it may be S.name itself) */
+    if (kind != JOB_REPAIR && !safe_name(name)) { set_error("That is not a program name."); S.state = ST_ERROR; show(); return; }
+    mkdir(STORE_DIR, 0755);
+    FILE *f = fopen(JOB_INFO, "w");                  /* (so it is known after a restart too) */
+    if (f) { fprintf(f, "%s%s%s\n", words[kind], name[0] ? " " : "", name); fclose(f); }
+    S.kind = kind;
+    snprintf(S.name, sizeof S.name, "%s", name);
+    S.step = STEP_NONE;
+    S.pct = -1;
+    S.error[0] = '\0';
+    /* setsid: a session of its own, so closing the store or restarting the
+     * Deck can't stop it half-way. -w: setsid waits for it (without it,
+     * setsid would come back at once and the job would look finished). */
+    snprintf(cmd, sizeof cmd, "setsid -w sh " APPS_SH " %s %s", words[kind], S.name);
+    if (bgjob_start(&job, cmd, JOB_LOG) != 0) {
+        remove(JOB_INFO);
+        set_error("Could not start the App Store helper (is nzeus-apps.sh on the card?)");
+        S.state = ST_ERROR;
+    } else S.state = working_state(kind);
+    show();
+}
+
+static void start_status(void)
+{
+    bgjob_stop(&S.status_job);                       /* (an older one: its answer is old now) */
+    if (bgjob_start(&S.status_job, "sh " APPS_SH " status", STATUS_LOG) != 0) { /* no answer: the list stays as read */ }
+}
+
+/* the job has ended: what came of it */
+static void finish_job(void)
+{
+    int done = read_job_log();
+    read_job_info();
+    if (S.kind == JOB_NONE) S.state = ST_LIST;       /* not the store's own job: just look again */
+    else if (!done || S.error[0]) {
+        if (!S.error[0]) set_error("It stopped without an answer. Details are in nzeus/appstore/job.log.");
+        S.state = ST_ERROR;
+    } else if (S.kind == JOB_INSTALL) {
+        as_home_add(S.name);                         /* its tile on the Home pages */
+        home_refresh();
+        S.state = ST_DONE;
+    } else if (S.kind == JOB_REMOVE) {
+        as_home_remove(S.name);
+        home_refresh();
+        S.state = ST_DONE;
+    } else {
+        S.state = ST_LIST;
+        ui_toast("Repaired");
+    }
+    remove(JOB_INFO);
+    S.prog = as_find(S.name);                        /* (once, for the "Installed" page) */
+    start_status();                                  /* what is installed now, and is all well? */
+}
+
+/* ---------------------------------------------------------------- the lists */
+
+static const char *cat_name(int c)
+{
+    static char text[64];
+    if (c == CAT_SEARCH) { snprintf(text, sizeof text, "Search: %s", S.search); return text; }
+    if (c == AS_CAT_TESTED) return "Tested";        /* (the star in as_category_name isn't in the fonts) */
+    return as_category_name(c);
+}
+
+/* the program rows' texts: "Games - Slide tiles to reach 2048" and "installed" or its size */
+static void row_texts(const AsEntry *e, char *sub, size_t sn, char *right, size_t rn)
+{
+    snprintf(sub, sn, "%s - %s", as_category_name(e->category), e->summary);
+    if (e->installed) snprintf(right, rn, "installed");
+    else size_text(e->size_kb, right, rn);
+}
+
+/* the programs list's selected row is lit only while it has the D-pad */
+static void mark_focus(void)
+{
+    lv_obj_t *t = nzlist_title_obj(S.right, nzlist_selected(S.right));
+    if (!t) return;
+    lv_obj_t *row = lv_obj_get_parent(lv_obj_get_parent(t));   /* title -> its column -> the row */
+    if (S.on_progs) lv_obj_add_state(row, LV_STATE_CHECKED);
+    else lv_obj_clear_state(row, LV_STATE_CHECKED);
+}
+
+/* the bar above the lists: "Games: 5 programs" and "Page 1 of 3" */
+static void show_head(void)
+{
+    int pages = (S.nidx + PAGE - 1) / PAGE;
+    char count[16];
+    if (S.nidx >= 1000) snprintf(count, sizeof count, "%d,%03d", S.nidx / 1000, S.nidx % 1000);   /* 7,012 */
+    else snprintf(count, sizeof count, "%d", S.nidx);
+    lv_label_set_text_fmt(S.head, "%s: %s program%s", cat_name(S.cat), count, S.nidx == 1 ? "" : "s");
+    if (pages > 1) lv_label_set_text_fmt(S.page_lbl, "Page %d of %d", S.page + 1, pages);
+    else lv_label_set_text(S.page_lbl, "");
+}
+
+/* the rows of the current page (sel: the row to select) */
+static void fill_page(int sel)
+{
+    char sub[160], right[24];
+    nzlist_clear(S.right);
+    int from = S.page * PAGE, to = from + PAGE < S.nidx ? from + PAGE : S.nidx;
+    for (int i = from; i < to; i++) {
+        const AsEntry *e = as_get(S.idx[i]);
+        row_texts(e, sub, sizeof sub, right, sizeof right);
+        nzlist_add(S.right, -1, e->name, sub, right);
+    }
+    if (nzlist_count(S.right)) nzlist_select(S.right, sel);
+    if (!nzlist_count(S.right)) S.on_progs = 0;     /* nothing to move to */
+    mark_focus();
+    show_head();
+}
+
+/* the programs of category c (or of the search) into S.idx */
+static void find_programs(int c)
+{
+    S.cat = c;
+    S.nidx = c == CAT_SEARCH ? as_search(S.search, S.idx, as_count()) : as_list(c, S.idx, as_count());
+}
+
+static void load_category(int c)
+{
+    find_programs(c);
+    S.page = 0;
+    fill_page(0);
+}
+
+/* the categories on the left (an empty Installed or Tested is left out);
+ * keeps the one shown if it is still there; returns the selected one */
+static int build_categories(void)
+{
+    int one, sel = 0;
+    S.ncats = 0;
+    if (S.search[0]) S.cats[S.ncats++] = CAT_SEARCH;
+    for (int c = 0; c < AS_CAT_COUNT; c++) {
+        if ((c == AS_CAT_INSTALLED || c == AS_CAT_TESTED) && !as_list(c, &one, 1)) continue;
+        S.cats[S.ncats++] = c;
+    }
+    nzlist_clear(S.left);
+    for (int i = 0; i < S.ncats; i++) {
+        nzlist_add(S.left, -1, cat_name(S.cats[i]), NULL, NULL);
+        if (S.cats[i] == S.cat) sel = i;
+    }
+    nzlist_select(S.left, sel);
+    return S.cats[sel];
+}
+
+/* after a change (status, install, remove): the same place, new texts */
+static void refresh_lists(void)
+{
+    int sel = nzlist_selected(S.right), page = S.page, c = build_categories();
+    if (c != S.cat) { load_category(c); return; }
+    find_programs(c);
+    S.page = page * PAGE < S.nidx ? page : 0;
+    fill_page(sel < 0 ? 0 : sel);
+}
+
+/* the catalog number of the selected program (-1 = none) */
+static int selected_program(void)
+{
+    int i = S.page * PAGE + nzlist_selected(S.right);
+    return nzlist_count(S.right) && i >= 0 && i < S.nidx ? S.idx[i] : -1;
+}
+
+/* ---------------------------------------------------------------- the screen */
+
+static void set_hint(void)
+{
+    static const char *const h_cats[] = { "D-pad", "Choose", "A", "Programs", "X", "Search", "B", "Back" };
+    static const char *const h_progs[] = { "A", "Details", "X", "Search", "Y", "Remove", "L1/R1", "Page", "B", "Back" };
+    static const char *const h_get[] = { "A", "Install", "B", "Back" };
+    static const char *const h_hide[] = { "A", "Open", "X", "Hide from Home", "Y", "Remove", "B", "Back" };
+    static const char *const h_show[] = { "A", "Open", "X", "Show on Home", "Y", "Remove", "B", "Back" };
+    static const char *const h_lib[] = { "A", "Open Python", "Y", "Remove", "B", "Back" };
+    static const char *const h_check[] = { "B", "Stop" };
+    static const char *const h_open[] = { "A", "Open", "B", "Back" };
+    static const char *const h_python[] = { "A", "Open Python", "B", "Back" };
+    static const char *const h_repair[] = { "A", "Repair", "B", "Back" };
+    static const char *const h_back[] = { "B", "Back" };
+    const char *const *h = h_back;
+    int n = 1;
+    const AsEntry *e = as_get(S.prog);
+    switch (S.state) {
+    case ST_LIST:
+        if (S.on_progs) { h = h_progs; n = 5; } else { h = h_cats; n = 4; }
+        break;
+    case ST_DETAILS:
+        if (!e || !e->installed) { h = h_get; n = 2; }
+        else if (e->is_lib) { h = h_lib; n = 3; }
+        else { h = as_home_has(e->name) ? h_hide : h_show; n = 4; }
+        break;
+    case ST_CHECKING: h = h_check; n = 1; break;
+    case ST_INSTALLING: case ST_REMOVING: case ST_REPAIRING: n = 0; break;   /* (no button does anything) */
+    case ST_DONE:
+        if (S.kind == JOB_INSTALL && e) { h = e->is_lib ? h_python : h_open; n = 2; }
+        break;
+    case ST_BROKEN: h = h_repair; n = 2; break;
+    default: break;
+    }
+    if (S.hint) lv_obj_del(S.hint);
+    if (n) S.hint = nz_hints(S.hint_bar, h, n);
+    else S.hint = th_label(S.hint_bar, "Please wait until it is done", TS_SMALL);
+    lv_obj_center(S.hint);
+}
+
+/* the details page's text */
+static void details_text(const AsEntry *e, char *s, size_t n)
+{
+    char size[24];
+    size_text(e->size_kb, size, sizeof size);
+    int k = snprintf(s, n, "%s\n\n%s\n\nSize %s     Version %s     %s",
+                     e->summary,
+                     e->tested ? "Tested: tried on a real NZEUS Deck." :
+                                 "Should run: a Debian program for this console, not tried on one yet.",
+                     size, e->version, as_category_name(e->category));
+    if (k < 0 || (size_t)k >= n) return;
+    if (e->is_lib)
+        snprintf(s + k, n - k, "\n\nUse it in Python:  import %s", e->command);
+    else if (e->installed)
+        snprintf(s + k, n - k, "\n\nInstalled. %s", as_home_has(e->name) ? "On the Home screen." : "Hidden from the Home screen.");
+}
+
+/* the job's step and percent: "Downloading  45%" */
+static void progress_text(char *s, size_t n)
+{
+    static const char *const steps[] = { "Starting", "Getting Debian's list of programs (first time only, about a minute)",
+                                         "Downloading", "Installing" };
+    if (S.pct >= 0) snprintf(s, n, "%s  %d%%", steps[S.step], S.pct);
+    else snprintf(s, n, "%s...", steps[S.step]);
+}
+
+static void show(void)
+{
+    char s[700], p[160];
+    const AsEntry *e = as_get(S.prog);
+    int list = S.state == ST_LIST;
+    if (list) lv_obj_clear_flag(S.panes, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(S.panes, LV_OBJ_FLAG_HIDDEN);
+    if (list) lv_obj_clear_flag(S.head_bar, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(S.head_bar, LV_OBJ_FLAG_HIDDEN);
+    if (list) lv_obj_add_flag(S.msg, LV_OBJ_FLAG_HIDDEN); else lv_obj_clear_flag(S.msg, LV_OBJ_FLAG_HIDDEN);
+    /* the spinner turns while it waits; the bar shows an install's percent */
+    int spin = S.state == ST_CHECKING || S.state == ST_REMOVING || S.state == ST_REPAIRING ||
+               (S.state == ST_INSTALLING && S.pct < 0);
+    if (spin) lv_obj_clear_flag(S.spinner, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(S.spinner, LV_OBJ_FLAG_HIDDEN);
+    if (S.state == ST_INSTALLING && S.pct >= 0) {
+        lv_bar_set_value(S.bar, S.pct, LV_ANIM_OFF);
+        lv_obj_clear_flag(S.bar, LV_OBJ_FLAG_HIDDEN);
+    } else lv_obj_add_flag(S.bar, LV_OBJ_FLAG_HIDDEN);
+
+    switch (S.state) {
+    case ST_DETAILS:
+        if (!e) break;
+        lv_label_set_text(S.title, e->name);
+        details_text(e, s, sizeof s);
+        lv_label_set_text(S.body, s);
+        break;
+    case ST_CHECKING:
+        lv_label_set_text(S.title, "Checking...");
+        if (S.step == STEP_LISTS) lv_label_set_text(S.body, "Getting Debian's list of programs. First time only, about a minute.");
+        else lv_label_set_text_fmt(S.body, "Working out what %s needs. This takes about 20 seconds.", S.name);
+        break;
+    case ST_INSTALLING:
+        if (S.kind == JOB_NONE) {
+            lv_label_set_text(S.title, "Working...");
+            lv_label_set_text(S.body, "Another install or removal is running. Please wait until it is done.");
+            break;
+        }
+        lv_label_set_text_fmt(S.title, "Installing %s...", S.name);
+        progress_text(p, sizeof p);
+        snprintf(s, sizeof s, "%s\n\nKeep the charger in. Closing the App Store doesn't stop it.", p);
+        lv_label_set_text(S.body, s);
+        break;
+    case ST_REMOVING:
+        lv_label_set_text_fmt(S.title, "Removing %s...", S.name);
+        lv_label_set_text(S.body, "Please wait until it is done.");
+        break;
+    case ST_REPAIRING:
+        lv_label_set_text(S.title, "Repairing...");
+        lv_label_set_text(S.body, "Finishing the interrupted install. Please wait until it is done.");
+        break;
+    case ST_DONE:
+        if (S.kind == JOB_REMOVE) {
+            lv_label_set_text_fmt(S.title, "Removed: %s", S.name);
+            lv_label_set_text(S.body, "Its Home screen tile is gone too.");
+        } else {
+            lv_label_set_text_fmt(S.title, "Installed: %s", S.name);
+            if (e && e->is_lib) lv_label_set_text_fmt(S.body, "Use it in Python:  import %s\n\nPress A to open Python.", e->command);
+            else lv_label_set_text(S.body, "Press A to open it. It has a tile on the Home screen too.");
+        }
+        break;
+    case ST_ERROR:
+        if (S.kind == JOB_REMOVE) lv_label_set_text_fmt(S.title, "Could not remove %s", S.name);
+        else if (S.kind == JOB_REPAIR) lv_label_set_text(S.title, "Could not repair");
+        else lv_label_set_text_fmt(S.title, "Could not install %s", S.name);
+        lv_label_set_text(S.body, S.error);
+        break;
+    case ST_BROKEN:
+        lv_label_set_text(S.title, "An install was interrupted");
+        lv_label_set_text(S.body, "Press A to repair it. This finishes the install, or undoes it, so programs can be installed again.");
+        break;
+    case ST_NO_CATALOG:
+        lv_label_set_text(S.title, "App Store");
+        lv_label_set_text(S.body, "The program list is missing. Update NZEUS Deck to get it back.");
+        break;
+    default:
+        break;
+    }
+    set_hint();
+}
+
+/* back to the lists (from details, done, an error) */
+static void to_list(void)
+{
+    if (S.broken && !job_running()) S.state = ST_BROKEN;   /* repair first */
+    else S.state = ST_LIST;
+    show();
+}
+
+/* ---------------------------------------------------------------- answers */
+
+static void status_done(void)
+{
+    char *text = read_text(STATUS_LOG);
+    if (!text) return;
+    if (S.status_job.exit_code == 0) {               /* (a failed status says nothing about what's installed) */
+        as_set_installed_from_status(text);
+        S.broken = has_line(text, "BROKEN");
+    }
+    free(text);
+    refresh_lists();
+    if (S.broken && (S.state == ST_LIST || S.state == ST_DETAILS)) {
+        /* status takes no lock: while a job runs, wait for it instead of repairing */
+        if (job_running()) follow_job();
+        else S.state = ST_BROKEN;
+    }
+    show();
+}
+
+static void install_answer(int yes, void *ctx)
+{
+    (void)ctx;
+    if (!S.timer || !yes) return;                    /* (closed meanwhile, or no) */
+    start_job(JOB_INSTALL, S.name);
+}
+
+static void plan_done(void)
+{
+    char line[200];
+    long dl = -1, space = -1;
+    int extra = 0;
+    S.error[0] = '\0';
+    FILE *f = fopen(PLAN_LOG, "r");
+    if (f) {
+        while (fgets(line, sizeof line, f)) {
+            line[strcspn(line, "\r\n")] = '\0';
+            if (!strncmp(line, "DOWNLOAD ", 9)) dl = atol(line + 9);
+            else if (!strncmp(line, "SPACE ", 6)) space = atol(line + 6);
+            else if (!strncmp(line, "EXTRA ", 6)) extra = atoi(line + 6);
+            else if (!strncmp(line, "error ", 6)) set_error(line + 6);
+        }
+        fclose(f);
+    }
+    if (S.error[0] || dl < 0 || space < 0) {
+        if (!S.error[0]) set_error("No answer from the App Store helper (nzeus-apps.sh).");
+        S.state = ST_ERROR;
+        show();
+        return;
+    }
+    /* the question, with what it costs */
+    static char q[300];
+    char a[24], b[24];
+    size_text(dl, a, sizeof a);
+    size_text(space, b, sizeof b);
+    if (dl == 0 && space == 0)
+        snprintf(q, sizeof q, "Install %s?\nIt is on the card already: this adds it to the App Store. Keep the charger in.", S.name);
+    else if (extra > 0)
+        snprintf(q, sizeof q, "Install %s?\nIt downloads %s and uses %s of the card, with %d more package%s it needs. Keep the charger in.",
+                 S.name, a, b, extra, extra == 1 ? "" : "s");
+    else
+        snprintf(q, sizeof q, "Install %s?\nIt downloads %s and uses %s of the card. Keep the charger in.", S.name, a, b);
+    S.state = ST_DETAILS;
+    show();
+    nz_confirm(q, install_answer, NULL);
+}
+
+/* A = Install: first what it needs (plan), then the question */
+static void start_plan(void)
+{
+    const AsEntry *e = as_get(S.prog);
+    char cmd[200];
+    if (!e) return;
+    S.kind = JOB_INSTALL;
+    snprintf(S.name, sizeof S.name, "%s", e->name);
+    S.step = STEP_NONE;
+    if (!safe_name(e->name)) { set_error("That is not a program name."); S.state = ST_ERROR; show(); return; }
+    snprintf(cmd, sizeof cmd, "sh " APPS_SH " plan %s", e->name);
+    if (bgjob_start(&S.plan_job, cmd, PLAN_LOG) != 0) {
+        set_error("Could not start the App Store helper (is nzeus-apps.sh on the card?)");
+        S.state = ST_ERROR;
+    } else S.state = ST_CHECKING;
+    show();
+}
+
+static void battery_answer(int yes, void *ctx)
+{
+    (void)ctx;
+    if (S.timer && yes) start_plan();
+}
+
+static void ask_install(void)
+{
+    int pct = hw_battery_percent();
+    if (pct >= 0 && pct < LOW_BATTERY && !hw_battery_charging())
+        nz_confirm("Battery is low. Plug in the charger before installing.\nInstall anyway?", battery_answer, NULL);
+    else start_plan();
+}
+
+static void remove_answer(int yes, void *ctx)
+{
+    (void)ctx;
+    const AsEntry *e = as_get(S.prog);
+    if (S.timer && yes && e) start_job(JOB_REMOVE, e->name);
+}
+
+/* Y: remove, only what the store installed (it asks first) */
+static void ask_remove(void)
+{
+    const AsEntry *e = as_get(S.prog);
+    static char q[160];
+    if (!e) return;
+    if (!e->installed) { ui_toast("Only programs installed by the App Store can be removed"); return; }
+    snprintf(q, sizeof q, "Remove %s?\nIts Home screen tile goes too.", e->name);
+    nz_confirm(q, remove_answer, NULL);
+}
+
+/* A on an installed program: open it (a Python library: the Python app) */
+static void open_program(const AsEntry *e)
+{
+    if (e->is_lib) ui_open_app(APP_PYTHON);
+    else app_runprog_open(e->command, e->keys);
+}
+
+static void search_answer(const char *text, void *ctx)
+{
+    (void)ctx;
+    int one;
+    if (!S.timer || !text || !*text) return;
+    if (!as_search(text, &one, 1)) {
+        char msg[96];
+        snprintf(msg, sizeof msg, "Nothing found for \"%.40s\"", text);
+        ui_toast(msg);
+        return;
+    }
+    snprintf(S.search, sizeof S.search, "%.40s", text);
+    S.cat = CAT_SEARCH;
+    build_categories();
+    load_category(CAT_SEARCH);
+    S.on_progs = nzlist_count(S.right) > 0;
+    mark_focus();
+    show();
+}
+
+/* ---------------------------------------------------------------- the app */
+
+static void tick(lv_timer_t *t)
+{
+    (void)t;
+    if (bgjob_running(&S.status_job) && bgjob_poll(&S.status_job) == 0) status_done();
+    if (S.state == ST_CHECKING) {
+        if (bgjob_poll(&S.plan_job) == 0) plan_done();
+        else if (S.step != STEP_LISTS) {             /* "STEP lists": Debian's list first (about a minute) */
+            char *text = read_text(PLAN_LOG);
+            if (text && has_line(text, "STEP lists")) { S.step = STEP_LISTS; show(); }
+            free(text);
+        }
+    }
+    if (is_working(S.state)) {
+        if (job_running()) { read_job_log(); show(); }
+        else { finish_job(); show(); }
+    }
+}
+
+static lv_obj_t *column(lv_obj_t *parent)
+{
+    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_set_width(o, LV_PCT(100));
+    lv_obj_set_flex_grow(o, 1);
+    return o;
+}
+
+static void create(NzApp *a, lv_obj_t *root)
+{
+    (void)a;
+    memset(&S, 0, sizeof S);
+    S.prog = -1;
+    S.cat = -1;
+    th_add(root, TS_SCREEN);
+    lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
+
+    /* the bar above the lists: the category and its page */
+    S.head_bar = th_box(root, TS_BAR);
+    lv_obj_set_size(S.head_bar, LV_PCT(100), 26);
+    S.head = th_label(S.head_bar, "", TS_TEXT);
+    lv_obj_align(S.head, LV_ALIGN_LEFT_MID, 12, 0);
+    S.page_lbl = th_label(S.head_bar, "", TS_SMALL);
+    lv_obj_align(S.page_lbl, LV_ALIGN_RIGHT_MID, -12, 0);
+
+    /* the two lists side by side */
+    S.panes = column(root);
+    lv_obj_set_flex_flow(S.panes, LV_FLEX_FLOW_ROW);
+    S.left = nzlist_create(S.panes, 0);
+    lv_obj_set_size(nzlist_obj(S.left), LEFT_W, LV_PCT(100));
+    th_add(nzlist_obj(S.left), TS_BAR);              /* (a little darker: it is the side list) */
+    S.right = nzlist_create(S.panes, 0);
+    lv_obj_set_height(nzlist_obj(S.right), LV_PCT(100));
+    lv_obj_set_flex_grow(nzlist_obj(S.right), 1);
+
+    /* the page for details, questions' answers and progress */
+    S.msg = column(root);
+    lv_obj_set_flex_flow(S.msg, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_all(S.msg, 16, 0);
+    lv_obj_set_style_pad_row(S.msg, 12, 0);
+    S.title = th_label(S.msg, "", TS_HEADING);
+    lv_obj_set_width(S.title, LV_PCT(100));
+    lv_label_set_long_mode(S.title, LV_LABEL_LONG_DOT);
+    S.body = th_label(S.msg, "", TS_TEXT);
+    lv_obj_set_width(S.body, LV_PCT(100));
+    lv_label_set_long_mode(S.body, LV_LABEL_LONG_WRAP);
+    S.bar = lv_bar_create(S.msg);
+    lv_bar_set_range(S.bar, 0, 100);
+    lv_obj_set_size(S.bar, LV_PCT(100), 12);
+    th_add(S.bar, TS_BTN);
+    th_add_to(S.bar, TS_BTN_ACCENT, LV_PART_INDICATOR);
+    S.spinner = lv_spinner_create(S.msg, 1000, 60);  /* one turn a second, a 60 degree arc */
+    lv_obj_remove_style_all(S.spinner);              /* a plain ring in the theme's colours */
+    th_add(S.spinner, TS_ARC);
+    th_add_to(S.spinner, TS_ARC_IND, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(S.spinner, 4, 0);
+    lv_obj_set_style_arc_width(S.spinner, 4, LV_PART_INDICATOR);
+    lv_obj_clear_flag(S.spinner, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(S.spinner, 32, 32);
+
+    S.hint_bar = th_box(root, TS_BAR);
+    lv_obj_set_size(S.hint_bar, LV_PCT(100), 26);
+    S.timer = lv_timer_create(tick, 300, NULL);
+
+    /* the list of programs (read once, freed on close) */
+    if (as_load() < 0) { S.state = ST_NO_CATALOG; show(); return; }
+    S.idx = malloc((as_count() > 0 ? as_count() : 1) * sizeof *S.idx);
+    if (!S.idx) { as_free(); S.state = ST_NO_CATALOG; show(); return; }
+    as_home_load();
+    load_category(build_categories());
+
+    if (job_running()) follow_job();                 /* opened again during an install */
+    else {
+        if (access(JOB_INFO, F_OK) == 0) finish_job();   /* a job ended while the store was closed */
+        else start_status();
+    }
+    show();
+}
+
+static int key_list(int k)
+{
+    NzList *l = S.on_progs ? S.right : S.left;
+    switch (k) {
+    case NZ_KEY_LEFT:
+        S.on_progs = 0;
+        mark_focus();
+        set_hint();
+        return 1;
+    case NZ_KEY_RIGHT:
+        if (nzlist_count(S.right)) { S.on_progs = 1; mark_focus(); set_hint(); }
+        return 1;
+    case NZ_KEY_L: case NZ_KEY_R: {                  /* the last / next page */
+        int page = S.page + (k == NZ_KEY_R ? 1 : -1);
+        if (page >= 0 && page * PAGE < S.nidx) { S.page = page; fill_page(0); }
+        return 1;
+    }
+    case NZ_KEY_A:
+        if (!S.on_progs) { if (nzlist_count(S.right)) { S.on_progs = 1; mark_focus(); set_hint(); } return 1; }
+        S.prog = selected_program();
+        if (S.prog >= 0) { S.state = ST_DETAILS; show(); }
+        return 1;
+    case NZ_KEY_X:
+        nz_prompt("Search for a program", S.search, search_answer, NULL);
+        return 1;
+    case NZ_KEY_Y:
+        if (S.on_progs) { S.prog = selected_program(); ask_remove(); }
+        return 1;
+    case NZ_KEY_UP: case NZ_KEY_DOWN:
+        nzlist_key(l, k);
+        if (l == S.left) {                           /* another category: its programs */
+            int c = S.cats[nzlist_selected(S.left)];
+            if (c != S.cat) load_category(c);
+        }
+        return 1;
+    default:
+        return 0;                                    /* B: the app closes */
+    }
+}
+
+static int key(NzApp *a, int k)
+{
+    (void)a;
+    const AsEntry *e = as_get(S.prog);
+    switch (S.state) {
+    case ST_LIST:
+        return key_list(k);
+    case ST_DETAILS:
+        if (!e) { S.state = ST_LIST; show(); return 1; }
+        if (k == NZ_KEY_A) { if (e->installed) open_program(e); else ask_install(); }
+        else if (k == NZ_KEY_Y) ask_remove();
+        else if (k == NZ_KEY_X && e->installed && !e->is_lib) {   /* Hide from Home / Show on Home */
+            if (as_home_has(e->name)) as_home_remove(e->name); else as_home_add(e->name);
+            home_refresh();
+            show();
+        } else if (k == NZ_KEY_B) to_list();
+        return 1;
+    case ST_CHECKING:
+        if (k == NZ_KEY_B) { bgjob_stop(&S.plan_job); S.state = ST_DETAILS; show(); }
+        return 1;
+    case ST_INSTALLING: case ST_REMOVING: case ST_REPAIRING:   /* never half-way: wait for it */
+        if (k == NZ_KEY_B)
+            ui_toast(S.state == ST_REMOVING ? "Removing - please wait until it is done" :
+                     S.state == ST_REPAIRING ? "Repairing - please wait until it is done" :
+                                               "Installing - please wait until it is done");
+        return 1;
+    case ST_DONE:
+        if (k == NZ_KEY_A && S.kind == JOB_INSTALL && e) open_program(e);
+        else if (k == NZ_KEY_A || k == NZ_KEY_B) to_list();
+        return 1;
+    case ST_ERROR:
+        if (k == NZ_KEY_A || k == NZ_KEY_B) to_list();
+        return 1;
+    case ST_BROKEN:
+        if (k == NZ_KEY_A) { start_job(JOB_REPAIR, ""); return 1; }
+        return k != NZ_KEY_B;                        /* B: the app closes */
+    default:
+        return k != NZ_KEY_B;                        /* (no list) B: the app closes */
+    }
+}
+
+static void destroy(NzApp *a)
+{
+    (void)a;
+    if (S.timer) lv_timer_del(S.timer);
+    bgjob_stop(&S.status_job);
+    bgjob_stop(&S.plan_job);                         /* (a check can stop; an install can't) */
+    nzlist_free(S.left);
+    nzlist_free(S.right);
+    free(S.idx);
+    as_free();                                       /* the list's memory goes back */
+    memset(&S, 0, sizeof S);
+}
+
+/* for tests */
+int app_appstore_state(void) { return S.state; }
+int app_appstore_category(void) { return S.cat; }
+int app_appstore_rows(void) { return S.right ? nzlist_count(S.right) : 0; }
+const char *app_appstore_title(void)
+{
+    if (!S.head) return "";
+    return lv_label_get_text(S.state == ST_LIST ? S.head : S.title);
+}
+const char *app_appstore_text(void)
+{
+    if (!S.body) return "";
+    return lv_label_get_text(S.state == ST_LIST ? S.page_lbl : S.body);
+}
+const char *app_appstore_row(int i)
+{
+    lv_obj_t *t = S.right ? nzlist_title_obj(S.right, i) : NULL, *r = S.right ? nzlist_right_obj(S.right, i) : NULL;
+    snprintf(S.rowtext, sizeof S.rowtext, "%s  %s", t ? lv_label_get_text(t) : "", r ? lv_label_get_text(r) : "");
+    return S.rowtext;
+}
+
+NzApp app_appstore = {
+    .id = APP_APPSTORE, .title = "App Store", .icon = ICON_FOLDER,
+    .create = create, .key = key, .destroy = destroy,
+};

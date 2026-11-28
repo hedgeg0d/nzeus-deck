@@ -18,7 +18,7 @@ enum {
     APP_COUNT,
     /* the extra tools (desktop start menu; not on the home grid) */
     APP_TASKMGR = APP_COUNT, APP_CALCULATOR, APP_NOTES, APP_CLOCK, APP_IMAGES, APP_WHATSAPP,
-    APP_PROBE, APP_DEVTOOLS, APP_HEALTH, APP_BTSCAN, APP_UPDATE,
+    APP_PROBE, APP_DEVTOOLS, APP_HEALTH, APP_BTSCAN, APP_UPDATE, APP_APPSTORE,
     APP_ALL_COUNT
 };
 
@@ -36,6 +36,7 @@ void home_set_badge(const char *text);           /* NULL hides it */
 const char *home_badge_text(void);               /* its text, "" when hidden (tests) */
 const char *home_app_name(int app);
 int  home_selected(void);
-int  home_app_icon(int app);                     /* ICON_* for an app (icons.h) */                        /* the selected tile (for tests) */
+int  home_app_icon(int app);                     /* ICON_* for an app (icons.h) */
+void home_refresh(void);                         /* the App Store changed its Home tiles (home.txt) */
 
 #endif

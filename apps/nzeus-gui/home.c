@@ -25,7 +25,7 @@ static const char *const names[APP_ALL_COUNT] = {
     "Terminal", "Files", "Editor", "Python", "Car", "Web",
     "Electronics", "Arduino", "Claude", "Media", "Wi-Fi", "Settings",
     "Task Manager", "Calculator", "Notes", "Clock", "Images", "WhatsApp",
-    "Probe", "Dev toolbox", "Health", "Bluetooth scanner", "Update NZEUS Deck",
+    "Probe", "Dev toolbox", "Health", "Bluetooth scanner", "Update NZEUS Deck", "App Store",
 };
 
 /* What the 12 tiles open, in screen order. TILE_TOOLS = the Tools list (the
@@ -64,7 +64,7 @@ static int tile_of(int app)
 
 int home_app_icon(int app)
 {
-    static const int extra[] = { ICON_TASKMGR, ICON_CALCULATOR, ICON_NOTES, ICON_CLOCK, ICON_IMAGE, ICON_CHAT, ICON_GAUGE, ICON_FILE_CODE, ICON_SYSTEM, ICON_KEYBOARD, ICON_POWER };
+    static const int extra[] = { ICON_TASKMGR, ICON_CALCULATOR, ICON_NOTES, ICON_CLOCK, ICON_IMAGE, ICON_CHAT, ICON_GAUGE, ICON_FILE_CODE, ICON_SYSTEM, ICON_KEYBOARD, ICON_POWER, ICON_FOLDER };
     if (app >= 0 && app < APP_COUNT) return app;          /* the 12 apps: same order as the icons */
     if (app >= APP_COUNT && app < APP_ALL_COUNT) return extra[app - APP_COUNT];
     return ICON_FILE;
@@ -187,8 +187,15 @@ static void tools_chosen(int c, void *ctx)
 /* the extra tools (the Tools tile and the Y button) */
 static void open_tools(void)
 {
-    static const char *const items[] = { "Task Manager", "Calculator", "Notes", "Clock", "Images", "WhatsApp", "Probe", "Dev toolbox", "Health", "Bluetooth scanner", "Update NZEUS Deck", "Screenshot" };
-    nz_menu("Tools", items, 12, tools_chosen, NULL);
+    static const char *const items[] = { "Task Manager", "Calculator", "Notes", "Clock", "Images", "WhatsApp", "Probe", "Dev toolbox", "Health", "Bluetooth scanner", "Update NZEUS Deck", "App Store", "Screenshot" };
+    nz_menu("Tools", items, 13, tools_chosen, NULL);
+}
+
+/* The App Store installed, removed, hid or showed a program: its Home tiles
+ * (home.txt) changed. (Nothing to do yet: Home has one page; the pages with
+ * the program tiles come later.) */
+void home_refresh(void)
+{
 }
 
 void home_key(int key)

@@ -634,7 +634,8 @@ static const char *own_icon_name(int what)
         [APP_CLAUDE] = "claude", [APP_MEDIA] = "media", [APP_WIFI] = "wifi", [APP_SETTINGS] = "settings",
         [APP_TASKMGR] = "taskmanager", [APP_CALCULATOR] = "calculator", [APP_NOTES] = "notes",
         [APP_CLOCK] = "clock", [APP_IMAGES] = "images", [APP_WHATSAPP] = "whatsapp", [APP_PROBE] = "probe",
-        [APP_DEVTOOLS] = "devtools", [APP_HEALTH] = "health", [APP_BTSCAN] = "bluetooth", [APP_UPDATE] = "update" };
+        [APP_DEVTOOLS] = "devtools", [APP_HEALTH] = "health", [APP_BTSCAN] = "bluetooth", [APP_UPDATE] = "update",
+        [APP_APPSTORE] = "appstore" };
     if (what == MENU_SYSTEM) return "system";
     return what >= 0 && what < APP_ALL_COUNT ? names[what] : NULL;
 }

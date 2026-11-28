@@ -2642,6 +2642,286 @@ int main(int argc, char **argv)
             unlink(bad);
             if (system("rm -rf " NZ_DIR "/appstore") != 0) {}
         }
+
+        /* App Store (app_appstore.c): the screen, with the small test list and a pretend
+         * nzeus-apps.sh (the real one: core/deck-modern/tests). The pretend helper keeps
+         * its own notes in /tmp/fake_apps: calls (every command), broken (status says
+         * BROKEN), plan_error / install_error (the error line to print), hold (the
+         * install waits half-way while it is there) */
+        {
+            int app_appstore_state(void), app_appstore_category(void), app_appstore_rows(void);
+            const char *app_appstore_title(void), *app_appstore_text(void), *app_appstore_row(int i);
+            enum { S_LIST, S_DETAILS, S_CHECKING, S_INSTALLING, S_REMOVING, S_DONE, S_ERROR, S_BROKEN,
+                   S_REPAIRING, S_NO_CATALOG };
+            const char *inst = NZ_DIR "/appstore/installed.txt", *home = NZ_DIR "/appstore/home.txt";
+            const char *big = "/tmp/fake_appstore_big.tsv";
+            char cat[600];
+            snprintf(cat, sizeof cat, "%s/../appstore_catalog.tsv", pics);
+            if (system("rm -rf /tmp/fake_apps " NZ_DIR "/appstore && mkdir -p /tmp/fake_apps") != 0) {}
+            FILE *hf = fopen("/tmp/fake_sdcard/nzeus/bin/nzeus-apps.sh", "w");
+            if (hf) {
+                fputs("D=/tmp/fake_apps; I=/tmp/fake_sdcard/nzeus/appstore/installed.txt\n"
+                      "echo \"$*\" >> $D/calls\n"
+                      "case \"$1\" in\n"
+                      "status) [ -e $D/broken ] && echo BROKEN\n"
+                      "  [ -f $I ] && while read -r n; do echo \"INSTALLED $n\"; done < $I ;;\n"
+                      "plan) sleep 0.2; [ -e $D/plan_error ] && { echo \"error $(cat $D/plan_error)\"; exit 1; }\n"
+                      "  echo 'STEP lists'; sleep 0.2; echo 'DOWNLOAD 2150'; echo 'SPACE 5300'; echo 'EXTRA 1' ;;\n"
+                      "install) echo 'STEP download'; echo 'PROGRESS 0'; sleep 0.2; echo 'PROGRESS 50'\n"
+                      "  [ -e $D/install_error ] && { echo \"error $(cat $D/install_error)\"; exit 1; }\n"
+                      "  k=0; while [ -e $D/hold ] && [ $k -lt 300 ]; do sleep 0.1; k=$((k+1)); done\n"
+                      "  echo 'PROGRESS 100'; echo 'STEP install'; echo 'PROGRESS 40'; sleep 0.2; echo 'PROGRESS 100'\n"
+                      "  mkdir -p ${I%/*}; echo \"$2\" >> $I; echo DONE ;;\n"
+                      "remove) grep -qx \"$2\" $I || { echo 'error That program was not installed from the App Store.'; exit 1; }\n"
+                      "  sleep 0.2; grep -vx \"$2\" $I > $I.new; mv $I.new $I; echo DONE ;;\n"
+                      "repair) sleep 0.2; rm -f $D/broken; echo DONE ;;\n"
+                      "esac\n", hf);
+                fclose(hf);
+            }
+            setenv("NZ_APPSTORE_CATALOG", cat, 1);
+            setenv("NZ_APPS_LOCK", "/tmp/fake_apps/lock", 1);    /* (the helper's lock: /run/nzeus-apps.lock) */
+
+            /* opens on Tested (nothing installed yet, so no Installed category) */
+            ui_open_app(APP_APPSTORE); frames(3);
+            WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(5);
+            check(app_appstore_state() == S_LIST && app_appstore_category() == AS_CAT_TESTED && app_appstore_rows() == 3 &&
+                  strstr(app_appstore_row(0), "htop") && strstr(app_appstore_row(1), "nethack-console") &&
+                  strstr(app_appstore_title(), "Tested"),
+                  "App Store: opens on Tested (no Installed yet) with the 3 tested programs, A to Z");
+            frames(125);                                      /* (let Update's last message fade) */
+            save("core_appstore_1_list");
+            theme_set(TH_GREEN_CRT); frames(3); save("core_appstore_1c_list_crt"); theme_set(TH_ORIGINAL); frames(2);
+            tap(3);                                           /* DOWN: Games */
+            check(app_appstore_category() == AS_CAT_GAMES && app_appstore_rows() == 5 &&
+                  strstr(app_appstore_row(0), "nethack-console") && strstr(app_appstore_row(1), "2048") &&
+                  strstr(app_appstore_row(4), "ninvaders") && strstr(app_appstore_row(0), "6.0 MB") &&
+                  strstr(app_appstore_row(1), "0.2 MB"),
+                  "App Store: Games = the tested game first, then A to Z, each with its size");
+
+            /* X: search (the on-screen keyboard) -> a "Search: serial" category */
+            tap(12); frames(2);
+            check(nzui_active(), "App Store: X asks what to search for");
+            type_line("serial"); frames(3);
+            check(app_appstore_category() == AS_CAT_COUNT && app_appstore_rows() == 2 &&
+                  strstr(app_appstore_row(0), "python3-serial") && strstr(app_appstore_row(1), "minicom") &&
+                  strstr(app_appstore_title(), "Search: serial"),
+                  "App Store: search for \"serial\" finds python3-serial (and minicom by its summary)");
+            save("core_appstore_1b_search");
+
+            /* details of ninvaders: Search, Tested, Games -> RIGHT, DOWN x4, A */
+            tap(7); tap(3); tap(3); tap(5);
+            for (int i = 0; i < 4; i++) tap(3);
+            tap(13); frames(2);
+            check(app_appstore_state() == S_DETAILS && !strcmp(app_appstore_title(), "ninvaders") &&
+                  strstr(app_appstore_text(), "Space invaders-like game") && strstr(app_appstore_text(), "Should run"),
+                  "App Store: A on a program shows its details (name, what it is, Should run)");
+            save("core_appstore_2_details");
+            tap(15); frames(2);                               /* Y: not installed from the store */
+            check(app_appstore_state() == S_DETAILS && !nzui_active() && !file_contains("/tmp/fake_apps/calls", "remove"),
+                  "App Store: Y on a program the store didn't install offers no remove");
+
+            /* the battery: low and not charging -> asks first; charging -> no question */
+            file_put(hw_capacity_file, "20\n");
+            file_put(hw_charger_file, "0\n");
+            tap(13); frames(2);
+            check(nzui_active() && popup_label(lv_layer_top(), "Battery is low", 8) && !file_contains("/tmp/fake_apps/calls", "plan"),
+                  "App Store: battery 20 % and not charging -> it asks before installing");
+            tap(14); frames(2);                               /* B: no */
+            check(app_appstore_state() == S_DETAILS && !file_contains("/tmp/fake_apps/calls", "plan"),
+                  "App Store: no to the battery question -> nothing is done");
+            file_put(hw_charger_file, "1\n");
+
+            /* A: Checking... -> the question with the sizes -> installing -> done */
+            tap(13); frames(2);
+            check(!nzui_active() && app_appstore_state() == S_CHECKING && strstr(app_appstore_title(), "Checking"),
+                  "App Store: charging -> no battery question; A checks what the program needs");
+            WAIT_FOR(app_appstore_state() != S_CHECKING || strstr(app_appstore_text(), "Debian's list"));
+            check(strstr(app_appstore_text(), "Getting Debian's list of programs") != NULL,"App Store: says when it gets Debian's list (STEP lists)");
+            WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+            lv_obj_t *q = popup_label(lv_layer_top(), "Install ninvaders?", 8);
+            check(nzui_active() && q && strstr(ltext(q), "2.1 MB") && strstr(ltext(q), "5.2 MB") && strstr(ltext(q), "Keep the charger in"),
+                  "App Store: asks before installing, with the sizes in MB and \"Keep the charger in\"");
+            check(file_contains("/tmp/fake_apps/calls", "plan ninvaders") && !file_contains("/tmp/fake_apps/calls", "install"),
+                  "App Store: the check is nzeus-apps.sh plan NAME (nothing installed yet)");
+            file_put("/tmp/fake_apps/hold", "");
+            tap(13); frames(3);                               /* A: yes */
+            WAIT_FOR(strstr(app_appstore_text(), "50%"));
+            check(app_appstore_state() == S_INSTALLING && strstr(app_appstore_title(), "ninvaders") &&
+                  strstr(app_appstore_text(), "Downloading") && strstr(app_appstore_text(), "50%") &&
+                  file_contains(NZ_DIR "/appstore/job.log", "PROGRESS 50"),
+                  "App Store: installing shows the step and its percent (its output in nzeus/appstore/job.log)");
+            save("core_appstore_3_installing");
+            tap(14); frames(2);                               /* B: not now */
+            check(apps_focused() && apps_focused()->id == APP_APPSTORE &&
+                  !strcmp(ui_toast_text(), "Installing - please wait until it is done"),
+                  "App Store: B can't leave half-way through an install (the same message as Update)");
+            apps_close(apps_get(APP_APPSTORE)); frames(3);    /* closed anyway (e.g. from the desktop) */
+            ui_open_app(APP_APPSTORE); frames(5);
+            check(app_appstore_state() == S_INSTALLING && strstr(app_appstore_text(), "50%"),
+                  "App Store: closed and opened again during an install -> still installing, with its progress");
+            unlink("/tmp/fake_apps/hold");
+            WAIT_FOR(app_appstore_state() != S_INSTALLING);
+            check(app_appstore_state() == S_DONE && strstr(app_appstore_title(), "Installed") &&
+                  file_is(home, "ninvaders\n"),
+                  "App Store: done -> \"Installed\", and ninvaders gets a Home tile (home.txt)");
+            tap(14); frames(2);                               /* B: the list (it was opened again: on Tested) */
+            /* UP: Installed (above Tested, once status has answered) */
+            for (int w = 0; w < 100 && app_appstore_category() != AS_CAT_INSTALLED; w++) tap(2);
+            check(app_appstore_state() == S_LIST && app_appstore_category() == AS_CAT_INSTALLED && app_appstore_rows() == 1 &&
+                  strstr(app_appstore_row(0), "ninvaders") && strstr(app_appstore_row(0), "installed"),
+                  "App Store: back in the list: Installed comes first, and ninvaders says installed");
+            save("core_appstore_3b_installed");
+
+            /* details X on installed ninvaders: Hide from Home / Show on Home */
+            tap(5); tap(13); frames(2);                       /* RIGHT, A */
+            check(app_appstore_state() == S_DETAILS && strstr(app_appstore_text(), "On the Home screen"),
+                  "App Store: an installed program's details say it is on the Home screen");
+            tap(12); frames(2);                               /* X: hide */
+            check(file_is(home, "") && strstr(app_appstore_text(), "Hidden from the Home screen"),
+                  "App Store: X = Hide from Home (gone from home.txt)");
+            tap(12); frames(2);                               /* X: show again */
+            check(file_is(home, "ninvaders\n") && strstr(app_appstore_text(), "On the Home screen"),
+                  "App Store: X again = Show on Home");
+            tap(13); frames(2);                               /* A: Open (the program screen comes later) */
+            check(app_appstore_state() == S_DETAILS && !strcmp(ui_toast_text(), "Coming soon"),
+                  "App Store: A on an installed program opens it (for now: Coming soon)");
+
+            /* Y: remove (asks first) -> gone from the list, installed.txt and home.txt */
+            tap(15); frames(2);
+            check(nzui_active() && popup_label(lv_layer_top(), "Remove ninvaders?", 8), "App Store: Y on a store program asks before removing");
+            tap(13); frames(2);
+            WAIT_FOR(app_appstore_state() != S_REMOVING);
+            check(app_appstore_state() == S_DONE && strstr(app_appstore_title(), "Removed") &&
+                  file_contains("/tmp/fake_apps/calls", "remove ninvaders") && file_is(home, "") && file_is(inst, ""),
+                  "App Store: removed -> its Home tile goes too");
+            tap(14); frames(2);
+            WAIT_FOR(app_appstore_category() != AS_CAT_INSTALLED);
+            check(app_appstore_state() == S_LIST && app_appstore_category() == AS_CAT_TESTED,
+                  "App Store: back in the list: Installed is empty again, so it is gone (Tested first)");
+            tap(7); tap(3); tap(5);                           /* LEFT, DOWN: Games, RIGHT */
+            for (int i = 0; i < 4; i++) tap(3);
+            check(app_appstore_category() == AS_CAT_GAMES && strstr(app_appstore_row(4), "ninvaders") &&
+                  !strstr(app_appstore_row(4), "installed") && strstr(app_appstore_row(4), "0.1 MB"),
+                  "App Store: ninvaders has its size again");
+
+            /* every helper error shows its plain message, and the store stays usable */
+            {
+                static const char *const errs[][2] = {
+                    { "no internet. Connect to Wi-Fi in Settings, then try again.", "No internet. Connect to Wi-Fi" },
+                    { "Not enough space: needs 120 MB, 80 MB free.", "Not enough space: needs 120 MB, 80 MB free." },
+                    { "Another install or update is running. Please wait until it is done.", "Another install or update is running" },
+                };
+                int all = 1;
+                for (int i = 0; i < 3; i++) {
+                    file_put("/tmp/fake_apps/plan_error", errs[i][0]);
+                    tap(13); frames(2); tap(13); frames(2);   /* A: details, A: install */
+                    WAIT_FOR(app_appstore_state() != S_CHECKING);
+                    if (app_appstore_state() != S_ERROR || !strstr(app_appstore_text(), errs[i][1])) {
+                        all = 0;
+                        printf("NOTE  App Store error %d: state %d, \"%s\"\n", i, app_appstore_state(), app_appstore_text());
+                    }
+                    if (i == 0) save("core_appstore_4_error");
+                    tap(14); frames(2);                       /* B: back to the list */
+                    if (app_appstore_state() != S_LIST) all = 0;
+                }
+                unlink("/tmp/fake_apps/plan_error");
+                file_put("/tmp/fake_apps/install_error", "Debian's server did not answer. Try again later.");
+                tap(13); frames(2); tap(13); frames(2);
+                WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+                tap(13); frames(2);                           /* A: yes */
+                WAIT_FOR(app_appstore_state() != S_INSTALLING);
+                if (app_appstore_state() != S_ERROR || !strstr(app_appstore_text(), "Debian's server did not answer")) all = 0;
+                tap(14); frames(2);
+                unlink("/tmp/fake_apps/install_error");
+                check(all && app_appstore_state() == S_LIST, "App Store: every helper error shows its plain message (capital first letter)");
+                tap(7); tap(3); frames(2);                    /* LEFT: the categories, DOWN: Tools */
+                check(app_appstore_category() == AS_CAT_TOOLS && app_appstore_rows() == 5, "App Store: ... and the store stays usable");
+            }
+            tap(14); frames(3);
+            check(apps_focused() == NULL, "App Store: B leaves");
+
+            /* an interrupted install (status says BROKEN): the repair screen first */
+            file_put("/tmp/fake_apps/broken", "");
+            ui_open_app(APP_APPSTORE); frames(3);
+            WAIT_FOR(app_appstore_state() == S_BROKEN);
+            check(app_appstore_state() == S_BROKEN && strstr(app_appstore_title(), "interrupted"),
+                  "App Store: an interrupted install -> the repair screen before anything else");
+            save("core_appstore_5_repair");
+            tap(13); frames(2);                               /* A: repair */
+            WAIT_FOR(app_appstore_state() == S_LIST);
+            check(app_appstore_state() == S_LIST && file_contains("/tmp/fake_apps/calls", "repair"),
+                  "App Store: A runs nzeus-apps.sh repair, then the list");
+            tap(14); frames(3);
+            /* BROKEN while another job holds the lock: no Repair, wait for that job */
+            file_put("/tmp/fake_apps/broken", "");
+            mkdir("/tmp/fake_apps/lock", 0755);
+            {
+                char pid[24];
+                snprintf(pid, sizeof pid, "%d\n", (int)getpid());
+                file_put("/tmp/fake_apps/lock/pid", pid);
+            }
+            ui_open_app(APP_APPSTORE); frames(3);
+            for (int i = 0; i < 30; i++) frames(2);
+            check(app_appstore_state() == S_INSTALLING && strstr(app_appstore_text(), "Please wait"),
+                  "App Store: while another install holds the lock, it waits for it (no Repair offered)");
+            unlink("/tmp/fake_apps/lock/pid");
+            rmdir("/tmp/fake_apps/lock");
+            WAIT_FOR(app_appstore_state() == S_BROKEN);
+            check(app_appstore_state() == S_BROKEN, "App Store: ... and offers Repair when it is done");
+            tap(13); frames(2);
+            WAIT_FOR(app_appstore_state() == S_LIST);
+            tap(14); frames(3);
+
+            /* a big category: 100 rows a page, R1 / L1 = the next / the last page */
+            {
+                FILE *bf = fopen(big, "w");
+                if (bf) {
+                    fputs("#nzeus-appstore 1 built=2026-11-28 debian=12.15\n", bf);
+                    for (int i = 0; i < 1000; i++)
+                        fprintf(bf, "tool%04d\ttools\tprog\tS\t100\t1.0\ttool%04d\t\tTest tool number %d\n", i, i, i);
+                    fclose(bf);
+                }
+            }
+            setenv("NZ_APPSTORE_CATALOG", big, 1);
+            ui_open_app(APP_APPSTORE); frames(3);
+            tap(3); frames(2);                                /* (Games is empty) DOWN: Tools */
+            check(app_appstore_category() == AS_CAT_TOOLS && app_appstore_rows() == 100 &&
+                  strstr(app_appstore_row(0), "tool0000") && strstr(app_appstore_row(99), "tool0099") &&
+                  strstr(app_appstore_text(), "Page 1 of 10"),
+                  "App Store: 1,000 programs -> page 1 shows the first 100");
+            tap(5); tap(11); frames(2);                       /* RIGHT, R1: the next page */
+            check(app_appstore_rows() == 100 && strstr(app_appstore_row(0), "tool0100") && strstr(app_appstore_row(99), "tool0199") &&
+                  strstr(app_appstore_text(), "Page 2 of 10"),
+                  "App Store: R1 shows programs 101 to 200");
+            save("core_appstore_6_page2");
+            tap(10); frames(2);                               /* L1: back */
+            check(app_appstore_rows() == 100 && strstr(app_appstore_row(0), "tool0000") && strstr(app_appstore_text(), "Page 1 of 10"),
+                  "App Store: L1 goes back to the first page");
+            tap(14); frames(3);
+            unlink(big);
+
+            /* no list at all */
+            setenv("NZ_APPSTORE_CATALOG", "/tmp/no_such_appstore_catalog.tsv", 1);
+            ui_open_app(APP_APPSTORE); frames(3);
+            check(app_appstore_state() == S_NO_CATALOG &&
+                  strstr(app_appstore_text(), "The program list is missing. Update NZEUS Deck to get it back."),
+                  "App Store: no program list -> says so, and how to get it back");
+            save("core_appstore_7_no_list");
+            tap(14); frames(3);
+            check(apps_focused() == NULL, "App Store: B leaves the missing-list screen");
+
+            /* it is in the Tools list (home screen, Y), after Update NZEUS Deck */
+            setenv("NZ_APPSTORE_CATALOG", cat, 1);
+            tap(15); frames(2);                               /* Y: Tools */
+            for (int i = 0; i < 11; i++) tap(3);              /* DOWN x11: App Store */
+            tap(13); frames(3);
+            check(apps_focused() && apps_focused()->id == APP_APPSTORE, "App Store: it is in the Tools list (home screen, Y)");
+            tap(14); frames(3);
+            check(apps_focused() == NULL, "App Store: B leaves (back to the home screen)");
+            /* (the list stays set for the open/close checks at the end) */
+            unlink(hw_capacity_file); unlink(hw_charger_file);
+            if (system("rm -rf " NZ_DIR "/appstore") != 0) {}
+        }
         #undef WAIT_FOR
     }
 
@@ -5384,7 +5664,8 @@ int main(int argc, char **argv)
     {
         static const int ids[] = { APP_TERMINAL, APP_FILES, APP_EDITOR, APP_PYTHON, APP_CAR, APP_WEB, APP_ELECTRONICS,
                                    APP_ARDUINO, APP_CLAUDE, APP_MEDIA, APP_WIFI, APP_SETTINGS, APP_TASKMGR,
-                                   APP_CALCULATOR, APP_NOTES, APP_CLOCK, APP_IMAGES, APP_WHATSAPP, APP_PROBE, APP_DEVTOOLS, APP_HEALTH, APP_BTSCAN, APP_UPDATE };
+                                   APP_CALCULATOR, APP_NOTES, APP_CLOCK, APP_IMAGES, APP_WHATSAPP, APP_PROBE, APP_DEVTOOLS, APP_HEALTH, APP_BTSCAN, APP_UPDATE,
+                                   APP_APPSTORE };
         static const int presses[] = { NZ_KEY_DOWN, NZ_KEY_UP, NZ_KEY_RIGHT, NZ_KEY_LEFT, NZ_KEY_L, NZ_KEY_R, NZ_KEY_DOWN };
         ui_set_mode(UI_HANDHELD);
         frame_hook = NULL;

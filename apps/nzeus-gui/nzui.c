@@ -119,10 +119,11 @@ void nz_menu(const char *title, const char *const items[], int count, nz_menu_cb
     cb_ctx = ctx;
     open_box(title, 280);
     row_count = count > MAX_ITEMS ? MAX_ITEMS : count;
+    int row_h = row_count > 12 ? 27 : 30;               /* (a long list: a little closer, so it fits the screen) */
     for (int i = 0; i < row_count; i++) {
         rows[i] = th_box(box, TS_TEXT);
         th_add_to(rows[i], TS_ROW_SEL, LV_STATE_CHECKED);
-        lv_obj_set_size(rows[i], LV_PCT(100), 30);
+        lv_obj_set_size(rows[i], LV_PCT(100), row_h);
         lv_obj_add_flag(rows[i], LV_OBJ_FLAG_CLICKABLE);
         lv_obj_t *l = lv_label_create(rows[i]);          /* (inherits the row's text colour) */
         lv_label_set_text(l, items[i]);
