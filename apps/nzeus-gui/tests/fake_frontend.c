@@ -2787,6 +2787,7 @@ int main(int argc, char **argv)
                      "[ \"${0##*/}\" = stubborn ] && trap '' TERM\n"
                      "stty raw -echo\n"
                      "printf '\\033[?1049h\\033[H\\033[2JFAKE PROGRAM READY\\r\\n'\n"
+                     "printf 'LANG=%s\\r\\n' \"$LANG\"\n"
                      "while :; do\n"
                      "  k=$(dd bs=16 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n')\n"
                      "  [ -n \"$k\" ] || exit 0\n"
@@ -3156,8 +3157,20 @@ int main(int argc, char **argv)
              *      (the pretend programs above, still in PATH) ---- */
             {
                 int cols = 0, rows = 0, pid;
+                /* the Deck itself starts with no language set (init has none): the program
+                 * must still get a UTF-8 one, or btop stops with "No UTF-8 locale detected!" */
+                char *lang = getenv("LANG") ? strdup(getenv("LANG")) : NULL;
+                char *lc_all = getenv("LC_ALL") ? strdup(getenv("LC_ALL")) : NULL;
+                char *lc_ctype = getenv("LC_CTYPE") ? strdup(getenv("LC_CTYPE")) : NULL;
+                unsetenv("LANG"); unsetenv("LC_ALL"); unsetenv("LC_CTYPE");
                 check(app_runprog_open("fakeprog", "") == 1, "Program screen: opens a program");
                 WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
+                WAIT_FOR(runprog_shows("LANG=C.UTF-8"));
+                check(runprog_shows("LANG=C.UTF-8"),
+                      "Program screen: a program gets LANG=C.UTF-8 when the Deck has no language set");
+                if (lang) { setenv("LANG", lang, 1); free(lang); }
+                if (lc_all) { setenv("LC_ALL", lc_all, 1); free(lc_all); }
+                if (lc_ctype) { setenv("LC_CTYPE", lc_ctype, 1); free(lc_ctype); }
                 app_runprog_grid(&cols, &rows);
                 check(apps_focused() && apps_focused()->id == APP_RUNPROG && app_runprog_running() &&
                       runprog_shows("FAKE PROGRAM READY"),

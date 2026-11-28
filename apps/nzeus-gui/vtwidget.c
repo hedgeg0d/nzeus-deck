@@ -1185,6 +1185,12 @@ static void child_exec(char *const argv[], int pipes, int cols, int rows)
     } else {
         unsetenv("COLUMNS");
         unsetenv("LINES");
+        /* a real terminal draws UTF-8 (box lines, blocks: see draw_box). The Deck is
+         * started by init with no language set, and some programs refuse to run
+         * without a UTF-8 one (btop: "No UTF-8 locale detected!"). C.UTF-8 is built
+         * into Debian's C library, so it is always there. */
+        if (!getenv("LANG") && !getenv("LC_ALL") && !getenv("LC_CTYPE"))
+            setenv("LANG", "C.UTF-8", 1);
     }
     signal(SIGINT, SIG_DFL);
     signal(SIGQUIT, SIG_DFL);
