@@ -10,7 +10,8 @@
 #                 not free of side effects: it takes the lock, may set the clock, may
 #                 download Debian's list of programs, and may print STEP lists)
 #   install NAME  STEP lists|download|install, PROGRESS percent, DONE
-#   remove NAME   DONE
+#                 (a program, not a Python library, also gets a Home tile: home.txt)
+#   remove NAME   DONE (its Home tile goes too)
 #   repair        DONE
 #   any problem   one line "error <plain reason>", and exit status 1
 #
@@ -32,6 +33,7 @@ PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"      # (nzeus-clock, dpkg: after an
 D=${NZ_DECK_DIR:-/tmp/nzeus-data/nzeus}           # NZEUS Deck's own folder (/data, kept)
 APPDIR=$D/appstore
 INSTALLED=$APPDIR/installed.txt                   # one program name per line
+HOME_TILES=$APPDIR/home.txt                       # the Home pages' program tiles (the Deck reads it)
 LOG=$APPDIR/last.log                              # everything apt printed
 DRY=$APPDIR/dry-run.txt                           # the last dry run (what would be installed)
 SIZES=$APPDIR/sizes.txt                           # apt's size answer for the last plan
@@ -353,6 +355,30 @@ forget_installed() {
     mv -f "$INSTALLED.tmp" "$INSTALLED"
 }
 
+# is NAME a program (kind "prog" in the catalog), not a Python library?
+is_program() {
+    cut -f1,3 "$CATALOG" 2>/dev/null | grep -Fxq -- "$(printf "%s\tprog" "$1")"
+}
+
+# give program NAME a Home tile: add it to home.txt once (temp file + rename:
+# never half-written; a home.txt that can't be read is left alone)
+home_add() {
+    is_program "$1" || return 0
+    grep -Fxq -- "$1" "$HOME_TILES" 2>/dev/null && return 0
+    if ( if test -e "$HOME_TILES"; then cat "$HOME_TILES" || exit 1; fi; echo "$1" ) > "$HOME_TILES.tmp"; then
+        mv -f "$HOME_TILES.tmp" "$HOME_TILES"
+    else
+        rm -f "$HOME_TILES.tmp"
+    fi
+}
+
+# take the names listed in file $1 off home.txt
+home_forget() {
+    test -f "$HOME_TILES" || return 0
+    grep -Fxv -f "$1" "$HOME_TILES" > "$HOME_TILES.tmp"
+    if test $? -le 1; then mv -f "$HOME_TILES.tmp" "$HOME_TILES"; else rm -f "$HOME_TILES.tmp"; fi
+}
+
 # ---------------------------------------------------------------- commands
 
 case "$1" in
@@ -387,6 +413,7 @@ install)
     # (also when it is already there: that marks it as installed on purpose)
     run_apt install --no-remove "$2" || fail "$(reason)"
     record_installed "$2"
+    home_add "$2"
     nice -n 10 apt-get clean >> "$LOG" 2>&1 < /dev/null     # the .deb files are not needed any more
     say "DONE"
     ;;
@@ -414,6 +441,7 @@ remove)
     fi
     echo "$2" >> "$APPDIR/removing.txt"
     forget_installed "$APPDIR/removing.txt"
+    home_forget "$APPDIR/removing.txt"
     rm -f "$APPDIR/removing.txt" "$APPDIR/autoremoving.txt"
     say "DONE"
     ;;

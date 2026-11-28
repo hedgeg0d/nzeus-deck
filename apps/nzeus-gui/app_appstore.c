@@ -24,6 +24,7 @@
  * Deck restart, picks it up. */
 #include <errno.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -73,6 +74,7 @@ static struct {
     int prog;                            /* the program on the details page (catalog number) */
     char search[48];                     /* the last search ("" = none yet) */
     int broken;                          /* status said BROKEN */
+    int status_seen;                     /* 1 = the last status has answered (installs wait for it) */
     int kind;                            /* JOB_*: what is being checked / installed / removed */
     char name[96];                       /* ... and its name */
     int step, pct;                       /* the job's step (STEP_*) and that step's percent (-1 = none yet) */
@@ -252,7 +254,9 @@ static void start_job(int kind, const char *program)
 static void start_status(void)
 {
     bgjob_stop(&S.status_job);                       /* (an older one: its answer is old now) */
-    if (bgjob_start(&S.status_job, "sh " APPS_SH " status", STATUS_LOG) != 0) { /* no answer: the list stays as read */ }
+    S.status_seen = 0;
+    if (bgjob_start(&S.status_job, "sh " APPS_SH " status", STATUS_LOG) != 0)
+        S.status_seen = 1;                           /* no answer will come: the list stays as read */
 }
 
 /* the job has ended: what came of it */
@@ -262,13 +266,17 @@ static void finish_job(void)
     read_job_info();
     if (S.kind == JOB_NONE) S.state = ST_LIST;       /* not the store's own job: just look again */
     else if (!done || S.error[0]) {
-        if (!S.error[0]) set_error("It stopped without an answer. Details are in nzeus/appstore/job.log.");
+        if (!S.error[0]) set_error("It stopped without an answer. Details are in nzeus/appstore/last.log.");
         S.state = ST_ERROR;
     } else if (S.kind == JOB_INSTALL) {
+        /* (the helper has added its tile to home.txt already; read it again first,
+         *  then add it here too, in case an older helper didn't) */
+        as_home_load();
         as_home_add(S.name);                         /* its tile on the Home pages */
         home_refresh();
         S.state = ST_DONE;
     } else if (S.kind == JOB_REMOVE) {
+        as_home_load();
         as_home_remove(S.name);
         home_refresh();
         S.state = ST_DONE;
@@ -465,10 +473,12 @@ static void show(void)
     if (list) lv_obj_clear_flag(S.head_bar, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(S.head_bar, LV_OBJ_FLAG_HIDDEN);
     if (list) lv_obj_add_flag(S.msg, LV_OBJ_FLAG_HIDDEN); else lv_obj_clear_flag(S.msg, LV_OBJ_FLAG_HIDDEN);
     /* the spinner turns while it waits; the bar shows an install's percent */
+    /* (another program's job: job.log is an older job's, so no percent for it) */
+    int bar = S.state == ST_INSTALLING && S.kind != JOB_NONE && S.pct >= 0;
     int spin = S.state == ST_CHECKING || S.state == ST_REMOVING || S.state == ST_REPAIRING ||
-               (S.state == ST_INSTALLING && S.pct < 0);
+               (S.state == ST_INSTALLING && !bar);
     if (spin) lv_obj_clear_flag(S.spinner, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(S.spinner, LV_OBJ_FLAG_HIDDEN);
-    if (S.state == ST_INSTALLING && S.pct >= 0) {
+    if (bar) {
         lv_bar_set_value(S.bar, S.pct, LV_ANIM_OFF);
         lv_obj_clear_flag(S.bar, LV_OBJ_FLAG_HIDDEN);
     } else lv_obj_add_flag(S.bar, LV_OBJ_FLAG_HIDDEN);
@@ -547,6 +557,7 @@ static void to_list(void)
 static void status_done(void)
 {
     char *text = read_text(STATUS_LOG);
+    S.status_seen = 1;
     if (!text) return;
     if (S.status_job.exit_code == 0) {               /* (a failed status says nothing about what's installed) */
         as_set_installed_from_status(text);
@@ -562,11 +573,17 @@ static void status_done(void)
     show();
 }
 
+/* a question's answer counts only if the store still shows that program
+ * (it may have closed, or moved on to the repair screen, while it asked) */
+static int still_asking(void *ctx, int list_too)
+{
+    return S.timer && S.prog == (int)(intptr_t)ctx &&
+           (S.state == ST_DETAILS || (list_too && S.state == ST_LIST));
+}
+
 static void install_answer(int yes, void *ctx)
 {
-    (void)ctx;
-    if (!S.timer || !yes) return;                    /* (closed meanwhile, or no) */
-    start_job(JOB_INSTALL, S.name);
+    if (yes && still_asking(ctx, 0)) start_job(JOB_INSTALL, S.name);
 }
 
 static void plan_done(void)
@@ -606,7 +623,7 @@ static void plan_done(void)
         snprintf(q, sizeof q, "Install %s?\nIt downloads %s and uses %s of the card. Keep the charger in.", S.name, a, b);
     S.state = ST_DETAILS;
     show();
-    nz_confirm(q, install_answer, NULL);
+    nz_confirm(q, install_answer, (void *)(intptr_t)S.prog);
 }
 
 /* A = Install: first what it needs (plan), then the question */
@@ -629,23 +646,30 @@ static void start_plan(void)
 
 static void battery_answer(int yes, void *ctx)
 {
-    (void)ctx;
-    if (S.timer && yes) start_plan();
+    if (yes && still_asking(ctx, 0)) start_plan();
+}
+
+/* the first status answer (is an install half-done?) must come before any
+ * install or remove starts; 1 = it has come */
+static int status_known(void)
+{
+    if (!S.status_seen) ui_toast("One moment: checking what is installed");
+    return S.status_seen;
 }
 
 static void ask_install(void)
 {
     int pct = hw_battery_percent();
+    if (!status_known()) return;
     if (pct >= 0 && pct < LOW_BATTERY && !hw_battery_charging())
-        nz_confirm("Battery is low. Plug in the charger before installing.\nInstall anyway?", battery_answer, NULL);
+        nz_confirm("Battery is low. Plug in the charger before installing.\nInstall anyway?", battery_answer, (void *)(intptr_t)S.prog);
     else start_plan();
 }
 
 static void remove_answer(int yes, void *ctx)
 {
-    (void)ctx;
     const AsEntry *e = as_get(S.prog);
-    if (S.timer && yes && e) start_job(JOB_REMOVE, e->name);
+    if (yes && e && still_asking(ctx, 1)) start_job(JOB_REMOVE, e->name);
 }
 
 /* Y: remove, only what the store installed (it asks first) */
@@ -655,8 +679,9 @@ static void ask_remove(void)
     static char q[160];
     if (!e) return;
     if (!e->installed) { ui_toast("Only programs installed by the App Store can be removed"); return; }
+    if (!status_known()) return;
     snprintf(q, sizeof q, "Remove %s?\nIts Home screen tile goes too.", e->name);
-    nz_confirm(q, remove_answer, NULL);
+    nz_confirm(q, remove_answer, (void *)(intptr_t)S.prog);
 }
 
 /* A on an installed program: open it (a Python library: the Python app) */
@@ -688,21 +713,32 @@ static void search_answer(const char *text, void *ctx)
 
 /* ---------------------------------------------------------------- the app */
 
+/* has the plan said "STEP lists" (Debian's list first, about a minute)? */
+static int plan_says_lists(void)
+{
+    char line[64];
+    int found = 0;
+    FILE *f = fopen(PLAN_LOG, "r");
+    if (!f) return 0;
+    while (!found && fgets(line, sizeof line, f)) found = !strncmp(line, "STEP lists", 10);
+    fclose(f);
+    return found;
+}
+
 static void tick(lv_timer_t *t)
 {
     (void)t;
     if (bgjob_running(&S.status_job) && bgjob_poll(&S.status_job) == 0) status_done();
     if (S.state == ST_CHECKING) {
         if (bgjob_poll(&S.plan_job) == 0) plan_done();
-        else if (S.step != STEP_LISTS) {             /* "STEP lists": Debian's list first (about a minute) */
-            char *text = read_text(PLAN_LOG);
-            if (text && has_line(text, "STEP lists")) { S.step = STEP_LISTS; show(); }
-            free(text);
-        }
+        else if (S.step != STEP_LISTS && plan_says_lists()) { S.step = STEP_LISTS; show(); }
     }
     if (is_working(S.state)) {
-        if (job_running()) { read_job_log(); show(); }
-        else { finish_job(); show(); }
+        if (job_running()) {                         /* redraw only when something changed */
+            int step = S.step, pct = S.pct;
+            read_job_log();
+            if (step != S.step || pct != S.pct) show();
+        } else { finish_job(); show(); }
     }
 }
 
@@ -882,6 +918,7 @@ static void destroy(NzApp *a)
 
 /* for tests */
 int app_appstore_state(void) { return S.state; }
+int app_appstore_bar(void) { return S.bar && !lv_obj_has_flag(S.bar, LV_OBJ_FLAG_HIDDEN) ? lv_bar_get_value(S.bar) : -1; }
 int app_appstore_category(void) { return S.cat; }
 int app_appstore_rows(void) { return S.right ? nzlist_count(S.right) : 0; }
 const char *app_appstore_title(void)

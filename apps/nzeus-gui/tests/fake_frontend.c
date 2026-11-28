@@ -2649,7 +2649,7 @@ int main(int argc, char **argv)
          * BROKEN), plan_error / install_error (the error line to print), hold (the
          * install waits half-way while it is there) */
         {
-            int app_appstore_state(void), app_appstore_category(void), app_appstore_rows(void);
+            int app_appstore_state(void), app_appstore_category(void), app_appstore_rows(void), app_appstore_bar(void);
             const char *app_appstore_title(void), *app_appstore_text(void), *app_appstore_row(int i);
             enum { S_LIST, S_DETAILS, S_CHECKING, S_INSTALLING, S_REMOVING, S_DONE, S_ERROR, S_BROKEN,
                    S_REPAIRING, S_NO_CATALOG };
@@ -2663,12 +2663,13 @@ int main(int argc, char **argv)
                 fputs("D=/tmp/fake_apps; I=/tmp/fake_sdcard/nzeus/appstore/installed.txt\n"
                       "echo \"$*\" >> $D/calls\n"
                       "case \"$1\" in\n"
-                      "status) [ -e $D/broken ] && echo BROKEN\n"
+                      "status) [ -e $D/slow_status ] && sleep 1.5; [ -e $D/broken ] && echo BROKEN\n"
                       "  [ -f $I ] && while read -r n; do echo \"INSTALLED $n\"; done < $I ;;\n"
                       "plan) sleep 0.2; [ -e $D/plan_error ] && { echo \"error $(cat $D/plan_error)\"; exit 1; }\n"
                       "  echo 'STEP lists'; sleep 0.2; echo 'DOWNLOAD 2150'; echo 'SPACE 5300'; echo 'EXTRA 1' ;;\n"
                       "install) echo 'STEP download'; echo 'PROGRESS 0'; sleep 0.2; echo 'PROGRESS 50'\n"
                       "  [ -e $D/install_error ] && { echo \"error $(cat $D/install_error)\"; exit 1; }\n"
+                      "  [ -e $D/install_silent ] && exit 1\n"
                       "  k=0; while [ -e $D/hold ] && [ $k -lt 300 ]; do sleep 0.1; k=$((k+1)); done\n"
                       "  echo 'PROGRESS 100'; echo 'STEP install'; echo 'PROGRESS 40'; sleep 0.2; echo 'PROGRESS 100'\n"
                       "  mkdir -p ${I%/*}; echo \"$2\" >> $I; echo DONE ;;\n"
@@ -2833,7 +2834,19 @@ int main(int argc, char **argv)
                 if (app_appstore_state() != S_ERROR || !strstr(app_appstore_text(), "Debian's server did not answer")) all = 0;
                 tap(14); frames(2);
                 unlink("/tmp/fake_apps/install_error");
+                frames(30);                                   /* (installs wait for the status after a job) */
                 check(all && app_appstore_state() == S_LIST, "App Store: every helper error shows its plain message (capital first letter)");
+                /* the helper stops with no answer at all: where apt's details are */
+                file_put("/tmp/fake_apps/install_silent", "");
+                tap(13); frames(2); tap(13); frames(2);
+                WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+                tap(13); frames(2);
+                WAIT_FOR(app_appstore_state() != S_INSTALLING);
+                check(app_appstore_state() == S_ERROR && strstr(app_appstore_text(), "nzeus/appstore/last.log") &&
+                      !strstr(app_appstore_text(), "job.log"),
+                      "App Store: an install that stops with no answer points at nzeus/appstore/last.log (apt's details)");
+                tap(14); frames(2);
+                unlink("/tmp/fake_apps/install_silent");
                 tap(7); tap(3); frames(2);                    /* LEFT: the categories, DOWN: Tools */
                 check(app_appstore_category() == AS_CAT_TOOLS && app_appstore_rows() == 5, "App Store: ... and the store stays usable");
             }
@@ -2852,7 +2865,40 @@ int main(int argc, char **argv)
             check(app_appstore_state() == S_LIST && file_contains("/tmp/fake_apps/calls", "repair"),
                   "App Store: A runs nzeus-apps.sh repair, then the list");
             tap(14); frames(3);
-            /* BROKEN while another job holds the lock: no Repair, wait for that job */
+            /* status is slow and says BROKEN: no install can start before it answers */
+            file_put("/tmp/fake_apps/broken", "");
+            file_put("/tmp/fake_apps/slow_status", "");
+            if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+            ui_open_app(APP_APPSTORE); frames(3);
+            tap(5); tap(13); frames(2);                       /* RIGHT, A: htop's details */
+            tap(13); frames(2);                               /* A: install? not yet */
+            check(app_appstore_state() == S_DETAILS && !nzui_active() && !file_contains("/tmp/fake_apps/calls", "plan") &&
+                  !strcmp(ui_toast_text(), "One moment: checking what is installed"),
+                  "App Store: A = Install waits for the first status answer (an install may be half-done)");
+            WAIT_FOR(app_appstore_state() == S_BROKEN);
+            check(app_appstore_state() == S_BROKEN, "App Store: ... which then shows the repair screen");
+            unlink("/tmp/fake_apps/slow_status");
+            tap(13); frames(2);                               /* A: repair */
+            WAIT_FOR(app_appstore_state() == S_LIST);
+            frames(40);                                       /* (status again after the repair) */
+            /* the install question is open when the store moves on (here: closed, opened
+             * again, now on the repair screen): its "yes" must not start an install */
+            tap(5); tap(13); frames(2); tap(13); frames(2);   /* RIGHT, A: details, A: install */
+            WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+            int asked = nzui_active() && popup_label(lv_layer_top(), "Install htop?", 8) != NULL;
+            apps_close(apps_get(APP_APPSTORE)); frames(2);
+            file_put("/tmp/fake_apps/broken", "");
+            ui_open_app(APP_APPSTORE); frames(3);
+            WAIT_FOR(app_appstore_state() == S_BROKEN);
+            tap(13); frames(5);                               /* A: "yes" to the old question */
+            check(asked && app_appstore_state() == S_BROKEN && !file_contains("/tmp/fake_apps/calls", "install htop"),
+                  "App Store: a question's yes is ignored once the store has moved on (no install under the repair screen)");
+            tap(13); frames(2);                               /* A: repair */
+            WAIT_FOR(app_appstore_state() == S_LIST);
+            tap(14); frames(3);
+            /* BROKEN while another job holds the lock: no Repair, wait for that job
+             * (job.log is still the last job's, at 100 %: no bar for this one) */
+            file_put(NZ_DIR "/appstore/job.log", "STEP install\nPROGRESS 100\nDONE\n");
             file_put("/tmp/fake_apps/broken", "");
             mkdir("/tmp/fake_apps/lock", 0755);
             {
@@ -2864,6 +2910,8 @@ int main(int argc, char **argv)
             for (int i = 0; i < 30; i++) frames(2);
             check(app_appstore_state() == S_INSTALLING && strstr(app_appstore_text(), "Please wait"),
                   "App Store: while another install holds the lock, it waits for it (no Repair offered)");
+            check(app_appstore_bar() == -1, "App Store: ... with no progress bar (the old job.log's 100 % is not this job's)");
+            save("core_appstore_5b_waiting");
             unlink("/tmp/fake_apps/lock/pid");
             rmdir("/tmp/fake_apps/lock");
             WAIT_FOR(app_appstore_state() == S_BROKEN);

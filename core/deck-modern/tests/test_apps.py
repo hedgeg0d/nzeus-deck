@@ -470,6 +470,55 @@ class Apps(unittest.TestCase):
         self.assertEqual(self.installed(), [])
         self.assertFalse((self.root / "apps.lock").exists())
 
+    # ---- Home tiles (home.txt, read by the Deck's Home pages)
+    def home(self):
+        path = self.appdir / "home.txt"
+        return path.read_text() if path.exists() else None
+
+    def test_install_gives_a_program_one_home_tile(self):
+        (self.appdir / "home.txt").write_text("ninvaders\n", newline="\n")
+        self.assertEqual(self.run_apps("install", "nethack-console").returncode, 0)
+        self.assertEqual(self.home(), "ninvaders\nnethack-console\n")
+        self.assertEqual(self.run_apps("install", "nethack-console").returncode, 0)   # again: still once
+        self.assertEqual(self.home(), "ninvaders\nnethack-console\n")
+        self.assertFalse((self.appdir / "home.txt.tmp").exists())
+
+    def test_install_makes_home_txt_when_there_is_none(self):
+        self.assertEqual(self.run_apps("install", "ninvaders").returncode, 0)
+        self.assertEqual(self.home(), "ninvaders\n")
+
+    def test_a_python_library_gets_no_home_tile(self):
+        result = self.run_apps("install", "python3-serial")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.installed(), ["python3-serial"])
+        self.assertIsNone(self.home())
+
+    def test_failed_install_leaves_home_txt_alone(self):
+        (self.appdir / "home.txt").write_text("ninvaders\n", newline="\n")
+        self.say_fake("real.rc", "100")
+        self.assertEqual(self.run_apps("install", "nethack-console").returncode, 1)
+        self.assertEqual(self.home(), "ninvaders\n")
+
+    def test_remove_takes_the_home_tile_away(self):
+        self.set_installed("ninvaders", "nethack-console")
+        (self.appdir / "home.txt").write_text("ninvaders\nnethack-console\n", newline="\n")
+        self.say_fake("dry-remove.txt", "Remv nethack-console [3.6]\n")
+        result = self.run_apps("remove", "nethack-console")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.home(), "ninvaders\n")
+        # the last one: an empty home.txt, not a missing or half one
+        self.say_fake("dry-remove.txt", "Remv ninvaders [0.1]\n")
+        self.assertEqual(self.run_apps("remove", "ninvaders").returncode, 0)
+        self.assertEqual(self.home(), "")
+
+    def test_failed_remove_leaves_home_txt_alone(self):
+        self.set_installed("nethack-console")
+        (self.appdir / "home.txt").write_text("nethack-console\n", newline="\n")
+        self.say_fake("dry-remove.txt", "Remv nethack-console [3.6]\n")
+        self.say_fake("real.rc", "100")
+        self.assertEqual(self.run_apps("remove", "nethack-console").returncode, 1)
+        self.assertEqual(self.home(), "nethack-console\n")
+
     def test_zram_started_when_missing(self):
         (self.root / "swaps").write_text("Filename Type Size Used Priority\n")
         zram = self.root / "zram-service"
