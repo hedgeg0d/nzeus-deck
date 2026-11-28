@@ -87,6 +87,9 @@ store on a phone. Open it from **Home page 2** (it is the first tile there). Pic
 category, pick a program, press **A**, confirm the question, and when it is done press **A** again to open it.
 You never need to type a Linux command.
 
+- **When it arrives:** the App Store comes in the release after at least 10 of its
+  programs have been tried on a real console. Until then it is only in test images
+  (the image build refuses a release list with fewer than 10 Tested programs).
 - **Tested or Should run:** every program so far is marked **Should run**: it
   passed an automatic check on a PC copy of the system, but nobody has tried it on a
   console yet, so a few may not behave well on a small screen. A **Tested** shelf
@@ -102,8 +105,10 @@ You never need to type a Linux command.
 - **Each program (not Python libraries) gets a tile** on Home page 2 (and 3, and so on). You can hide a
   tile from the store's details page.
 - **Removing:** only programs you installed from the App Store can be removed,
-  and only by the App Store (details page, **Y = Remove**). NZEUS Deck itself can't
-  be removed there.
+  and only by the App Store (details page, **Y = Remove**). It asks first and names
+  anything else that would go with it. NZEUS Deck itself and the programs that come
+  with it can't be removed there. A program you remove some other way (apt in the
+  Terminal) also loses its tile the next time the store opens.
 - **A fresh `install.bat` removes them.** The programs live in the system
   image, which `install.bat` replaces. The store still works afterwards and shows
   them as not installed; install them again if you want them.

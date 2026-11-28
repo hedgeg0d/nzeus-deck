@@ -324,14 +324,14 @@ class Helpers(unittest.TestCase):
         finally:
             publisher.MODERN_BIN, publisher.DECK_MODERN = saved
 
-    def publish(self, emoji=False, emoji_dir=None, helpers=HELPERS):
+    def publish(self, emoji=False, emoji_dir=None, helpers=HELPERS, appstore=False):
         """Run the real publisher (fixture binary + key) into the fixture server."""
         saved = publisher.MODERN_BIN, publisher.DECK_MODERN, publisher.EMOJI_DIR
         publisher.MODERN_BIN, publisher.DECK_MODERN = str(self.binary), str(helpers)
         publisher.EMOJI_DIR = str(emoji_dir) if emoji_dir else None
         try:
             shutil.rmtree(self.server, ignore_errors=True)   # (gone after a refused publish)
-            publisher.build_modern(str(self.server), "fixture", KEY, emoji)
+            publisher.build_modern(str(self.server), "fixture", KEY, emoji, appstore)
         finally:
             publisher.MODERN_BIN, publisher.DECK_MODERN, publisher.EMOJI_DIR = saved
         lines = (self.server / "manifest.txt").read_text().splitlines()
@@ -359,15 +359,18 @@ class Helpers(unittest.TestCase):
         self.assertGreaterEqual(len(examples), 7)
         self.assertEqual(sorted(p[len("python-examples/"):] for p in listed if p.startswith("python-examples/")), examples)
         self.assertFalse([p for p in listed if p.startswith("emoji/")])
-        catalog = 1 if (HELPERS / "appstore/catalog.tsv").is_file() else 0
-        self.assertEqual(len(listed), 1 + len(names) + 1 + len(examples) + catalog)
+        # the App Store's list only with --appstore: an older updater on the console
+        # does not know it and would refuse the whole update
+        self.assertNotIn("appstore/catalog.tsv", listed)
+        self.assertEqual(len(listed), 1 + len(names) + 1 + len(examples))
 
     def test_publisher_adds_the_app_store_catalog(self):
         helper_copy = self.root / "helpers"
         shutil.copytree(HELPERS, helper_copy, ignore=shutil.ignore_patterns("build"))
         (helper_copy / "appstore").mkdir(exist_ok=True)
         (helper_copy / "appstore/catalog.tsv").write_bytes(CATALOG_ROW)
-        listed = self.publish(helpers=helper_copy)
+        self.assertNotIn("appstore/catalog.tsv", self.publish(helpers=helper_copy))
+        listed = self.publish(helpers=helper_copy, appstore=True)
         self.assertEqual(listed["appstore/catalog.tsv"], hashlib.sha256(CATALOG_ROW).hexdigest())
         result = self.run_update("install")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -387,7 +390,11 @@ class Helpers(unittest.TestCase):
             with self.subTest(case=case):
                 (helper_copy / "appstore/catalog.tsv").write_bytes(data)
                 with self.assertRaises(SystemExit):
-                    self.publish(helpers=helper_copy)
+                    self.publish(helpers=helper_copy, appstore=True)
+        # --appstore with no list made yet: refused, not a silent update without it
+        (helper_copy / "appstore/catalog.tsv").unlink()
+        with self.assertRaises(SystemExit):
+            self.publish(helpers=helper_copy, appstore=True)
 
     def test_publisher_emoji_only_when_asked_and_only_when_made(self):
         pack = self.fake_emoji_pack()

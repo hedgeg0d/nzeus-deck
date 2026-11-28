@@ -274,11 +274,12 @@ Commands, and the lines it prints for the app to read:
 
 | Command | Does | Prints |
 |---|---|---|
-| `status` | which catalog programs are installed; is apt in a broken state | `INSTALLED name`..., `BROKEN` if `dpkg --audit` finds an interrupted install |
+| `status` | which catalog programs are installed; is apt in a broken state; when no job runs, forgets programs removed some other way (Terminal) | `INSTALLED name`..., `BROKEN` if `dpkg --audit` finds an interrupted install or dpkg left journal files in `/var/lib/dpkg/updates` |
 | `plan NAME` | checks, then `apt-get -s install` (a dry run) | `DOWNLOAD kb`, `SPACE kb`, `EXTRA n` (packages pulled in), or `error <plain reason>` |
 | `install NAME` | the real install | `STEP lists/download/install`, `PROGRESS percent`, `DONE` or `error <reason>` |
+| `plan-remove NAME` | the remove dry run only (for the question) | `EXTRA n`, `ALSO name ...` (what else would go), or `error <reason>` |
 | `remove NAME` | `apt-get remove` then `apt-get autoremove` | `DONE` or `error <reason>` |
-| `repair` | `dpkg --configure -a` then `apt-get -f install` | `DONE` or `error <reason>` |
+| `repair` | `dpkg --configure -a`, a dry run of `apt-get -f install` (refused if it would remove an image package), then the real one | `DONE` or `error <reason>` |
 
 Safety rules:
 
@@ -309,9 +310,11 @@ Safety rules:
   compressed (`.lz4`) by itself. Measured: about 1 minute, and about 52 MB on the
   card (18 MB of lists plus a 34 MB package cache). The screen says "Getting
   Debian's list of programs. First time only, about a minute."
-- **Checking takes time:** working out what an install needs (the `plan` step)
-  takes 15 to 20 seconds on the console, so the screen shows "Checking..." with a
-  spinner during that time.
+- **Checking takes time:** working out what an install needs (the `plan` step: a
+  dry run of 15 to 20 seconds on the console, then apt's size question, about as
+  long) takes about 40 seconds, so the screen shows "Checking..." with a spinner
+  during that time. The install that follows reuses the plan's sizes and only
+  repeats the dry run (the safety checks).
 - **RAM:** the helper makes sure zram swap is on (the existing `nzeus-zram`
   service) before running apt, and runs apt at low priority (`nice`), so the
   Deck stays responsive.
@@ -479,6 +482,8 @@ screen needs a different design.
 Release order (design call): the store can be built and PC-tested with
 fixtures before any programs are tested, but **it is not released with fewer than
 10 Tested programs**. An empty Tested shelf is hidden rather than shown empty.
+`apply-overlay.sh` enforces this: it refuses a list with fewer than 10 `T` rows
+unless `NZ_APPSTORE_UNTESTED=1` is set (a test image).
 
 - The list builder with all filters and the emulator test.
 - `catalog.tsv` in the system image and as an Update app kind.

@@ -89,7 +89,7 @@ remaining work.
 `nzeus-modern`, `deck-bin/NAME` (mode 755), `python-examples/NAME.py` and
 `emoji/NAME` (mode 644; emoji only when published with `--emoji`, about 1400
 small files, so a check takes longer then) and `appstore/catalog.tsv` (mode 644, the
-App Store's list; left out if it was not made). It verifies downloads before
+App Store's list; only when published with `--appstore`). It verifies downloads before
 replacing managed files, keeps originals, and marks the transaction pending.
 It restarts the Deck application, not the kernel. A failed rollback retains
 its pending marker and backups for recovery.
@@ -102,6 +102,20 @@ persistent pending marker: there is no automatic power-loss recovery service
 yet. Hardware update/restart validation is still required.
 Do not deploy by replacing the whole Linux area on the existing card:
 that would erase `/data`.
+
+**Bringing the App Store to a console that is already in use** takes two updates,
+in this order:
+
+1. A normal update: `python tools/publish_update.py --notes "..."`. It brings the
+   new `nzeus-update.sh`, the App Store's helper and the Deck with the App Store.
+   The store says its program list is missing until step 2.
+2. Then the list: `python tools/publish_update.py --appstore --notes "App Store list"`.
+
+Never start with `--appstore`: the console's older `nzeus-update.sh` doesn't know
+the `appstore/catalog.tsv` kind of file and refuses the whole update. Such a
+console also has no `image-packages.txt` (the system packages the store may never
+remove); the helper writes it once from dpkg's own list before the first install
+from the store.
 
 ## PC validation
 

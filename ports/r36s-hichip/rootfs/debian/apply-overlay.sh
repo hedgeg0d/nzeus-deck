@@ -36,7 +36,8 @@
 # Environment: NZ_MODERN_BIN (default apps/frontend-modern/mips/nzeus-modern, else
 # the cloud test build nzeus-modern-cloud with a warning), NZ_AUTHORIZED_KEYS,
 # NZ_EMOJI_DIR (default core/deck-modern/build/emoji, made by tools/make_emoji.py),
-# NZ_CATALOG (default core/deck-modern/appstore/catalog.tsv).
+# NZ_CATALOG (default core/deck-modern/appstore/catalog.tsv), NZ_APPSTORE_UNTESTED=1
+# (a test image: the App Store list may have fewer than 10 Tested programs).
 # POSIX sh (dash). Exit 1 on any problem.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -50,6 +51,20 @@ die() { echo "apply-overlay: $*" >&2; exit 1; }
 case "$FLAVOUR" in debian|buildroot) ;; *) die "flavour must be debian or buildroot" ;; esac
 test -d "$ROOT" || die "$ROOT is not a folder"
 case "$(cd "$ROOT" && pwd)" in /) die "refusing to write into / of this PC" ;; esac
+
+# The App Store's list (Debian only), checked before anything is written. The
+# release rule (design, section 8): no release until at least 10 programs have
+# been tried on a real console (label T in the list). A test image says so.
+if test "$FLAVOUR" = debian; then
+    CAT=${NZ_CATALOG:-$REPO/core/deck-modern/appstore/catalog.tsv}
+    test -f "$CAT" || die "no App Store list $CAT (make it with tools/appstore/build_catalog.py)"
+    head -n 1 "$CAT" | grep -q '^#nzeus-appstore 1 ' || die "$CAT is not an App Store list (wrong first line)"
+    tested=$(awk -F '\t' 'NR > 1 && $4 == "T" { n++ } END { print n + 0 }' "$CAT")
+    if test "$tested" -lt 10 && test "${NZ_APPSTORE_UNTESTED:-0}" != 1; then
+        die "the App Store list has $tested Tested programs; a release needs at least 10 (try them on a console, add them to tools/appstore/tested.txt, rebuild the list). For a test image, set NZ_APPSTORE_UNTESTED=1"
+    fi
+    test "$tested" -ge 10 || echo "apply-overlay: WARNING: test image: the App Store list has only $tested Tested programs (NZ_APPSTORE_UNTESTED=1)"
+fi
 
 # put SRC DEST MODE: copy one file, refusing Windows line ends in text files
 put() {
@@ -217,10 +232,7 @@ fi
 # already in this image (bare names, one per line): nzeus-apps.sh never
 # removes those.
 if test "$FLAVOUR" = debian; then
-    CAT=${NZ_CATALOG:-$DMDIR/appstore/catalog.tsv}
-    test -f "$CAT" || die "no App Store list $CAT (make it with tools/appstore/build_catalog.py)"
-    head -n 1 "$CAT" | grep -q '^#nzeus-appstore 1 ' || die "$CAT is not an App Store list (wrong first line)"
-    AS=$ROOT/usr/local/lib/nzeus/appstore
+    AS=$ROOT/usr/local/lib/nzeus/appstore      # (CAT was checked at the start)
     put "$CAT" "$AS/catalog.tsv" 644
     ST=$ROOT/var/lib/dpkg/status
     test -s "$ST" || die "no Debian package list $ST (the packages must be installed first)"

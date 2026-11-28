@@ -329,9 +329,16 @@ printf '2764\n1f600\n' > "$EMO/index.txt"; echo 'Twemoji CC-BY 4.0 (test)' > "$E
 CATF=$REPO/apps/nzeus-gui/tests/appstore_catalog.tsv
 mkdir -p "$R/var/lib/dpkg"
 printf 'Package: bash\nStatus: install ok installed\nVersion: 5.2\n\nPackage: nano\nStatus: deinstall ok config-files\n\nPackage: libc6\nStatus: hold ok installed\n\nPackage: python3\nStatus: install ok installed\n' > "$R/var/lib/dpkg/status"
+# (the small list has 3 Tested programs: a release needs 10, so first refused,
+# then built as a test image with NZ_APPSTORE_UNTESTED=1)
 out=$(NZ_AUTHORIZED_KEYS=$T/test.pub NZ_EMOJI_DIR=$EMO NZ_CATALOG=$CATF sh "$HERE/apply-overlay.sh" "$R" debian 2>&1); rc=$?
+echo "$out" > "$T/overlay-release.out"
+ok "apply-overlay: an App Store list with 3 Tested programs -> refused for a release, says NZ_APPSTORE_UNTESTED=1"     "test $rc != 0 && grep -q 'a release needs at least 10' '$T/overlay-release.out' && grep -q 'NZ_APPSTORE_UNTESTED=1' '$T/overlay-release.out'"
+out=$(NZ_AUTHORIZED_KEYS=$T/test.pub NZ_EMOJI_DIR=$EMO NZ_CATALOG=$CATF NZ_APPSTORE_UNTESTED=1 sh "$HERE/apply-overlay.sh" "$R" debian 2>&1); rc=$?
 echo "$out" | sed 's/^/    /'
 ok "apply-overlay debian: rc 0" "test $rc = 0"
+echo "$out" > "$T/overlay-test.out"
+ok "apply-overlay: a test image says it is one" "grep -q 'WARNING: test image' '$T/overlay-test.out'"
 DB=$R/usr/local/lib/nzeus/deck-bin
 while read -r helper; do
     ok "Deck helper $helper: installed with mode 755" "test -f '$DB/$helper' && test \$(stat -c %a '$DB/$helper') = 755"

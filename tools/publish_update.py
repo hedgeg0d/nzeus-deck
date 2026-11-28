@@ -10,6 +10,11 @@ core/deck-modern/nzeus-update.sh, Tools > Update in the Deck):
     python tools/publish_update.py --build-only [--out DIR]  just build (tests)
     python tools/publish_update.py --emoji ...               also ship the emoji pictures
                                                              (tools/make_emoji.py first)
+    python tools/publish_update.py --appstore ...            also ship the App Store's list
+                                                             (ONLY to consoles that already
+                                                             took an update with this
+                                                             updater: an older nzeus-update.sh
+                                                             refuses the whole update)
 --modern is still accepted (it was needed while a second, older system existed;
 now it changes nothing).
 
@@ -26,7 +31,7 @@ refuses anything else):
     python-examples/NAME.py  core/deck-modern/python-examples/*.py
     emoji/NAME               core/deck-modern/build/emoji/ (only with --emoji)
     appstore/catalog.tsv     core/deck-modern/appstore/catalog.tsv (the App Store's
-                             list, tools/appstore/build_catalog.py; left out if not made)
+                             list, tools/appstore/build_catalog.py; only with --appstore)
 The same files the system image gets (ports/r36s-hichip/rootfs/debian/apply-overlay.sh).
 """
 import argparse, datetime, functools, hashlib, hmac, http.server, os, secrets, shutil, socket, subprocess, sys
@@ -89,7 +94,7 @@ def catalog_problem(path):
     return ""
 
 
-def deck_files(emoji=False):
+def deck_files(emoji=False, appstore=False):
     """[(path in the list, file on this PC)] - exits on anything missing or wrong."""
     if not os.path.isfile(MODERN_BIN):
         sys.exit(f"{MODERN_BIN} is missing: run  bash build_nzeus_modern.sh  first")
@@ -131,16 +136,18 @@ def deck_files(emoji=False):
         if not plain_name(name):
             sys.exit(f"invalid Python example name: {name}")
         files.append(("python-examples/" + name, os.path.join(pyex, name)))
-    # the App Store's list of programs (made by tools/appstore/build_catalog.py);
-    # without it the update leaves the console's own list as it is
-    catalog = os.path.join(DECK_MODERN, "appstore", "catalog.tsv")
-    if os.path.isfile(catalog):
+    # the App Store's list of programs (made by tools/appstore/build_catalog.py):
+    # only when asked for. A console whose nzeus-update.sh is older than the App
+    # Store does not know this kind of file and refuses the WHOLE update, so it
+    # first needs one normal update (which brings the new updater).
+    if appstore:
+        catalog = os.path.join(DECK_MODERN, "appstore", "catalog.tsv")
+        if not os.path.isfile(catalog):
+            sys.exit(f"no App Store list {catalog}: run  tools/appstore/build_catalog.py  first")
         problem = catalog_problem(catalog)
         if problem:
             sys.exit(f"{catalog}: {problem} - not published")
         files.append(("appstore/catalog.tsv", catalog))
-    else:
-        print(f"note: no App Store list ({catalog}): the console keeps the one it has")
     # the emoji pictures (about 1400 small files): only when asked for
     if emoji:
         em = EMOJI_DIR or os.path.join(DECK_MODERN, "build", "emoji")
@@ -152,9 +159,9 @@ def deck_files(emoji=False):
     return files
 
 
-def build_modern(out, notes, key, emoji=False):
+def build_modern(out, notes, key, emoji=False, appstore=False):
     """manifest (system modern) + files/<sha256> for NZEUS Deck on the SD Debian."""
-    files = deck_files(emoji)
+    files = deck_files(emoji, appstore)
     if os.path.exists(out):
         shutil.rmtree(out)
     os.makedirs(os.path.join(out, "files"))
@@ -224,6 +231,8 @@ def main():
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--modern", action="store_true", help="accepted for old commands; changes nothing")
     ap.add_argument("--emoji", action="store_true", help="also ship the emoji pictures (tools/make_emoji.py)")
+    ap.add_argument("--appstore", action="store_true",
+                    help="also ship the App Store's list (only after a normal update has brought the new updater)")
     ap.add_argument("--setup-modern", metavar="USER@HOST", help="once: key + address to the SD Debian over SSH")
     ap.add_argument("--ssh-key", help="private key file for --setup-modern")
     a = ap.parse_args()
@@ -231,7 +240,7 @@ def main():
     if a.setup_modern:
         setup_modern(a.setup_modern, a.ssh_key, key_hex)
         return
-    build_modern(a.out, a.notes, key, a.emoji)
+    build_modern(a.out, a.notes, key, a.emoji, a.appstore)
     if not a.build_only:
         serve(a.out)
 

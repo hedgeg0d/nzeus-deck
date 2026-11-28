@@ -9,7 +9,9 @@ with internet, and a PC for the logs (`collect-logs.bat`). Do the steps in order
 Use a card you don't mind wiping for steps 8 and 9.
 
 1. **Start fresh.** Put a new Deck on the card (`install-new-card.bat`). Switch the
-   console on and wait for Home.
+   console on and wait for Home. (Until 10 programs are marked Tested, a release
+   image is refused. Build the image for this test with `NZ_APPSTORE_UNTESTED=1`,
+   for example `NZ_APPSTORE_UNTESTED=1 bash ports/r36s-hichip/rootfs/debian/build-debian.sh ...`.)
 2. **Connect Wi-Fi.** Open **Wi-Fi** and join your network. A fresh card may show
    the date as 1970. That is expected: the App Store sets the clock on the first
    install (step 3).
@@ -27,11 +29,14 @@ Use a card you don't mind wiping for steps 8 and 9.
    Open it from there.
 6. **Try the starter programs.** The **Tested** shelf only appears once programs
    are marked as tried in `tools/appstore/tested.txt`, so until then pick the
-   starter programs yourself (for example 2048, htop, mc,
-   nInvaders, python3-serial). Install and open at least 10. For each one write: installs yes/no, opens yes/no,
-   buttons work yes/no.
-7. **Remove one.** Open an installed program > **Y = Remove**. Its tile must
-   leave Home. Check the store now shows it as not installed.
+   starter programs yourself (for example 2048, btop, mc, nInvaders, tmux).
+   Install and open at least 10. For each one write: installs yes/no, opens
+   yes/no, buttons work yes/no. Also install one Python library (for example
+   python3-serial). A library is not opened on its own: open the **Python** app
+   and type `import serial`. Write whether the import works.
+7. **Remove one.** Open an installed program > **Y = Remove**. The question must
+   say what else goes with it, if anything. Its tile must leave Home. Check the
+   store now shows it as not installed.
 8. **Pull the Wi-Fi dongle during a download.** Start installing a bigger program
    (for example git or vim). When the progress bar moves, unplug the dongle. You
    must get a plain message, not a frozen screen. Plug it back in and install
