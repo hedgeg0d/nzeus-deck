@@ -11,11 +11,13 @@
 #include "home.h"
 #include "theme.h"
 
-#define MAX_ITEMS  16
+#define MAX_ITEMS  32
+#define SCREEN_H   480
 
 enum { NONE, MENU, PROMPT, CONFIRM };
 static int kind = NONE;
 static lv_obj_t *backdrop, *box, *rows[MAX_ITEMS], *ta, *kb;
+static lv_obj_t *menu_list;              /* a long menu's rows, in a part that scrolls (NULL = none) */
 static int row_count, selected;
 static void *cb_ctx;
 static nz_menu_cb menu_cb;
@@ -87,7 +89,7 @@ static void close_box(void)
 {
     /* async: we are often inside an event of one of the pop-up's own buttons */
     if (backdrop) lv_obj_del_async(backdrop);
-    backdrop = box = ta = kb = NULL;
+    backdrop = box = ta = kb = menu_list = NULL;
     row_count = 0;
     kind = NONE;
 }
@@ -98,6 +100,11 @@ static void show_selection(void)
     for (int i = 0; i < row_count; i++) {
         if (i == selected) lv_obj_add_state(rows[i], LV_STATE_CHECKED);
         else lv_obj_clear_state(rows[i], LV_STATE_CHECKED);
+    }
+    /* a long menu: keep the chosen row in view */
+    if (menu_list && selected < row_count) {
+        lv_obj_update_layout(menu_list);
+        lv_obj_scroll_to_view(rows[selected], LV_ANIM_OFF);
     }
 }
 
@@ -119,9 +126,26 @@ void nz_menu(const char *title, const char *const items[], int count, nz_menu_cb
     cb_ctx = ctx;
     open_box(title, 280);
     row_count = count > MAX_ITEMS ? MAX_ITEMS : count;
-    int row_h = row_count > 12 ? 27 : 30;               /* (a long list: a little closer, so it fits the screen) */
+    int row_h = row_count > 12 ? 27 : 30;               /* (a long list: a little closer) */
+    lv_obj_t *parent = box;
+    if (row_count > 12) {
+        /* a long list (the Car's 17 model years): its rows go in a part that
+         * scrolls, so the box never runs off the 480-pixel screen. Its height:
+         * the screen, less 8 pixels above and below the box, the box's own
+         * padding (12 + 12), the gap under the title (4) and the title. */
+        lv_obj_update_layout(box);
+        int title_h = lv_obj_get_height(lv_obj_get_child(box, 0));
+        menu_list = th_box(box, -1);
+        lv_obj_set_size(menu_list, LV_PCT(100), LV_SIZE_CONTENT);
+        lv_obj_set_style_max_height(menu_list, SCREEN_H - 16 - 24 - 4 - title_h, 0);
+        lv_obj_set_flex_flow(menu_list, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_row(menu_list, 4, 0);
+        lv_obj_add_flag(menu_list, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scroll_dir(menu_list, LV_DIR_VER);
+        parent = menu_list;
+    }
     for (int i = 0; i < row_count; i++) {
-        rows[i] = th_box(box, TS_TEXT);
+        rows[i] = th_box(parent, TS_TEXT);
         th_add_to(rows[i], TS_ROW_SEL, LV_STATE_CHECKED);
         lv_obj_set_size(rows[i], LV_PCT(100), row_h);
         lv_obj_add_flag(rows[i], LV_OBJ_FLAG_CLICKABLE);

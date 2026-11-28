@@ -2515,6 +2515,48 @@ int main(int argc, char **argv)
             if (system("rm -f /tmp/fake_upd_fail /tmp/fake_upd_did") != 0) {}
         }
 
+        /* long pop-up menus (more than 12 rows: the closer rows). The Car's 17 model
+         * years, Arduino's program and port lists and Electronics' choices all use
+         * nz_menu: every row must be there and the whole box on the 640 x 480 screen */
+        {
+            static const char *const years[] = { "2026", "2025", "2024", "2023", "2022", "2021", "2020", "2019", "2018",
+                                                  "2017", "2016", "2015", "2014", "2013", "2012", "2011", "2010" };
+            static const int sizes[] = { 13, 16, 17 };
+            static const char *const shots[] = { "core_menu_13_rows", "core_menu_16_rows", "core_menu_17_years" };
+            int all = 1;
+            for (int k = 0; k < 3; k++) {
+                int n = sizes[k];
+                nz_menu("Model year", years, n, NULL, NULL);
+                frames(3);
+                lv_obj_t *top = lv_layer_top();
+                lv_obj_t *backdrop = lv_obj_get_child(top, (int32_t)lv_obj_get_child_cnt(top) - 1);
+                lv_obj_t *mbox = backdrop ? lv_obj_get_child(backdrop, 0) : NULL;
+                lv_area_t b = { 0 }, last = { 0 };
+                lv_obj_t *lastrow = NULL;
+                if (mbox) {
+                    lv_obj_update_layout(mbox);
+                    lv_obj_get_coords(mbox, &b);
+                    lv_obj_t *lbl = popup_label(mbox, years[n - 1], 8);   /* the last year's label ... */
+                    lastrow = lbl ? lv_obj_get_parent(lbl) : NULL;       /* ... and its row */
+                    if (lastrow) lv_obj_get_coords(lastrow, &last);
+                }
+                /* (the box may scroll: then the last row must come into view when selected) */
+                for (int i = 0; i < n - 1; i++) nzui_key(NZ_KEY_DOWN);
+                frames(2);
+                if (lastrow) lv_obj_get_coords(lastrow, &last);
+                int ok = mbox && b.y1 >= 0 && b.y2 <= NZ_H - 1 && lastrow && nzui_selected() == n - 1 &&
+                         last.y1 >= b.y1 && last.y2 <= b.y2;
+                if (!ok) {
+                    all = 0;
+                    printf("NOTE  menu with %d rows: box %d..%d, last row %d..%d, selected %d\n",
+                           n, (int)b.y1, (int)b.y2, (int)last.y1, (int)last.y2, nzui_selected());
+                }
+                save(shots[k]);
+                nzui_key(NZ_KEY_B); frames(2);
+            }
+            check(all && !nzui_active(), "Menus: 13, 16 and 17 rows: every row there, the box on the screen, the last row in view when chosen");
+        }
+
         /* App Store catalog (appstore.c): the list of programs (here the small test
          * list tests/appstore_catalog.tsv: 30 programs, 3 Tested, 2 Python libraries),
          * what the store installed (NZ_DIR/appstore/installed.txt, written by
@@ -2692,7 +2734,9 @@ int main(int argc, char **argv)
          * nzeus-apps.sh (the real one: core/deck-modern/tests). The pretend helper keeps
          * its own notes in /tmp/fake_apps: calls (every command), broken (status says
          * BROKEN), plan_error / install_error (the error line to print), hold (the
-         * install waits half-way while it is there) */
+         * install waits half-way while it is there), remove_also (plan-remove names
+         * python3-scipy too), prune (status forgets this name, as if it was removed
+         * in the Terminal) */
         {
             int app_appstore_state(void), app_appstore_category(void), app_appstore_rows(void), app_appstore_bar(void);
             const char *app_appstore_title(void), *app_appstore_text(void), *app_appstore_row(int i);
@@ -2709,6 +2753,8 @@ int main(int argc, char **argv)
                       "echo \"$*\" >> $D/calls\n"
                       "case \"$1\" in\n"
                       "status) [ -e $D/slow_status ] && sleep 1.5; [ -e $D/broken ] && echo BROKEN\n"
+                      "  if [ -s $D/prune ]; then p=$(cat $D/prune); H=${I%/*}/home.txt\n"
+                      "    grep -vx \"$p\" $I > $I.new; mv $I.new $I; grep -vx \"$p\" $H > $H.new; mv $H.new $H; rm -f $D/prune; fi\n"
                       "  [ -f $I ] && while read -r n; do echo \"INSTALLED $n\"; done < $I ;;\n"
                       "plan) sleep 0.2; [ -e $D/plan_error ] && { echo \"error $(cat $D/plan_error)\"; exit 1; }\n"
                       "  echo 'STEP lists'; sleep 0.8; echo 'DOWNLOAD 2150'; echo 'SPACE 5300'; echo 'EXTRA 1' ;;\n"
@@ -2720,6 +2766,8 @@ int main(int argc, char **argv)
                       "  mkdir -p ${I%/*}; echo \"$2\" >> $I; echo DONE ;;\n"
                       "remove) grep -qx \"$2\" $I || { echo 'error That program was not installed from the App Store.'; exit 1; }\n"
                       "  sleep 0.2; grep -vx \"$2\" $I > $I.new; mv $I.new $I; echo DONE ;;\n"
+                      "plan-remove) sleep 0.2; if [ -e $D/remove_also ]; then echo 'EXTRA 1'; echo 'ALSO python3-scipy'\n"
+                      "  else echo 'EXTRA 0'; fi ;;\n"
                       "repair) sleep 0.2; rm -f $D/broken; echo DONE ;;\n"
                       "esac\n", hf);
                 fclose(hf);
@@ -2869,9 +2917,29 @@ int main(int argc, char **argv)
                   process_gone(file_number("/tmp/fake_runprog/ninvaders.pid")),
                   "App Store: the program closed, B goes back to its details (the program is gone)");
 
-            /* Y: remove (asks first) -> gone from the list, installed.txt and home.txt */
+            /* Y: remove. It first asks the helper what else would go (plan-remove),
+             * then asks; here numpy-style: another package needs it */
+            file_put("/tmp/fake_apps/remove_also", "");
             tap(15); frames(2);
-            check(nzui_active() && popup_label(lv_layer_top(), "Remove ninvaders?", 8), "App Store: Y on a store program asks before removing");
+            check(app_appstore_state() == S_CHECKING && strstr(app_appstore_text(), "removing ninvaders"),
+                  "App Store: Y first works out what removing it involves");
+            WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+            lv_obj_t *rq = popup_label(lv_layer_top(), "Remove ninvaders?", 8);
+            check(nzui_active() && rq && strstr(ltext(rq), "1 other package that needs it: python3-scipy") &&
+                  file_contains("/tmp/fake_apps/calls", "plan-remove ninvaders"),
+                  "App Store: the remove question names what else goes with it (nzeus-apps.sh plan-remove)");
+            save("core_appstore_3c_remove_also");
+            tap(14); frames(2);                               /* B: no */
+            check(app_appstore_state() == S_DETAILS && file_contains(inst, "ninvaders"),
+                  "App Store: no -> nothing is removed");
+            unlink("/tmp/fake_apps/remove_also");
+            /* Y again: nothing else goes -> the plain question -> gone from the list,
+             * installed.txt and home.txt */
+            tap(15); frames(2);
+            WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+            rq = popup_label(lv_layer_top(), "Remove ninvaders?", 8);
+            check(nzui_active() && rq && strstr(ltext(rq), "Its Home screen tile goes too") && !strstr(ltext(rq), "other package"),
+                  "App Store: Y on a store program asks before removing");
             tap(13); frames(2);
             WAIT_FOR(app_appstore_state() != S_REMOVING);
             check(app_appstore_state() == S_DONE && strstr(app_appstore_title(), "Removed") &&
@@ -2905,8 +2973,21 @@ int main(int argc, char **argv)
                     }
                     if (i == 0) save("core_appstore_4_error");
                     tap(14); frames(2);                       /* B: back to the list */
+                    frames(30);                               /* (an error asks status again: was an install cut off?) */
                     if (app_appstore_state() != S_LIST) all = 0;
                 }
+                /* apt says an earlier install was cut off (dpkg's journal): the error
+                 * asks status again, so B goes to the repair screen */
+                file_put("/tmp/fake_apps/plan_error", "An earlier install was interrupted. Press B, then A to repair it.");
+                file_put("/tmp/fake_apps/broken", "");
+                tap(13); frames(2); tap(13); frames(2);
+                WAIT_FOR(app_appstore_state() != S_CHECKING); frames(30);
+                int interrupted = app_appstore_state() == S_ERROR && strstr(app_appstore_text(), "Press B, then A to repair");
+                tap(14); frames(2);
+                check(interrupted && app_appstore_state() == S_BROKEN,
+                      "App Store: a check that finds an interrupted install says so, and B shows the repair screen");
+                tap(13); frames(2);                           /* A: repair */
+                WAIT_FOR(app_appstore_state() == S_LIST); frames(30);
                 unlink("/tmp/fake_apps/plan_error");
                 file_put("/tmp/fake_apps/install_error", "Debian's server did not answer. Try again later.");
                 tap(13); frames(2); tap(13); frames(2);
@@ -2934,6 +3015,25 @@ int main(int argc, char **argv)
             }
             tap(14); frames(3);
             check(apps_focused() == NULL, "App Store: B leaves");
+
+            /* a program removed in the Terminal: status forgets it, and its Home tile
+             * goes at once (12 tiles = 3 Home pages; 11 = 2) */
+            {
+                const char *twelve = "ninvaders\nhtop\nw3m\ngit\nipython3\navrdude\nunits\ncmus\n2048\ntmux\nlynx\nnethack-console\n";
+                file_put(inst, twelve);
+                file_put(home, twelve);
+                home_refresh();
+                int pages = home_page_count();
+                file_put("/tmp/fake_apps/prune", "nethack-console");
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(home_page_count() != pages); frames(2);
+                check(pages == 3 && home_page_count() == 2 && !file_contains(home, "nethack-console"),
+                      "App Store: status forgets a program removed outside the store, and Home loses its tile at once");
+                tap(14); frames(3);
+                file_put(inst, "");
+                file_put(home, "");
+                home_refresh();
+            }
 
             /* an interrupted install (status says BROKEN): the repair screen first */
             file_put("/tmp/fake_apps/broken", "");

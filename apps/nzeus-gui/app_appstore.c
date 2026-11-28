@@ -12,7 +12,9 @@
  * The list of programs comes from appstore.c (catalog.tsv). The real work is
  * done by NZ_DIR/bin/nzeus-apps.sh (core/deck-modern), which prints lines:
  *   status        INSTALLED name ..., and BROKEN if an install was cut off
+ *                 (it also forgets programs removed some other way)
  *   plan NAME     STEP lists (maybe), DOWNLOAD kb, SPACE kb, EXTRA n
+ *   plan-remove NAME  EXTRA n, ALSO name ... (what else a removal takes)
  *   install NAME  STEP lists|download|install, PROGRESS percent (per step), DONE
  *   remove NAME   DONE          repair   DONE
  *   any problem   one line "error <plain reason>" (shown as it is)
@@ -492,8 +494,9 @@ static void show(void)
         break;
     case ST_CHECKING:
         lv_label_set_text(S.title, "Checking...");
-        if (S.step == STEP_LISTS) lv_label_set_text(S.body, "Getting Debian's list of programs. First time only, about a minute.");
-        else lv_label_set_text_fmt(S.body, "Working out what %s needs. This takes about 20 seconds.", S.name);
+        if (S.kind == JOB_REMOVE) lv_label_set_text_fmt(S.body, "Working out what removing %s involves. This takes about 20 seconds.", S.name);
+        else if (S.step == STEP_LISTS) lv_label_set_text(S.body, "Getting Debian's list of programs. First time only, about a minute.");
+        else lv_label_set_text_fmt(S.body, "Working out what %s needs. This takes about 40 seconds.", S.name);
         break;
     case ST_INSTALLING:
         if (S.kind == JOB_NONE) {
@@ -564,6 +567,10 @@ static void status_done(void)
         S.broken = has_line(text, "BROKEN");
     }
     free(text);
+    /* status may have forgotten programs removed some other way (Terminal):
+     * their Home tiles go now, not only the next time Home shows */
+    as_home_load();
+    home_refresh();
     refresh_lists();
     if (S.broken && (S.state == ST_LIST || S.state == ST_DETAILS)) {
         /* status takes no lock: while a job runs, wait for it instead of repairing */
@@ -586,11 +593,28 @@ static void install_answer(int yes, void *ctx)
     if (yes && still_asking(ctx, 0)) start_job(JOB_INSTALL, S.name);
 }
 
+static void remove_answer(int yes, void *ctx);
+
+/* the remove question: "Remove numpy?" and what else goes with it */
+static void ask_remove_now(int extra, const char *also)
+{
+    static char q[300];
+    if (extra > 0)
+        snprintf(q, sizeof q, "Remove %s?\nThis also removes %d other package%s that need%s it: %.120s%s",
+                 S.name, extra, extra == 1 ? "" : "s", extra == 1 ? "s" : "", also,
+                 strlen(also) > 120 ? "..." : "");
+    else
+        snprintf(q, sizeof q, "Remove %s?\nIts Home screen tile goes too.", S.name);
+    S.state = ST_DETAILS;
+    show();
+    nz_confirm(q, remove_answer, (void *)(intptr_t)S.prog);
+}
+
 static void plan_done(void)
 {
-    char line[200];
+    char line[400], also[300] = "";
     long dl = -1, space = -1;
-    int extra = 0;
+    int extra = -1;
     S.error[0] = '\0';
     FILE *f = fopen(PLAN_LOG, "r");
     if (f) {
@@ -599,16 +623,21 @@ static void plan_done(void)
             if (!strncmp(line, "DOWNLOAD ", 9)) dl = atol(line + 9);
             else if (!strncmp(line, "SPACE ", 6)) space = atol(line + 6);
             else if (!strncmp(line, "EXTRA ", 6)) extra = atoi(line + 6);
+            else if (!strncmp(line, "ALSO ", 5)) snprintf(also, sizeof also, "%.299s", line + 5);
             else if (!strncmp(line, "error ", 6)) set_error(line + 6);
         }
         fclose(f);
     }
-    if (S.error[0] || dl < 0 || space < 0) {
+    int answered = S.kind == JOB_REMOVE ? extra >= 0 : dl >= 0 && space >= 0;
+    if (S.error[0] || !answered) {
         if (!S.error[0]) set_error("No answer from the App Store helper (nzeus-apps.sh).");
         S.state = ST_ERROR;
         show();
+        start_status();                              /* (was an install cut off? then B shows Repair) */
         return;
     }
+    if (S.kind == JOB_REMOVE) { ask_remove_now(extra, also); return; }
+    if (extra < 0) extra = 0;
     /* the question, with what it costs */
     static char q[300];
     char a[24], b[24];
@@ -626,17 +655,18 @@ static void plan_done(void)
     nz_confirm(q, install_answer, (void *)(intptr_t)S.prog);
 }
 
-/* A = Install: first what it needs (plan), then the question */
-static void start_plan(void)
+/* A = Install / Y = Remove: first ask the helper what it takes (plan or
+ * plan-remove), then the question */
+static void start_check(int kind)
 {
     const AsEntry *e = as_get(S.prog);
     char cmd[200];
     if (!e) return;
-    S.kind = JOB_INSTALL;
+    S.kind = kind;
     snprintf(S.name, sizeof S.name, "%s", e->name);
     S.step = STEP_NONE;
     if (!safe_name(e->name)) { set_error("That is not a program name."); S.state = ST_ERROR; show(); return; }
-    snprintf(cmd, sizeof cmd, "sh " APPS_SH " plan %s", e->name);
+    snprintf(cmd, sizeof cmd, "sh " APPS_SH " %s %s", kind == JOB_REMOVE ? "plan-remove" : "plan", e->name);
     if (bgjob_start(&S.plan_job, cmd, PLAN_LOG) != 0) {
         set_error("Could not start the App Store helper (is nzeus-apps.sh on the card?)");
         S.state = ST_ERROR;
@@ -646,7 +676,7 @@ static void start_plan(void)
 
 static void battery_answer(int yes, void *ctx)
 {
-    if (yes && still_asking(ctx, 0)) start_plan();
+    if (yes && still_asking(ctx, 0)) start_check(JOB_INSTALL);
 }
 
 /* the first status answer (is an install half-done?) must come before any
@@ -663,7 +693,7 @@ static void ask_install(void)
     if (!status_known()) return;
     if (pct >= 0 && pct < LOW_BATTERY && !hw_battery_charging())
         nz_confirm("Battery is low. Plug in the charger before installing.\nInstall anyway?", battery_answer, (void *)(intptr_t)S.prog);
-    else start_plan();
+    else start_check(JOB_INSTALL);
 }
 
 static void remove_answer(int yes, void *ctx)
@@ -672,16 +702,14 @@ static void remove_answer(int yes, void *ctx)
     if (yes && e && still_asking(ctx, 1)) start_job(JOB_REMOVE, e->name);
 }
 
-/* Y: remove, only what the store installed (it asks first) */
+/* Y: remove, only what the store installed (first what else would go, then it asks) */
 static void ask_remove(void)
 {
     const AsEntry *e = as_get(S.prog);
-    static char q[160];
     if (!e) return;
     if (!e->installed) { ui_toast("Only programs installed by the App Store can be removed"); return; }
     if (!status_known()) return;
-    snprintf(q, sizeof q, "Remove %s?\nIts Home screen tile goes too.", e->name);
-    nz_confirm(q, remove_answer, (void *)(intptr_t)S.prog);
+    start_check(JOB_REMOVE);
 }
 
 /* A on an installed program: open it (a Python library: the Python app) */
