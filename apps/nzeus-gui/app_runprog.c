@@ -1,9 +1,10 @@
 /* app_runprog.c - the program screen: a program from the App Store (or a
  * Home tile) full screen, on a pseudo-terminal, as on a PC's terminal.
  *
- *   title bar         the program's name
- *   hints bar         START Menu, close   A Enter   B Esc ...  (or a message)
- *   the program       its own screen: 80 x 21 letters (vtwidget.c)
+ * Handheld mode: the program gets the whole 640 x 480 screen, 80 x 24
+ * letters (vtwidget.c), with no title bar. A short note over it says
+ * "START: menu, close the program" for 3 s; the same kind of note later says
+ * "Program ended (press B)". (Desktop mode: the program is in a window.)
  *
  * Buttons (the same as the Deck's other full-screen terminal, so they feel the same):
  *   A Enter   B Esc   Y Ctrl+C   D-pad arrow keys   X on-screen keyboard
@@ -12,12 +13,15 @@
  * A program from the store's tested list can change A, B, X, Y, L1 and R1
  * (keys like "A=space Y=q"). A USB keyboard works fully.
  * Close the program: SIGTERM (please end), then SIGKILL (end now) if it is
- * still there after 3 s. When it has ended the hints make way for
- * "Program ended (press B)", and B goes back to where it was opened. */
+ * still there after 3 s. When it has ended, B goes back to where it was opened. */
+#include <ctype.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include "lvgl.h"
 #include "app_runprog.h"
 #include "apps.h"
@@ -26,17 +30,23 @@
 #include "nzeus_tick.h"
 #include "nzui.h"
 #include "theme.h"
+#include "ui.h"
 #include "usbkbd.h"
 #include "vtwidget.h"
 
-#define BAR_H       26      /* the hints bar, in pixels */
 #define MIN_COLS    80      /* a program always gets at least 80 x 20 letters */
 #define MIN_ROWS    20
 #define CMD_MAX     64
-#define KILL_AFTER  3000    /* ms from SIGTERM to SIGKILL */
+#define KILL_AFTER  3000    /* Close the program: ms from SIGTERM to SIGKILL */
+#define GRACE_MS    250     /* the screen closed from outside: ms from SIGTERM to SIGKILL */
+#define HINT_MS     3000    /* how long the "START: menu" note stays */
+
+/* Where Debian puts games (not in the Deck's own PATH). NZ_GAMES_DIRS
+ * changes this list (the PC tests use their own folder). */
+#define GAMES_DIRS  "/usr/local/games:/usr/games"
 
 /* What a button sends: a key for vtw_key (KB_* from usbkbd.h; KB_CHAR with
- * the letter in ch), with modifier bits, and its name for the hints.
+ * the letter in ch), with modifier bits, and its name for Keyboard help.
  * KEYBOARD = the on-screen keyboard instead of a key. */
 #define KEYBOARD (-1)
 typedef struct { int key, ch, mods; const char *name; } Send;
@@ -50,11 +60,12 @@ static const Send defaults[BT_COUNT] = {
 };
 
 static struct {
-    lv_obj_t *bar, *hints, *message, *vt;
+    lv_obj_t *note, *vt;
     Send map[BT_COUNT];             /* what each button sends for this program */
-    char letter[BT_COUNT][2];       /* the name of a letter key ("q"), for the hints */
+    char letter[BT_COUNT][2];       /* the name of a letter key ("q"), for Keyboard help */
     char command[CMD_MAX];
-    char status[96];                /* the message instead of the hints ("" = hints) */
+    char status[96];                /* the note's text ("" = no note shown) */
+    uint32_t note_until;            /* when the note goes away (ms; 0 = it stays) */
     int cols, rows;
     int ended;                      /* the program has ended: only B (back) is left */
     int stopping;                   /* Close the program: SIGTERM sent ... */
@@ -64,12 +75,12 @@ static struct {
 
 /* what app_runprog_open asked for (create() reads it) */
 static char next_command[CMD_MAX], next_keys[128];
-static char title[CMD_MAX];         /* the title bar: the program's name */
+static char title[CMD_MAX];         /* the window title (desktop mode): the program's name */
 
 /* ---------- button changes ("A=space Y=q") ---------- */
 
 /* a key's name -> what to send: space, enter, esc, tab, ctrl-c, or one
- * letter a..z. Returns 0 for a name it doesn't know. */
+ * letter a..z (big or small letters). Returns 0 for a name it doesn't know. */
 static int key_by_name(const char *name, Send *s, char letter[2])
 {
     static const struct { const char *name; Send send; } named[] = {
@@ -78,12 +89,12 @@ static int key_by_name(const char *name, Send *s, char letter[2])
         { "ctrl-c", { KB_CHAR, 'c', VTW_MOD_CTRL, "Ctrl+C" } },
     };
     for (size_t i = 0; i < sizeof named / sizeof named[0]; i++)
-        if (!strcmp(name, named[i].name)) { *s = named[i].send; return 1; }
-    if (name[0] >= 'a' && name[0] <= 'z' && !name[1]) {
-        letter[0] = name[0];
+        if (!strcasecmp(name, named[i].name)) { *s = named[i].send; return 1; }
+    if (isalpha((unsigned char)name[0]) && !name[1]) {
+        letter[0] = (char)tolower((unsigned char)name[0]);
         letter[1] = 0;
         s->key = KB_CHAR;
-        s->ch = name[0];
+        s->ch = letter[0];
         s->mods = 0;
         s->name = letter;
         return 1;
@@ -102,40 +113,55 @@ static void apply_keys(const char *keys)
         if (!eq) continue;
         *eq = 0;
         for (int b = 0; b < BT_COUNT; b++)
-            if (!strcmp(w, button_names[b])) { key_by_name(eq + 1, &R.map[b], R.letter[b]); break; }
+            if (!strcasecmp(w, button_names[b])) { key_by_name(eq + 1, &R.map[b], R.letter[b]); break; }
     }
 }
 
-/* ---------- the hints bar ---------- */
+/* ---------- the note over the program ---------- */
 
-/* the hints for this program's buttons, or a message in their place */
-static void show_hints(void)
-{
-    if (R.hints) { lv_obj_del(R.hints); R.hints = NULL; }
-    const char *pairs[16];
-    int n = 0;
-    pairs[n++] = "START"; pairs[n++] = "Menu, close";
-    static const int order[] = { BT_A, BT_B, BT_Y, BT_X };
-    for (int i = 0; i < 4; i++) { pairs[n++] = button_names[order[i]]; pairs[n++] = R.map[order[i]].name; }
-    if (R.map[BT_L1].key == KB_PGUP && R.map[BT_R1].key == KB_PGDN) {
-        pairs[n++] = "L1/R1"; pairs[n++] = "Page";             /* (the usual: one hint for both) */
-    } else {
-        pairs[n++] = "L1"; pairs[n++] = R.map[BT_L1].name;
-        pairs[n++] = "R1"; pairs[n++] = R.map[BT_R1].name;
-    }
-    R.hints = nz_hints(R.bar, pairs, n / 2);
-    lv_obj_center(R.hints);
-}
-
-static void show_message(const char *text)
+/* show a short note; ms = how long (0 = until something replaces it) */
+static void show_note(const char *text, int ms)
 {
     snprintf(R.status, sizeof R.status, "%s", text);
-    lv_label_set_text(R.message, R.status);
-    lv_obj_clear_flag(R.message, LV_OBJ_FLAG_HIDDEN);
-    if (R.hints) lv_obj_add_flag(R.hints, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(R.note, R.status);
+    lv_obj_clear_flag(R.note, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(R.note);
+    R.note_until = ms ? nzeus_tick_ms() + (uint32_t)ms : 0;
+}
+
+static void hide_note(void)
+{
+    R.status[0] = 0;
+    lv_obj_add_flag(R.note, LV_OBJ_FLAG_HIDDEN);
+    R.note_until = 0;
 }
 
 /* ---------- the program ---------- */
+
+/* Look for the program in a list of folders ("/usr/bin:/bin"), read in
+ * place (a PATH can be very long). Returns 1 with its full path in out. */
+static int find_in(const char *dirs, const char *name, char *out, size_t n)
+{
+    for (const char *p = dirs; p && *p; ) {
+        const char *end = strchr(p, ':');
+        size_t len = end ? (size_t)(end - p) : strlen(p);
+        if (len > 0 && len + strlen(name) + 2 <= n) {     /* (an empty or too long folder: skipped) */
+            struct stat st;
+            snprintf(out, n, "%.*s/%s", (int)len, p, name);
+            if (stat(out, &st) == 0 && S_ISREG(st.st_mode) && access(out, X_OK) == 0) return 1;
+        }
+        p = end ? end + 1 : NULL;
+    }
+    return 0;
+}
+
+/* Where is the program? Each folder of PATH, then the games folders.
+ * Returns 1 with its full path in out, 0 if it is nowhere. */
+static int find_program(const char *name, char *out, size_t n)
+{
+    const char *path = getenv("PATH"), *games = getenv("NZ_GAMES_DIRS");
+    return find_in(path ? path : "/usr/bin:/bin", name, out, n) || find_in(games ? games : GAMES_DIRS, name, out, n);
+}
 
 /* Close the program: ask it to end (SIGTERM); tick() ends it for good
  * (SIGKILL) if it is still there after KILL_AFTER ms. */
@@ -145,7 +171,7 @@ static void stop_program(void)
     vtw_kill(R.vt, SIGTERM);
     R.stopping = 1;
     R.stop_at = nzeus_tick_ms();
-    show_message("Closing the program...");
+    show_note("Closing the program...", 0);
 }
 
 /* X: a line typed on the on-screen keyboard goes to the program as keys */
@@ -209,44 +235,58 @@ static void create(NzApp *a, lv_obj_t *root)
     memcpy(R.map, defaults, sizeof R.map);
     apply_keys(next_keys);
     snprintf(R.command, sizeof R.command, "%s", next_command);
-    next_command[0] = 0;                              /* (used once) */
+    next_command[0] = next_keys[0] = 0;               /* (used once) */
     th_add(root, TS_TERM);
 
-    R.bar = th_box(root, TS_BAR);
-    lv_obj_set_size(R.bar, LV_PCT(100), BAR_H);
-    lv_obj_clear_flag(R.bar, LV_OBJ_FLAG_SCROLLABLE);
-    show_hints();
-    R.message = th_label(R.bar, "", TS_TITLE);
-    lv_obj_center(R.message);
-    lv_obj_add_flag(R.message, LV_OBJ_FLAG_HIDDEN);
+    /* the note: small text on the accent colour, at the bottom, over the program */
+    R.note = th_label(root, "", TS_SMALL);
+    th_add(R.note, TS_BTN_ACCENT);
+    lv_obj_set_style_pad_hor(R.note, 10, 0);
+    lv_obj_set_style_pad_ver(R.note, 4, 0);
+    lv_obj_align(R.note, LV_ALIGN_BOTTOM_MID, 0, -8);
+    lv_obj_add_flag(R.note, LV_OBJ_FLAG_HIDDEN);
 
-    /* the biggest screen in whole letters that fits under the hints bar
-     * (full screen: 640 x 424 pixels = 80 x 21); never under 80 x 20, as
-     * most programs need that much (in a small window the rest is cut off) */
+    /* the biggest screen in whole letters that fits (handheld: 640 x 480
+     * pixels = 80 x 24); never under 80 x 20, as most programs need that
+     * much (in a small window the rest is cut off) */
     lv_obj_update_layout(root);
     R.cols = lv_obj_get_content_width(root) / VTW_CELL_W;
-    R.rows = (lv_obj_get_content_height(root) - BAR_H) / VTW_CELL_H;
+    R.rows = lv_obj_get_content_height(root) / VTW_CELL_H;
     if (R.cols < MIN_COLS) R.cols = MIN_COLS;
     if (R.rows < MIN_ROWS) R.rows = MIN_ROWS;
 
-    if (!R.command[0]) { show_message("No program to show (press B)"); return; }
-    R.vt = vtw_create(root, R.cols, R.rows);
-    if (!R.vt) { show_message("Not enough memory for the program (press B)"); return; }
-    lv_obj_align(R.vt, LV_ALIGN_TOP_MID, 0, BAR_H);
-    vtw_set_colors(R.vt, theme()->term_fg, theme()->term_bg);
-    char *argv[] = { R.command, NULL };               /* one program name: no shell needed */
-    if (vtw_spawn(R.vt, argv, 1) != 0) {              /* 1 = on a pseudo-terminal */
+    if (!R.command[0]) { show_note("No program to show (press B)", 0); return; }
+    char path[1200];
+    if (!find_program(R.command, path, sizeof path)) {
         char msg[CMD_MAX + 40];
         snprintf(msg, sizeof msg, "Could not start %s (press B)", R.command);
-        show_message(msg);
-        R.ended = 1;
+        show_note(msg, 0);
+        return;
     }
+    R.vt = vtw_create(root, R.cols, R.rows);
+    if (!R.vt) { show_note("Not enough memory for the program (press B)", 0); return; }
+    lv_obj_align(R.vt, LV_ALIGN_TOP_MID, 0, 0);
+    vtw_set_colors(R.vt, theme()->term_fg, theme()->term_bg);
+    char *argv[] = { path, NULL };                    /* one program, by its full path: no shell needed */
+    int pty = getenv("NZ_FORCE_PIPES") ? 0 : 1;       /* (tests: the pipe way, a system without PTYs) */
+    if (vtw_spawn(R.vt, argv, pty) != 0) {
+        char msg[CMD_MAX + 40];
+        snprintf(msg, sizeof msg, "Could not start %s (press B)", R.command);
+        show_note(msg, 0);
+        R.ended = 1;
+        return;
+    }
+    if (!vtw_uses_pty(R.vt))                          /* no pseudo-terminal: it runs, but line by line */
+        show_note("This Deck can't show full-screen programs (no pseudo-terminal)", 6000);
+    else
+        show_note("START: menu, close the program", HINT_MS);
 }
 
-/* every frame: the program's output to the screen, its end */
+/* every frame: the program's output to the screen, its end, the note */
 static void tick(NzApp *a)
 {
     (void)a;
+    if (R.note_until && (int32_t)(nzeus_tick_ms() - R.note_until) >= 0) hide_note();
     if (!R.vt) return;
     vtw_poll(R.vt);                                   /* (after the end: the last of its output) */
     if (R.ended) return;
@@ -258,12 +298,12 @@ static void tick(NzApp *a)
         return;
     }
     R.ended = 1;
-    if (vtw_child_exit_code(R.vt) == 127 && !R.stopping) {   /* 127: the program was not found */
+    if (vtw_child_exit_code(R.vt) == 127 && !R.stopping) {   /* 127: it could not be started */
         char msg[CMD_MAX + 40];
         snprintf(msg, sizeof msg, "Could not start %s (press B)", R.command);
-        show_message(msg);
+        show_note(msg, 0);
     } else {
-        show_message("Program ended (press B)");
+        show_note("Program ended (press B)", 0);
     }
 }
 
@@ -304,12 +344,13 @@ static void destroy(NzApp *a)
 {
     (void)a;
     if (R.vt) {
-        /* closed while the program still runs: ask it to end (SIGTERM) and
-         * give it up to 3 s; deleting the terminal then ends it for good
-         * (SIGKILL) and collects it, so no zombie process is left behind */
-        if (vtw_child_running(R.vt)) {
+        /* closed while the program still runs (a window's X, another program
+         * opened...): ask it to end (SIGTERM) and give it a moment - unless it
+         * was already asked. Deleting the terminal then ends it for good
+         * (SIGKILL) and collects it, so no zombie process is left behind. */
+        if (vtw_child_running(R.vt) && !R.stopping) {
             vtw_kill(R.vt, SIGTERM);
-            for (int i = 0; i < KILL_AFTER / 10 && vtw_child_running(R.vt); i++) {
+            for (int i = 0; i < GRACE_MS / 10 && vtw_child_running(R.vt); i++) {
                 usleep(10000);
                 vtw_poll(R.vt);
             }
@@ -320,7 +361,7 @@ static void destroy(NzApp *a)
 }
 
 NzApp app_runprog = {
-    .id = APP_RUNPROG, .title = "Program", .icon = ICON_TERMINAL,
+    .id = APP_RUNPROG, .title = "Program", .icon = ICON_TERMINAL, .fullscreen = 1,
     .create = create, .key = key, .kbd = kbd, .tick = tick, .destroy = destroy,
 };
 
@@ -341,13 +382,15 @@ static int command_ok(const char *c)
 
 int app_runprog_open(const char *command, const char *keys)
 {
-    if (!command_ok(command)) return 0;
+    if (!command_ok(command)) { ui_toast("This program can't be opened"); return 0; }
     if (app_runprog.root) apps_close(&app_runprog);  /* one program at a time: the one shown ends first */
     snprintf(next_command, sizeof next_command, "%s", command);
     snprintf(next_keys, sizeof next_keys, "%s", keys ? keys : "");
     snprintf(title, sizeof title, "%s", command);
     app_runprog.title = title;
-    return apps_open(APP_RUNPROG);
+    int opened = apps_open(APP_RUNPROG) && app_runprog.root;   /* (desktop: no room for a window) */
+    next_command[0] = next_keys[0] = 0;               /* (used, or not wanted any more) */
+    return opened;
 }
 
 /* for tests */

@@ -2721,8 +2721,9 @@ int main(int argc, char **argv)
              * each one saves its process number (/tmp/fake_runprog/NAME.pid), switches to the
              * alternate screen, prints FAKE PROGRAM READY, then echoes every key it reads as
              * KEY <hex bytes> (raw: Ctrl+C and Enter arrive as bytes). ninvaders is the store's
-             * name for it; stubborn ignores SIGTERM (only SIGKILL ends it) */
-            if (system("rm -rf /tmp/fake_runprog && mkdir -p /tmp/fake_runprog") != 0) {}
+             * name for it, in a games folder that is not on PATH (/tmp/fake_games, standing in
+             * for /usr/games: NZ_GAMES_DIRS); stubborn ignores SIGTERM (only SIGKILL ends it) */
+            if (system("rm -rf /tmp/fake_runprog /tmp/fake_games && mkdir -p /tmp/fake_runprog /tmp/fake_games") != 0) {}
             file_put("/tmp/fake_runprog/fakeprog",
                      "#!/bin/sh\n"
                      "echo $$ > /tmp/fake_runprog/${0##*/}.pid\n"
@@ -2735,7 +2736,8 @@ int main(int argc, char **argv)
                      "  printf 'KEY %s\\r\\n' \"$k\"\n"
                      "done\n");
             if (system("chmod 755 /tmp/fake_runprog/fakeprog && cd /tmp/fake_runprog && "
-                       "cp fakeprog ninvaders && cp fakeprog stubborn") != 0) {}
+                       "cp fakeprog /tmp/fake_games/ninvaders && cp fakeprog stubborn") != 0) {}
+            setenv("NZ_GAMES_DIRS", "/tmp/fake_games", 1);
             char old_path[2048];
             snprintf(old_path, sizeof old_path, "%s", getenv("PATH") ? getenv("PATH") : "/usr/bin:/bin");
             {
@@ -3051,8 +3053,14 @@ int main(int argc, char **argv)
                 check(apps_focused() && apps_focused()->id == APP_RUNPROG && app_runprog_running() &&
                       runprog_shows("FAKE PROGRAM READY"),
                       "Program screen: the program runs and its screen shows (the alternate screen)");
-                check(cols == 80 && rows >= 20 && rows * VTW_CELL_H <= 480 - 30,
-                      "Program screen: 80 letters wide, at least 20 rows, fits under the title bar");
+                {
+                    lv_area_t ta = { 0 };
+                    if (app_runprog_terminal()) lv_obj_get_coords(app_runprog_terminal(), &ta);
+                    check(cols == 80 && rows == 24 && ta.x1 == 0 && ta.y1 == 0 && ta.x2 == 639 && ta.y2 == 479,
+                          "Program screen: the whole screen, 80 x 24 letters (no title bar)");
+                }
+                check(!strcmp(app_runprog_status(), "START: menu, close the program"),
+                      "Program screen: a note at the start says START = menu, close the program");
                 check(vtw_uses_pty(app_runprog_terminal()) == 1, "Program screen: on a pseudo-terminal (the PC has them)");
                 save("core_runprog_1_running");
                 tap(13);                                      /* A */
@@ -3084,6 +3092,8 @@ int main(int argc, char **argv)
                 }
                 WAIT_FOR(runprog_shows("KEY 7a"));
                 check(runprog_shows("KEY 7a"), "Program screen: a USB keyboard types straight to the program");
+                WAIT_FOR(!app_runprog_status()[0]);
+                check(!app_runprog_status()[0], "Program screen: the start note goes away by itself (3 s)");
                 save("core_runprog_2_keys");
                 tap(1); frames(2);                            /* START: the menu */
                 check(nzui_active() && popup_label(lv_layer_top(), "Close the program", 8) &&
@@ -3109,8 +3119,8 @@ int main(int argc, char **argv)
                 tap(14); frames(3);
                 check(apps_focused() == NULL, "Program screen: B after the end closes it (back where it was opened)");
 
-                /* button changes from the store's list (tested.txt): A = Space, Y = q */
-                app_runprog_open("fakeprog", "A=space Y=q");
+                /* button changes from the store's list (tested.txt): A = Space, Y = q (any case) */
+                app_runprog_open("fakeprog", "A=Space y=Q");
                 WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
                 tap(13);
                 WAIT_FOR(runprog_shows("KEY 20"));
@@ -3119,13 +3129,26 @@ int main(int argc, char **argv)
                 tap(2);
                 WAIT_FOR(runprog_shows("KEY 1b5b41"));
                 check(runprog_shows("KEY 20") && runprog_shows("KEY 71") && runprog_shows("KEY 1b5b41") && !runprog_shows("KEY 0d"),
-                      "Program screen: keys \"A=space Y=q\": A sends a space (20), Y sends q (71), the D-pad stays arrows");
+                      "Program screen: keys \"A=Space y=Q\": A sends a space (20), Y sends q (71), the D-pad stays arrows");
                 save("core_runprog_6_keys_changed");
                 /* closed from outside while it runs (desktop, Task Manager): ended, nothing left */
                 pid = file_number("/tmp/fake_runprog/fakeprog.pid");
                 apps_close(apps_get(APP_RUNPROG)); frames(2);
                 check(apps_focused() == NULL && pid > 0 && process_gone(pid),
                       "Program screen: closed while the program runs -> the program is ended too (no zombie)");
+
+                /* closed from outside while a program that ignores SIGTERM runs: quick, nothing left */
+                unlink("/tmp/fake_runprog/stubborn.pid");
+                app_runprog_open("stubborn", "");
+                WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
+                pid = file_number("/tmp/fake_runprog/stubborn.pid");
+                double tc = now_s();
+                apps_close(apps_get(APP_RUNPROG));
+                tc = now_s() - tc;
+                printf("      program screen: closed from outside in %.2f s\n", tc);
+                check(pid > 0 && tc < 0.5 && process_gone(pid),
+                      "Program screen: closed from outside, a program that ignores SIGTERM is ended within 0.5 s (no zombie)");
+                frames(2);
 
                 /* a program that ignores SIGTERM: SIGKILL after 3 s */
                 app_runprog_open("stubborn", "");
@@ -3158,6 +3181,51 @@ int main(int argc, char **argv)
                       apps_focused() == NULL,
                       "Program screen: only a plain program name is run (no spaces, no paths)");
 
+                /* a game: found in the games folder, which is not on PATH */
+                check(!strstr(getenv("PATH"), "fake_games") && app_runprog_open("ninvaders", "") == 1,
+                      "Program screen: opens a game from the games folder (not on PATH)");
+                WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
+                check(app_runprog_running() && runprog_shows("FAKE PROGRAM READY"),
+                      "Program screen: ... and it runs (the games folder is searched after PATH)");
+                apps_close(apps_get(APP_RUNPROG)); frames(2);
+
+                /* no pseudo-terminal (NZ_FORCE_PIPES): it says so */
+                setenv("NZ_FORCE_PIPES", "1", 1);
+                app_runprog_open("fakeprog", "");
+                frames(2);
+                check(vtw_uses_pty(app_runprog_terminal()) == 0 &&
+                      !strcmp(app_runprog_status(), "This Deck can't show full-screen programs (no pseudo-terminal)"),
+                      "Program screen: without a pseudo-terminal it says it can't show full-screen programs");
+                save("core_runprog_8_no_pty");
+                apps_close(apps_get(APP_RUNPROG)); frames(2);
+                unsetenv("NZ_FORCE_PIPES");
+
+                /* a name too long to be a program: refused with a message */
+                ui_toast("");
+                check(app_runprog_open("a-very-long-name-that-is-much-longer-than-any-program-name-can-be-x", "") == 0 &&
+                      !strcmp(ui_toast_text(), "This program can't be opened") && apps_focused() == NULL,
+                      "Program screen: a name that can't be a program -> \"This program can't be opened\"");
+
+                /* desktop mode with every window in use: nothing opens, nothing is left for later */
+                {
+                    static const int six[] = { APP_CALCULATOR, APP_NOTES, APP_CLOCK, APP_TASKMGR, APP_HEALTH, APP_SETTINGS };
+                    ui_set_mode(UI_DESKTOP); frames(2);
+                    for (int i = 0; i < 6; i++) { ui_open_app(six[i]); frames(2); }
+                    unlink("/tmp/fake_runprog/fakeprog.pid");
+                    int r = app_runprog_open("fakeprog", "A=space");
+                    frames(10);
+                    check(desktop_window_count() == 6 && r == 0 && !app_runprog_terminal() &&
+                          access("/tmp/fake_runprog/fakeprog.pid", F_OK) != 0,
+                          "Program screen: no window free -> 0 (not opened, not started)");
+                    for (int i = 0; i < 6; i++) { NzApp *w = apps_get(six[i]); if (w && w->root) apps_close(w); }
+                    frames(2);
+                    ui_open_app(APP_RUNPROG); frames(3);
+                    check(!app_runprog_terminal() && !strcmp(app_runprog_status(), "No program to show (press B)"),
+                          "Program screen: ... and the refused program is not started later");
+                    apps_close(apps_get(APP_RUNPROG));
+                    ui_set_mode(UI_HANDHELD); frames(3);
+                }
+
                 /* opened and closed 10 times while running: no memory lost */
                 long before = 0;
                 for (int i = 0; i < 11; i++) {
@@ -3171,6 +3239,7 @@ int main(int argc, char **argv)
                 printf("      program screen: 10 x open/close: memory %+ld bytes\n", grew);
                 check(grew < 4096, "Program screen: opened and closed 10 times, no memory lost");
                 setenv("PATH", old_path, 1);
+                unsetenv("NZ_GAMES_DIRS");
             }
         }
         #undef WAIT_FOR

@@ -18,6 +18,7 @@ struct NzApp {
     void (*kbd)(NzApp *a, const KbEvent *ev);     /* a USB keyboard key */
     void (*tick)(NzApp *a);                       /* every frame, even when not in front */
     void (*destroy)(NzApp *a);                    /* free what create() made (root is deleted for you) */
+    int fullscreen;                               /* 1 = handheld mode: the whole 640 x 480 screen, no title bar */
     /* filled in by apps.c */
     lv_obj_t *root;                               /* NULL = not open */
     lv_obj_t *host;                               /* the handheld view screen, or the window */

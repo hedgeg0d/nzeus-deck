@@ -10,7 +10,7 @@ int app_runprog_open(const char *command, const char *keys);
 /* for tests */
 int app_runprog_running(void);                   /* 1 while the program runs */
 const char *app_runprog_row(int r);              /* row r of its screen as text ("" = none) */
-const char *app_runprog_status(void);            /* the message at the top ("" = the button hints) */
+const char *app_runprog_status(void);            /* the note shown over the program ("" = none) */
 void app_runprog_grid(int *cols, int *rows);     /* the screen's size in letters */
 lv_obj_t *app_runprog_terminal(void);            /* its terminal (vtwidget.h), NULL = none */
 

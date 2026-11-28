@@ -100,6 +100,12 @@ static lv_obj_t *make_handheld_view(NzApp *a, lv_obj_t **body)
     th_add(scr, TS_SCREEN);
     lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
+    if (a->fullscreen) {                           /* the whole screen, no title bar (the program screen) */
+        *body = th_box(scr, -1);
+        lv_obj_set_size(*body, 640, 480);
+        lv_obj_clear_flag(*body, LV_OBJ_FLAG_SCROLLABLE);
+        return scr;
+    }
     lv_obj_t *bar = th_box(scr, TS_BAR);           /* title bar: icon, name, B = back */
     lv_obj_set_size(bar, 640, HEADER_H);
     lv_obj_t *ic = lv_img_create(bar);
@@ -198,6 +204,7 @@ void apps_set_title(NzApp *a, const char *title)
     a->title = title;
     if (!a->host) return;
     if (a->in_window) { desktop_set_app_title(a, title); return; }
+    if (a->fullscreen) return;                                /* (no title bar) */
     lv_obj_t *bar = lv_obj_get_child(a->host, 0);             /* make_handheld_view: bar = child 0, */
     lv_obj_t *t = bar ? lv_obj_get_child(bar, 1) : NULL;      /* its title = child 1 (after the icon) */
     if (t && lv_obj_check_type(t, &lv_label_class)) lv_label_set_text(t, title);
