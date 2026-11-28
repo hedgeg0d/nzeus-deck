@@ -24,6 +24,9 @@
 #   ../../../../core/deck-modern/appstore/catalog.tsv (debian only; required)
 #                                    -> /usr/local/lib/nzeus/appstore/catalog.tsv (the App Store's
 #                                       list) + image-packages.txt (from ROOT's dpkg list)
+#   ../../../../core/deck-modern/appstore/nzeus-apps.tsv (debian only; when there)
+#                                    -> /usr/local/lib/nzeus/appstore/nzeus-apps.tsv (NZEUS apps:
+#                                       pinned community releases, design section 13)
 #   nzeus-modern (static)            -> /usr/local/bin/nzeus-modern
 #   /etc/nzeus-rootfs-release        (the RAM system checks NZEUS_ROOTFS_LAYOUT=1)
 #   NZ_AUTHORIZED_KEYS=FILE          -> /root/.ssh/authorized_keys (public keys only;
@@ -64,6 +67,10 @@ if test "$FLAVOUR" = debian; then
         die "the App Store list has $tested Tested programs; a release needs at least 10 (try them on a console, add them to tools/appstore/tested.txt, rebuild the list). For a test image, set NZ_APPSTORE_UNTESTED=1"
     fi
     test "$tested" -ge 10 || echo "apply-overlay: WARNING: test image: the App Store list has only $tested Tested programs (NZ_APPSTORE_UNTESTED=1)"
+    NZAPPS=${NZ_NZAPPS:-$REPO/core/deck-modern/appstore/nzeus-apps.tsv}
+    if test -f "$NZAPPS"; then
+        head -n 1 "$NZAPPS" | grep -q '^#nzeus-apps 1' || die "$NZAPPS is not a list of NZEUS apps (wrong first line)"
+    fi
 fi
 
 # put SRC DEST MODE: copy one file, refusing Windows line ends in text files
@@ -234,6 +241,7 @@ fi
 if test "$FLAVOUR" = debian; then
     AS=$ROOT/usr/local/lib/nzeus/appstore      # (CAT was checked at the start)
     put "$CAT" "$AS/catalog.tsv" 644
+    test -f "$NZAPPS" && put "$NZAPPS" "$AS/nzeus-apps.tsv" 644     # (checked at the start)
     ST=$ROOT/var/lib/dpkg/status
     test -s "$ST" || die "no Debian package list $ST (the packages must be installed first)"
     # one name per installed package: its Status line ends "ok installed"

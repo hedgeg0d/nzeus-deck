@@ -357,6 +357,8 @@ ok "emoji: pictures + index + licence copied byte for byte (a CR byte too), mode
 AS=$R/usr/local/lib/nzeus/appstore
 ok "App Store: the list is in /usr/local/lib/nzeus/appstore, unchanged, mode 644" \
     "cmp -s '$CATF' '$AS/catalog.tsv' && test \$(stat -c %a '$AS/catalog.tsv') = 644"
+ok "App Store: the NZEUS apps list is there too, unchanged, mode 644" \
+    "cmp -s '$REPO/core/deck-modern/appstore/nzeus-apps.tsv' '$AS/nzeus-apps.tsv' && test \$(stat -c %a '$AS/nzeus-apps.tsv') = 644"
 ok "App Store: image-packages.txt = the installed packages (held ones too), one bare name per line" \
     "test \"\$(cat '$AS/image-packages.txt')\" = \"\$(printf 'bash\nlibc6\npython3')\" && test \$(stat -c %a '$AS/image-packages.txt') = 644"
 mkdir -p "$T/root-nocat/var/lib/dpkg" && cp "$R/var/lib/dpkg/status" "$T/root-nocat/var/lib/dpkg/"

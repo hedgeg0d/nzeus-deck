@@ -34,6 +34,7 @@
 #include <unistd.h>
 #include "lvgl.h"
 #include "app_runprog.h"
+#include "nzapps.h"
 #include "apps.h"
 #include "appstore.h"
 #include "bgjob.h"
@@ -301,11 +302,13 @@ static const char *cat_name(int c)
     return as_category_name(c);
 }
 
-/* the program rows' texts: "Games - Slide tiles to reach 2048" and "installed" or its size */
+/* the program rows' texts: "Games - Slide tiles to reach 2048" and "installed" or its size
+ * (an NZEUS app: "Games - community app - ...", and "update" when one is ready) */
 static void row_texts(const AsEntry *e, char *sub, size_t sn, char *right, size_t rn)
 {
-    snprintf(sub, sn, "%s - %s", as_category_name(e->category), e->summary);
-    if (e->installed) snprintf(right, rn, "installed");
+    snprintf(sub, sn, "%s - %s%s", as_category_name(e->category), e->nzapp ? "community app - " : "", e->summary);
+    if (e->installed && e->newer) snprintf(right, rn, "update");
+    else if (e->installed) snprintf(right, rn, "installed");
     else size_text(e->size_kb, right, rn);
 }
 
@@ -370,7 +373,7 @@ static int build_categories(void)
     S.ncats = 0;
     if (S.search[0]) S.cats[S.ncats++] = CAT_SEARCH;
     for (int c = 0; c < AS_CAT_COUNT; c++) {
-        if ((c == AS_CAT_INSTALLED || c == AS_CAT_TESTED) && !as_list(c, &one, 1)) continue;
+        if ((c == AS_CAT_INSTALLED || c == AS_CAT_TESTED || c == AS_CAT_NZEUS) && !as_list(c, &one, 1)) continue;
         S.cats[S.ncats++] = c;
     }
     nzlist_clear(S.left);
@@ -415,6 +418,7 @@ static void set_hint(void)
     static const char *const h_repair[] = { "A", "Repair", "B", "Back" };
     static const char *const h_back[] = { "B", "Back" };
     static const char *const h_old[] = { "Y", "Remove", "B", "Back" };
+    static const char *const h_update[] = { "A", "Update", "Y", "Remove", "B", "Back" };
     const char *const *h = h_back;
     int n = 1;
     const AsEntry *e = as_get(S.prog);
@@ -425,6 +429,7 @@ static void set_hint(void)
     case ST_DETAILS:
         if (!e || !e->installed) { h = h_get; n = 2; }
         else if (e->old) { h = h_old; n = 2; }
+        else if (e->newer) { h = h_update; n = 3; }
         else if (e->is_lib) { h = h_lib; n = 3; }
         else { h = as_home_has(e->name) ? h_hide : h_show; n = 4; }
         break;
@@ -452,6 +457,21 @@ static void details_text(const AsEntry *e, char *s, size_t n)
         return;
     }
     size_text(e->size_kb, size, sizeof size);
+    if (e->nzapp) {                                  /* not from Debian: say whose it is, and its license */
+        int k = snprintf(s, n, "%s\n\nFrom a community developer: %s. Not part of Debian or NZEUS Deck.\n"
+                               "License: %s (the full text is installed with it).\n"
+                               "Tested on the console: version %s.     Size %s",
+                         e->summary, e->author, e->license, e->version, size);
+        if (k < 0 || (size_t)k >= n) return;
+        if (e->category == AS_CAT_GAMES)
+            k += snprintf(s + k, n - k, "\n\nGame and BIOS files are not included. Add your own.");
+        if (k < 0 || (size_t)k >= n) return;
+        if (e->installed && e->newer)
+            snprintf(s + k, n - k, "\n\nA newer version was tested. Press A to update.");
+        else if (e->installed)
+            snprintf(s + k, n - k, "\n\nInstalled. %s", as_home_has(e->name) ? "On the Home screen." : "Hidden from the Home screen.");
+        return;
+    }
     int k = snprintf(s, n, "%s\n\n%s\n\nSize %s     Version %s     %s",
                      e->summary,
                      e->tested ? "Tested: tried on a real NZEUS Deck." :
@@ -530,7 +550,14 @@ static void show(void)
             lv_label_set_text(S.body, "Its Home screen tile is gone too.");
         } else {
             lv_label_set_text_fmt(S.title, "Installed: %s", S.name);
+            NzAppInfo ai;
             if (e && e->is_lib) lv_label_set_text_fmt(S.body, "Use it in Python:  import %s\n\nPress A to open Python.", e->command);
+            else if (e && e->nzapp && nzapps_read(e->name, &ai) == 0 && !strcmp(ai.type, "hub"))
+                lv_label_set_text(S.body, "Press A to open it. The Games tile is on the Home screen's extra pages, "
+                                          "and Settings has a Games page.");
+            else if (e && e->nzapp && nzapps_read(e->name, &ai) == 0 && ai.system[0])
+                lv_label_set_text_fmt(S.body, "Copy your own games to the SD card, folder nzeus/games/roms/%s "
+                                              "(USB or the Files app).\n\nPress A to open it.", ai.system);
             else lv_label_set_text(S.body, "Press A to open it. It has a tile on the Home screen too.");
         }
         break;
@@ -610,6 +637,8 @@ static void ask_remove_now(int extra, const char *also)
         snprintf(q, sizeof q, "Remove %s?\nThis also removes %d other package%s that need%s it: %.120s%s",
                  S.name, extra, extra == 1 ? "" : "s", extra == 1 ? "s" : "", also,
                  strlen(also) > 120 ? "..." : "");
+    else if (as_get(S.prog) && as_get(S.prog)->nzapp)
+        snprintf(q, sizeof q, "Remove %s?\nYour games, BIOS files and saves are kept.", S.name);
     else
         snprintf(q, sizeof q, "Remove %s?\nIts Home screen tile goes too.", S.name);
     S.state = ST_DETAILS;
@@ -650,7 +679,11 @@ static void plan_done(void)
     char a[24], b[24];
     size_text(dl, a, sizeof a);
     size_text(space, b, sizeof b);
-    if (dl == 0 && space == 0)
+    const AsEntry *e = as_get(S.prog);
+    if (e && e->nzapp)
+        snprintf(q, sizeof q, "%s %s?\nFrom a community developer (%s). It downloads %s and uses %s of the card.",
+                 e->installed ? "Update" : "Install", S.name, e->author, a, b);
+    else if (dl == 0 && space == 0)
         snprintf(q, sizeof q, "Install %s?\nIt is on the card already: this adds it to the App Store. Keep the charger in.", S.name);
     else if (extra > 0)
         snprintf(q, sizeof q, "Install %s?\nIt downloads %s and uses %s of the card, with %d more package%s it needs. Keep the charger in.",
@@ -724,6 +757,7 @@ static void open_program(const AsEntry *e)
 {
     if (e->old) ui_toast("This program is no longer in the App Store list. Y removes it.");
     else if (e->is_lib) ui_open_app(APP_PYTHON);
+    else if (e->nzapp) nzapps_open(e->name);         /* its games list, then it runs full screen */
     else app_runprog_open_fit(e->command, e->keys, e->category == AS_CAT_GAMES);   /* games fit the screen */
 }
 
@@ -907,7 +941,7 @@ static int key(NzApp *a, int k)
         return key_list(k);
     case ST_DETAILS:
         if (!e) { S.state = ST_LIST; show(); return 1; }
-        if (k == NZ_KEY_A) { if (e->installed) open_program(e); else ask_install(); }
+        if (k == NZ_KEY_A) { if (e->installed && !e->newer) open_program(e); else ask_install(); }
         else if (k == NZ_KEY_Y) ask_remove();
         else if (k == NZ_KEY_X && e->installed && !e->is_lib && !e->old) {   /* Hide from Home / Show on Home */
             if (as_home_has(e->name)) as_home_remove(e->name); else as_home_add(e->name);
@@ -967,6 +1001,12 @@ const char *app_appstore_text(void)
     if (!S.body) return "";
     return lv_label_get_text(S.state == ST_LIST ? S.page_lbl : S.body);
 }
+const char *app_appstore_row_sub(int i)          /* row i's line under its name */
+{
+    lv_obj_t *t = S.right ? nzlist_sub_obj(S.right, i) : NULL;
+    return t ? lv_label_get_text(t) : "";
+}
+
 const char *app_appstore_row(int i)
 {
     lv_obj_t *t = S.right ? nzlist_title_obj(S.right, i) : NULL, *r = S.right ? nzlist_right_obj(S.right, i) : NULL;

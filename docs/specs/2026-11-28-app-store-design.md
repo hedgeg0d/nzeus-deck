@@ -566,3 +566,174 @@ download them anyway. The test logs are in `/data/nzeus/appstore-step0/`.
 File and function names beyond those above, the exact paging size, the exact
 wording of messages (plain words, sentence case, like the rest of the Deck),
 the TSV header format, and how the emulator test batches and caches its runs.
+
+## 13. NZEUS apps: programs that are not in Debian (added 2026-11-28)
+
+Status: **asked for by the owner on 2026-11-28** (the rules below are his).
+First user: a community PlayStation emulator, `github.com/hedgeg0d/nzeus-pcsx4all`
+(GPL v3). More emulators by the same developer may follow (Mega Drive, NES, SNES,
+Game Boy).
+
+### 13.1 What it is
+
+A shelf in the App Store, **NZEUS apps**, for programs made for this console
+that Debian 12 doesn't have. The program stays in its developer's own GitHub
+repository; the Deck only **lists** it. It is not built into the system image.
+To a new user it works like the rest of the store: the same list, A = Install,
+A = Open, Y = Remove. Its page says plainly that it comes from a community
+developer, not from Debian or from NZEUS Deck, and shows its license.
+
+### 13.2 The owner's rules
+
+- **Only an exact release the owner tested is listed.** Its list row pins the
+  version, the download address and the file's SHA-256. The helper refuses a
+  download whose SHA-256 differs. There is no "latest": an app changes only when
+  the owner pins a new version and checksum, and the store then offers
+  "Update to version N".
+- **No game files and no BIOS** are ever shipped, listed or downloaded by the
+  store. Users add their own. A release that contains game or BIOS files must not
+  be listed.
+- **Simple for new users:** the same flow as Debian programs; clearly marked as
+  from a community developer; the license shown.
+- **A Games tile or a Settings "Games" page appears only when the Games app is
+  installed**, so a Deck without games stays clean (13.7).
+
+### 13.3 The list: `nzeus-apps.tsv` (hand-kept by the owner)
+
+`core/deck-modern/appstore/nzeus-apps.tsv`, shipped next to `catalog.tsv` as
+`/usr/local/lib/nzeus/appstore/nzeus-apps.tsv` (mode 644). First line
+`#nzeus-apps 1`, then one tab-separated row per app (9 fields):
+
+```
+name       category version size_kb url              sha256   author    license  summary
+nzeus-ps1  games    1.0     2600    https://github.com/hedgeg0d/nzeus-pcsx4all/releases/download/v1.0/nzeus-ps1-1.0.tar.gz
+                                                     (64 hex) hedgeg0d  GPL-3.0  PlayStation emulator (PCSX4ALL)
+```
+
+- `name`: like a Debian name (`a-z 0-9 + . -`), and not the name of a Debian
+  program in `catalog.tsv`.
+- `url`: only `https://github.com/OWNER/REPO/releases/download/TAG/FILE`. Never a
+  branch, never `latest`.
+- `sha256`: 64 lower-case hex digits, of the file at that address.
+- `size_kb`: the download's size (shown in the store, used for the space check).
+- A damaged row hides the whole shelf (never a half list), like `catalog.tsv`.
+
+Why a separate file and not rows in `catalog.tsv`: `catalog.tsv` is made by a
+script from Debian's files and has thousands of rows; this one is a handful of
+rows written and checked by hand, and it carries the address and checksum.
+
+### 13.4 What a release contains, where it goes, how it starts
+
+The contract for developers is **`docs/GAMES-APPS.md`**: the release file and
+its `nzeus-app.txt`, the folders, what install, update and remove do, how a
+program is started, and how the Games tile and Settings page appear. In short:
+
+- One `NAME-VERSION.tar.gz` (at most 64 MB, 256 MB unpacked): `nzeus-app.txt`,
+  the program (a mipsel program for this console; static is best), the license
+  text, a `README.txt`; `icon.png` and `screenshot.png` optional (kept for later
+  store versions). Only plain files and folders. No games, no BIOS.
+- `nzeus-app.txt` keys: `name`, `version` (both must match the list row),
+  `title`, `type` (`hub` = the Games app, `player` = an emulator program,
+  `core` = a part the Games app loads, `app` = anything else), `run`
+  (`{file}` = the chosen game), `settings` (the Games app's settings options),
+  `files` (endings), `system` (`psx megadrive nes snes gb gbc gba`), `license`.
+- **Why not a `.deb`:** a `.deb` runs its own install scripts as root and goes
+  into dpkg's database, which section 6.4 keeps for Debian's own signed
+  packages. A plain archive in its own folder can't touch the system and is
+  removed by deleting that folder.
+
+**The folder layout** (agreed by the owner and hedgeg0d, 2026-11-28). All of it
+is set in two places that change together: the top of `nzeus-apps.sh` and the
+top of `nzapps.c`.
+
+| What | Where |
+|---|---|
+| the Games app, players (the store installs, updates, removes) | `/data/nzeus/deck/nzeus/games/NAME/` |
+| cores (the store) | `/data/nzeus/deck/nzeus/games/cores/NAME/` |
+| other apps (the store) | `/data/nzeus/nzapps/NAME/` |
+| saves (the programs) | `/data/nzeus/deck/nzeus/games/saves/SYSTEM/` (ext4: safe on power loss) |
+| games, ROMs (the user) | `/sdcard/nzeus/games/roms/SYSTEM/` (the card's big FAT32 partition) |
+| BIOS files (the user) | `/sdcard/nzeus/games/bios/` |
+
+Remove and update touch the app's own folder only, never `roms`, `bios` or
+`saves`. The names `cores`, `saves`, `roms` and `bios` can't be app names.
+
+### 13.5 Installing, opening, updating, removing
+
+The same helper and the same commands (`plan`, `install`, `plan-remove`,
+`remove`, `status`); the helper sees from `nzeus-apps.tsv` that the name is an
+NZEUS app. Steps in `docs/GAMES-APPS.md` section 4.
+
+- **plan:** the clock check (HTTPS needs it), GitHub must answer, space on
+  `/data` for twice the download plus 50 MB. Prints `DOWNLOAD kb`, `SPACE kb`,
+  `EXTRA 0`.
+- **install:** download, size, **SHA-256** ("The download is not the version
+  that was tested, so it was not installed."), archive check, unpack into a
+  temporary folder, description check, permissions (only the program runs),
+  then the move into place; the user's folders are made when missing (with a
+  note file); a Home tile for `hub` and `app` types only.
+- **status:** `INSTALLED name`; also `NEWER name` when the owner pinned another
+  version (the store offers **A = Update**); `OLD name` when the list no longer
+  has it (it can still be removed).
+- **open (the Deck, `nzapps.c`):** the Games app and apps start full screen
+  through the Deck's existing hand-over (`hw_fullscreen_run`, as the Web app
+  does with NetSurf), as `env HOME=SAVES NZ_GAMES_ROMS=... NZ_GAMES_BIOS=...
+  NZ_GAMES_SAVES=... NZ_GAMES_CORES=... PROGRAM OPTIONS`. A player opened from
+  the store first lists the user's games in `roms/SYSTEM` (its endings, one
+  folder level down, at most 32); with none: "No games yet" and where to copy
+  them. A core is opened from the Games app.
+- **remove:** the app's own folder and its Home tile; the question says the
+  user's games are kept.
+
+### 13.6 In the store
+
+- The **Games** category starts with the NZEUS apps, in the list file's order:
+  the Games app first, then the emulators; then Debian's terminal games. They
+  also have a shelf of their own, **NZEUS apps**, after Tested (hidden while
+  the list has none). Rows say "community app".
+- The details page: the summary; "From a community developer: AUTHOR. Not part
+  of Debian or NZEUS Deck."; "License: LICENSE (the full text is installed with
+  it)."; "Tested on the console: version N."; for games, "Game and BIOS files
+  are not included. Add your own."; then A = Install / Open / Update, Y =
+  Remove, B = Back.
+
+### 13.7 The Games tile and the Settings "Games" page
+
+Both exist only while the Games app (`type=hub`) is installed. The check is
+`nzapps_games_app()` in `apps/nzeus-gui/nzapps.c`.
+
+- **The Games tile** is the Games app's own Home tile on the extra Home pages
+  (never the first page of 12 apps). Installing adds it, removing takes it away.
+- **Settings > Games** (the last section, hidden without the Games app): the
+  Games app's name and version, where games, BIOS files and saves go, and a
+  **Games app settings** button that starts the Games app with its `settings=`
+  options.
+- **Who builds what (agreed 2026-11-28):** NZEUS Deck builds the store side
+  (this section), the hook, and a **placeholder Games app**
+  (`tools/appstore/games-placeholder/`, with `make_release.py`) that proves it.
+  hedgeg0d builds the real Games app, the emulators and per-game presets
+  (settings only, matched by game serial), and plugs them into the hook.
+
+### 13.8 Tests
+
+- Helper (`test_apps.py`): a fake `curl` serves made-up releases. A good install
+  lands in its folder with the right files and a Home tile; a wrong SHA-256, a
+  list address that isn't a GitHub release (or uses `latest`), an archive with a
+  link, `..`, an absolute path or no program, a too-big file, a description with
+  the wrong name or version: each refused, with nothing left behind; `status`
+  gives `INSTALLED`, `NEWER`, `OLD`; remove keeps the games folder; a Debian name
+  in `nzeus-apps.tsv` is refused.
+- Store (`fake_frontend.c`): the shelf and its marking, the details text with
+  author and license, install through the fake helper, Open with no games (the
+  message), Open with a game (the fake full-screen program gets the right
+  program, file and `HOME`), Update offered for `NEWER`, the Games check.
+- Console: the placeholder Games app and a stand-in emulator (the real one has
+  no release yet) installed, opened and removed; a real GitHub download checked
+  against its SHA-256.
+
+### 13.9 Open
+
+- **Many games:** the game list shows at most 32 (A to Z). The real Games app
+  replaces it; a bigger list in the store is for later if needed.
+- `icon.png` and `screenshot.png` are in the release format now so that later
+  store versions can show them without asking developers again.

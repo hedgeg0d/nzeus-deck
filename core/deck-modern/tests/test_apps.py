@@ -1025,5 +1025,347 @@ class Apps(unittest.TestCase):
             subprocess.run([busybox, "sh", "-n", str(SCRIPT)], check=True)
 
 
+
+# ---------------------------------------------------------------- NZEUS apps (spec section 13)
+
+import hashlib
+import io
+import tarfile
+
+NZ_URL = "https://github.com/dev/nzeus-thing/releases/download/v1.0/nzeus-thing-1.0.tar.gz"
+NZ_MANIFEST = ("name=nzeus-thing\nversion=1.0\ntitle=Test emulator\ntype=player\n"
+               "run=bin/thing -iso {file}\nfiles=.cue .iso\nsystem=psx\nlicense=gpl.txt\n")
+
+# curl, also downloading: "-o FILE URL" copies $FAKE/dl/<the URL's last part> to FILE
+NZ_CURL = r'''#!/bin/sh
+echo "curl $*" >> "$FAKE/calls"
+test -f "$FAKE/curl.fail" && exit 6
+out=""; prev=""; last=""
+for a in "$@"; do test "$prev" = "-o" && out=$a; prev=$a; last=$a; done
+if test -n "$out"; then
+    f="$FAKE/dl/${last##*/}"
+    test -f "$f" || exit 22
+    cp "$f" "$out"; exit 0
+fi
+if test -f "$FAKE/curl-headers.txt"; then cat "$FAKE/curl-headers.txt"; else
+    printf 'HTTP/1.1 200 OK\r\nDate: Sun, 29 Nov 2026 09:00:00 GMT\r\n\r\n'
+fi
+'''
+
+
+def make_release(manifest=NZ_MANIFEST, program=True, extra=()):
+    """A release archive (.tar.gz bytes): nzeus-app.txt, bin/thing, gpl.txt, plus `extra`
+    members: (name, kind, data) with kind "file", "dir", "symlink" or "hardlink"."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        def add(name, data, mode=0o644):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            info.mode = mode
+            tar.addfile(info, io.BytesIO(data))
+        if manifest is not None:
+            add("nzeus-app.txt", manifest.encode())
+        if program:
+            d = tarfile.TarInfo("bin")
+            d.type = tarfile.DIRTYPE
+            d.mode = 0o755
+            tar.addfile(d)
+            add("bin/thing", b"#!/bin/sh\necho thing\n", 0o4755)     # (set-user-ID: must be dropped)
+        add("gpl.txt", b"GNU GENERAL PUBLIC LICENSE\n", 0o777)
+        for name, kind, data in extra:
+            info = tarfile.TarInfo(name)
+            if kind == "file":
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+            elif kind == "dir":
+                info.type = tarfile.DIRTYPE
+                tar.addfile(info)
+            else:
+                info.type = tarfile.SYMTYPE if kind == "symlink" else tarfile.LNKTYPE
+                info.linkname = data
+                tar.addfile(info)
+    return buf.getvalue()
+
+
+class NzApps(unittest.TestCase):
+    # (the Apps tests' setting up and helpers, without running the Apps tests again)
+    tearDown = Apps.tearDown
+    say_fake = Apps.say_fake
+    run_apps = Apps.run_apps
+    calls = Apps.calls
+    installed = Apps.installed
+
+    def setUp(self):
+        Apps.setUp(self)
+        curl = Path(self.env["PATH"].split(":")[0]) / "curl"
+        curl.write_text(NZ_CURL, newline="\n")
+        self.nzdir = self.root / "data" / "nzapps"          # other apps, and the downloads
+        self.games = self.deck / "games"                     # the Games app, players, cores/, saves/
+        self.sd = self.root / "sdcard" / "nzeus" / "games"   # roms/SYSTEM, bios (the FAT partition)
+        self.nzlist = self.root / "nzeus-apps.tsv"
+        self.env.update(NZ_APPS_NZAPPS=str(self.nzlist), NZ_APPS_NZAPP_DIR=str(self.nzdir),
+                        NZ_APPS_SD_GAMES=str(self.sd))
+        self.app = self.games / "nzeus-thing"                # (a player goes here)
+        (self.fake / "dl").mkdir()
+        self.publish(make_release())
+
+    def publish(self, data, url=NZ_URL, version="1.0", sha=None, size_kb=None, name="nzeus-thing"):
+        """Put a release "on GitHub" (the fake curl's folder) and pin it in nzeus-apps.tsv."""
+        (self.fake / "dl" / url.rsplit("/", 1)[1]).write_bytes(data)
+        sha = sha or hashlib.sha256(data).hexdigest()
+        size_kb = size_kb if size_kb is not None else len(data) // 1024 + 1
+        row = "\t".join([name, "games", version, str(size_kb), url, sha, "dev", "GPL-3.0",
+                         "Test emulator for the console"])
+        self.nzlist.write_text("#nzeus-apps 1\n" + row + "\n", newline="\n")
+
+    def leftovers(self):
+        """Anything an install left in the apps folder besides finished apps."""
+        if not self.nzdir.exists():
+            return []
+        return sorted(p.name for p in self.nzdir.iterdir() if p.name.startswith("."))
+
+    def downloads(self):
+        return [c for c in self.calls() if c.startswith("curl ") and " -o " in c]
+
+    def test_plan_and_install_a_good_release(self):
+        plan = self.run_apps("plan", "nzeus-thing")
+        self.assertEqual(plan.returncode, 0, plan.stdout)
+        self.assertIn("EXTRA 0", plan.stdout)
+        self.assertIn("DOWNLOAD ", plan.stdout)
+        result = self.run_apps("install", "nzeus-thing")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("STEP download", result.stdout)
+        self.assertTrue(result.stdout.rstrip().endswith("DONE"), result.stdout)
+        app = self.app
+        self.assertTrue((app / "nzeus-app.txt").is_file(), "a player goes into games/NAME")
+        mode = (app / "bin/thing").stat().st_mode
+        self.assertEqual(mode & 0o7777, 0o755, "the program runs, and is not set-user-ID")
+        self.assertEqual((app / "gpl.txt").stat().st_mode & 0o7777, 0o644, "nothing else runs")
+        self.assertTrue((self.sd / "roms/psx/PUT-YOUR-GAMES-HERE.txt").is_file(), "games: the card's big partition")
+        self.assertTrue((self.sd / "bios/PUT-BIOS-FILES-HERE.txt").is_file())
+        self.assertTrue((self.games / "saves/psx").is_dir(), "saves: on /data")
+        self.assertEqual(self.installed(), ["nzeus-thing"])
+        home = self.appdir / "home.txt"
+        self.assertFalse(home.exists() and "nzeus-thing" in home.read_text().split(),
+                         "a player gets no Home tile (the Games app opens it)")
+        self.assertEqual(self.leftovers(), [])
+        self.assertEqual([c for c in self.calls() if c.startswith("apt-get ")], [], "apt is never used")
+        self.assertEqual(len(self.downloads()), 1)
+        self.assertIn(NZ_URL, self.downloads()[0])
+        status = self.run_apps("status")
+        self.assertIn("INSTALLED nzeus-thing", status.stdout)
+        self.assertNotIn("NEWER", status.stdout)
+
+    def test_wrong_checksum_is_refused(self):
+        self.publish(make_release(), sha="0" * 64)
+        result = self.run_apps("install", "nzeus-thing")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not the version that was tested", result.stdout)
+        self.assertFalse(self.app.exists())
+        self.assertEqual(self.leftovers(), [])
+        self.assertEqual(self.installed(), [])
+        self.assertFalse((self.sd / "roms").exists())
+
+    def test_only_a_pinned_github_release_address(self):
+        bad = [
+            "https://github.com/dev/nzeus-thing/releases/latest/download/nzeus-thing-1.0.tar.gz",
+            "http://github.com/dev/nzeus-thing/releases/download/v1.0/nzeus-thing-1.0.tar.gz",
+            "https://example.com/dev/nzeus-thing/releases/download/v1.0/nzeus-thing-1.0.tar.gz",
+            "https://github.com/dev/nzeus-thing/archive/refs/heads/main.tar.gz",
+            "https://github.com/dev/nzeus-thing/releases/download/../x/nzeus-thing-1.0.tar.gz",
+            "https://github.com/dev/nzeus-thing/releases/download/v1.0/a;b.tar.gz",
+        ]
+        for url in bad:
+            with self.subTest(url=url):
+                self.publish(make_release(), url=url)
+                result = self.run_apps("install", "nzeus-thing")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("damaged", result.stdout)
+                self.assertEqual(self.downloads(), [])
+
+    def test_a_damaged_row_is_refused(self):
+        for sha, size, version in (("abc", "10", "1.0"), ("A" * 64, "10", "1.0"), ("0" * 64, "ten", "1.0"),
+                                   ("0" * 64, "10", "1.0;x")):
+            with self.subTest(sha=sha, size=size, version=version):
+                row = "\t".join(["nzeus-thing", "games", version, size, NZ_URL, sha, "dev", "GPL-3.0", "x"])
+                self.nzlist.write_text("#nzeus-apps 1\n" + row + "\n", newline="\n")
+                result = self.run_apps("install", "nzeus-thing")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("damaged", result.stdout)
+        self.assertEqual(self.downloads(), [])
+
+    def test_unsafe_archives_are_refused_and_leave_nothing(self):
+        cases = {
+            "a link": make_release(extra=[("evil", "symlink", "/etc/passwd")]),
+            "a hard link": make_release(extra=[("evil", "hardlink", "gpl.txt")]),
+            "..": make_release(extra=[("../escape.txt", "file", b"x")]),
+            "a path inside ..": make_release(extra=[("bin/../../escape.txt", "file", b"x")]),
+            "an absolute path": make_release(extra=[("/tmp/escape.txt", "file", b"x")]),
+            "no program": make_release(program=False),
+            "no description": make_release(manifest=None),
+            "the wrong name": make_release(manifest=NZ_MANIFEST.replace("name=nzeus-thing", "name=other")),
+            "the wrong version": make_release(manifest=NZ_MANIFEST.replace("version=1.0", "version=0.9")),
+            "a program outside": make_release(manifest=NZ_MANIFEST.replace("run=bin/thing", "run=/bin/sh")),
+            "a bad system name": make_release(manifest=NZ_MANIFEST.replace("system=psx", "system=../x")),
+            "an unknown type": make_release(manifest=NZ_MANIFEST.replace("type=player", "type=driver")),
+            "not an archive": b"this is not a tar.gz file at all",
+        }
+        for what, data in cases.items():
+            with self.subTest(what=what):
+                self.publish(data)
+                result = self.run_apps("install", "nzeus-thing")
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertTrue(result.stdout.splitlines()[-1].startswith("error "), result.stdout)
+                self.assertFalse(self.app.exists(), what)
+                self.assertFalse((self.nzdir / "nzeus-thing").exists(), what)
+                self.assertEqual(self.leftovers(), [], what)
+                self.assertEqual(self.installed(), [], what)
+                self.assertFalse((self.root / "escape.txt").exists())
+                self.assertFalse(Path("/tmp/escape.txt").exists())
+
+    def test_too_big_is_refused_before_downloading(self):
+        self.publish(make_release(), size_kb=65537)
+        result = self.run_apps("plan", "nzeus-thing")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("too big", result.stdout)
+        self.assertEqual(self.downloads(), [])
+
+    def test_no_internet_and_no_space(self):
+        (self.fake / "curl.fail").write_text("")
+        result = self.run_apps("plan", "nzeus-thing")
+        self.assertIn("No internet", result.stdout)
+        (self.fake / "curl.fail").unlink()
+        self.say_fake("free_kb", "1000")
+        result = self.run_apps("install", "nzeus-thing")
+        self.assertIn("Not enough space", result.stdout)
+        self.assertEqual(self.downloads(), [])
+
+    def test_a_debian_name_is_not_an_nzeus_app(self):
+        self.publish(make_release(), name="ninvaders")
+        result = self.run_apps("plan", "ninvaders")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("damaged", result.stdout)
+
+    def test_newer_pinned_version_then_update(self):
+        self.assertEqual(self.run_apps("install", "nzeus-thing").returncode, 0)
+        url2 = NZ_URL.replace("1.0", "1.1")
+        self.publish(make_release(manifest=NZ_MANIFEST.replace("version=1.0", "version=1.1")),
+                     url=url2, version="1.1")
+        status = self.run_apps("status")
+        self.assertIn("INSTALLED nzeus-thing", status.stdout)
+        self.assertIn("NEWER nzeus-thing", status.stdout)
+        result = self.run_apps("install", "nzeus-thing")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        text = (self.app / "nzeus-app.txt").read_text()
+        self.assertIn("version=1.1", text)
+        self.assertEqual(self.leftovers(), [])
+        self.assertNotIn("NEWER", self.run_apps("status").stdout)
+        self.assertEqual(self.installed(), ["nzeus-thing"])
+
+    def test_a_failed_update_keeps_the_old_version(self):
+        self.assertEqual(self.run_apps("install", "nzeus-thing").returncode, 0)
+        self.publish(make_release(program=False), url=NZ_URL.replace("1.0", "1.1"), version="1.1")
+        result = self.run_apps("install", "nzeus-thing")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("version=1.0", (self.app / "nzeus-app.txt").read_text())
+        self.assertTrue((self.app / "bin/thing").is_file())
+
+    def test_remove_keeps_the_users_games(self):
+        self.assertEqual(self.run_apps("install", "nzeus-thing").returncode, 0)
+        game = self.sd / "roms/psx/my game.cue"
+        game.write_text("my own game")
+        bios = self.sd / "bios/scph1001.bin"
+        bios.write_text("my own BIOS")
+        save = self.games / "saves/psx/card1.mcd"
+        save.write_text("my own save")
+        plan = self.run_apps("plan-remove", "nzeus-thing")
+        self.assertEqual(plan.returncode, 0, plan.stdout)
+        self.assertIn("EXTRA 0", plan.stdout)
+        result = self.run_apps("remove", "nzeus-thing")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(self.app.exists())
+        self.assertTrue(game.is_file() and bios.is_file() and save.is_file(),
+                        "the user's games, BIOS files and saves are kept")
+        self.assertEqual(self.installed(), [])
+        self.assertEqual([c for c in self.calls() if c.startswith("apt-get ")], [])
+
+    def test_an_app_that_left_the_list_is_old_and_removable(self):
+        self.assertEqual(self.run_apps("install", "nzeus-thing").returncode, 0)
+        self.nzlist.write_text("#nzeus-apps 1\n", newline="\n")
+        self.assertIn("OLD nzeus-thing", self.run_apps("status").stdout)
+        result = self.run_apps("remove", "nzeus-thing")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(self.app.exists())
+
+    def test_status_forgets_an_app_deleted_by_hand(self):
+        self.assertEqual(self.run_apps("install", "nzeus-thing").returncode, 0)
+        shutil.rmtree(self.app)
+        status = self.run_apps("status")
+        self.assertNotIn("nzeus-thing", status.stdout)
+        self.assertEqual(self.installed(), [])
+
+    def test_only_store_installed_apps_are_removed(self):
+        self.app.mkdir(parents=True)
+        (self.app / "nzeus-app.txt").write_text("name=nzeus-thing\n")
+        result = self.run_apps("remove", "nzeus-thing")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not installed from the App Store", result.stdout)
+        self.assertTrue(self.app.exists())
+
+    def install_as(self, type_line, program=True):
+        manifest = NZ_MANIFEST.replace("type=player\n", type_line)
+        self.publish(make_release(manifest=manifest, program=program))
+        return self.run_apps("install", "nzeus-thing")
+
+    def home_tiles(self):
+        home = self.appdir / "home.txt"
+        return home.read_text().split() if home.exists() else []
+
+    def test_the_games_app_goes_into_games_and_gets_a_home_tile(self):
+        result = self.install_as("type=hub\n")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue((self.games / "nzeus-thing" / "nzeus-app.txt").is_file())
+        self.assertEqual(self.home_tiles(), ["nzeus-thing"])
+        self.assertTrue((self.sd / "bios").is_dir() and (self.games / "saves").is_dir())
+
+    def test_a_core_goes_into_cores_needs_no_program_and_gets_no_tile(self):
+        result = self.install_as("type=core\n", program=False)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        core = self.games / "cores" / "nzeus-thing"
+        self.assertTrue((core / "nzeus-app.txt").is_file())
+        self.assertFalse([f for f in core.rglob("*") if f.is_file() and f.stat().st_mode & 0o111],
+                         "nothing in a core is runnable")
+        self.assertEqual(self.home_tiles(), [])
+        self.assertIn("INSTALLED nzeus-thing", self.run_apps("status").stdout)
+        self.assertEqual(self.run_apps("remove", "nzeus-thing").returncode, 0)
+        self.assertFalse(core.exists())
+
+    def test_an_app_without_a_type_goes_into_nzapps_with_a_tile(self):
+        result = self.install_as("")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue((self.nzdir / "nzeus-thing" / "nzeus-app.txt").is_file())
+        self.assertEqual(self.home_tiles(), ["nzeus-thing"])
+
+    def test_an_update_that_changes_type_moves_it(self):
+        self.assertEqual(self.run_apps("install", "nzeus-thing").returncode, 0)      # a player
+        url2 = NZ_URL.replace("1.0", "1.1")
+        manifest = NZ_MANIFEST.replace("version=1.0", "version=1.1").replace("type=player", "type=app")
+        self.publish(make_release(manifest=manifest), url=url2, version="1.1")
+        result = self.run_apps("install", "nzeus-thing")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(self.app.exists())
+        self.assertIn("version=1.1", (self.nzdir / "nzeus-thing" / "nzeus-app.txt").read_text())
+        self.assertEqual(self.leftovers(), [])
+
+    def test_the_games_folders_own_names_are_refused(self):
+        for name in ("saves", "cores", "roms", "bios"):
+            with self.subTest(name=name):
+                self.publish(make_release(), name=name)
+                result = self.run_apps("install", name)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("damaged", result.stdout)
+        self.assertEqual(self.downloads(), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

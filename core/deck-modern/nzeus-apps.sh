@@ -4,7 +4,8 @@
 # (apps/nzeus-gui/appstore.c) never builds an apt command line itself: it calls
 # this script with ONE program name, and reads the lines it prints:
 #
-#   status        INSTALLED name (one per program the store installed),
+#   status        INSTALLED name (one per program the store installed; NEWER name
+#                 too when an NZEUS app has a newer pinned version),
 #                 OLD name (one the store installed that this list no longer has:
 #                 it can still be removed), BROKEN (an install was interrupted). When no job is running it
 #                 also forgets programs that were removed some other way (Terminal)
@@ -28,6 +29,10 @@
 #   - one job at a time (a lock), and never while the Update app is working;
 #   - Debian's own signatures are always checked: no other source, no
 #     "allow unauthenticated".
+# NZEUS apps (programs not in Debian, spec section 13): a name in nzeus-apps.tsv
+# is downloaded from its pinned GitHub release, checked against its SHA-256 and
+# unpacked into a folder of its own (apt is not used); removing deletes that
+# folder only. The contract for their developers: docs/GAMES-APPS.md.
 # NZ_APPS_* change paths and programs (PC tests only). Works with dash and BusyBox ash.
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none
 set -f                                            # no file-name patterns in text we split (apt's output, headers)
@@ -57,6 +62,18 @@ DPKG_UPDATES=${NZ_APPS_DPKG_UPDATES:-/var/lib/dpkg/updates}  # dpkg's journal (f
 ARCHIVES=${NZ_APPS_ARCHIVES:-/var/cache/apt/archives}         # the downloaded .deb files
 PLANNED=$APPDIR/planned.txt                       # "NAME DL SP EX" from the last plan
 GONE=$APPDIR/gone.txt                             # (status: programs removed some other way)
+NZAPPS_LIST=${NZ_APPS_NZAPPS:-/usr/local/lib/nzeus/appstore/nzeus-apps.tsv}   # NZEUS apps (section 13)
+# Where NZEUS apps and games live (docs/GAMES-APPS.md; the Deck's copy of these
+# is at the top of apps/nzeus-gui/nzapps.c: change both together)
+GAMES_HOME=${NZ_APPS_GAMES_HOME:-$D/games}        # the Games app and players: GAMES_HOME/NAME
+CORES_DIR=$GAMES_HOME/cores                       # cores: CORES_DIR/NAME
+SAVES_DIR=$GAMES_HOME/saves                       # saves: SAVES_DIR/SYSTEM (ext4: safe on power loss)
+SD_GAMES=${NZ_APPS_SD_GAMES:-/sdcard/nzeus/games} # on the card's big FAT partition:
+ROMS_DIR=$SD_GAMES/roms                           #   the user's games: ROMS_DIR/SYSTEM
+BIOS_DIR=$SD_GAMES/bios                           #   the user's BIOS files
+NZAPP_DIR=${NZ_APPS_NZAPP_DIR:-/data/nzeus/nzapps}   # other NZEUS apps: NZAPP_DIR/NAME (and downloads)
+NZAPP_MAX_KB=65536                                # an NZEUS app's download: at most 64 MB
+NZAPP_UNPACKED_MAX_KB=262144                      # ... and 256 MB unpacked
 
 SPARE_KB=51200                                    # always keep 50 MB free
 LISTS_KB=53248                                    # Debian's list: about 52 MB on the card
@@ -82,7 +99,7 @@ check_name() {
     test -n "$1" || fail "No program name given."
     valid_name "$1" || fail "That is not a program name."
     test -s "$CATALOG" || fail "The list of programs is missing."
-    in_catalog "$1" || fail "That program is not in the App Store list."
+    in_catalog "$1" || is_nzapp "$1" || fail "That program is not in the App Store list."
 }
 
 # for a removal: the name may also be one the store installed that a newer list
@@ -91,7 +108,7 @@ check_name_for_remove() {
     test -n "$1" || fail "No program name given."
     valid_name "$1" || fail "That is not a program name."
     test -s "$CATALOG" || fail "The list of programs is missing."
-    in_catalog "$1" || grep -Fxq -- "$1" "$INSTALLED" 2>/dev/null ||
+    in_catalog "$1" || is_nzapp "$1" || grep -Fxq -- "$1" "$INSTALLED" 2>/dev/null ||
         fail "That program is not in the App Store list."
 }
 
@@ -144,17 +161,21 @@ to_kb() {
     esac
 }
 
-# free kilobytes on the system
+# free kilobytes on the system (or on the file system of folder $1)
 free_kb() {
-    set -- $(df -kP "$ROOTFS" 2>/dev/null | tail -n 1)
+    set -- $(df -kP "${1:-$ROOTFS}" 2>/dev/null | tail -n 1)
     case "$4" in ''|*[!0-9]*) echo 0 ;; *) echo "$4" ;; esac
 }
 
 # fail with "Not enough space: needs X MB, Y MB free." unless NEED_KB are free
 need_space() {
-    free=$(free_kb)
-    if test "$free" -lt "$1"; then
-        fail "Not enough space: needs $(( ($1 + 1023) / 1024 )) MB, $(( free / 1024 )) MB free."
+    need_space_at "$ROOTFS" "$1"
+}
+
+need_space_at() {
+    free=$(free_kb "$1")
+    if test "$free" -lt "$2"; then
+        fail "Not enough space: needs $(( ($2 + 1023) / 1024 )) MB, $(( free / 1024 )) MB free."
     fi
 }
 
@@ -489,7 +510,7 @@ forget_installed() {
 
 # is NAME a program (kind "prog" in the catalog), not a Python library?
 is_program() {
-    cut -f1,3 "$CATALOG" 2>/dev/null | grep -Fxq -- "$(printf "%s\tprog" "$1")"
+    cut -f1,3 "$CATALOG" 2>/dev/null | grep -Fxq -- "$(printf "%s\tprog" "$1")" || is_nzapp "$1"
 }
 
 # give program NAME a Home tile: add it to home.txt once (temp file + rename:
@@ -528,6 +549,219 @@ check_remove() {
     esac
 }
 
+# ---------------------------------------------------------------- NZEUS apps
+# Programs that are not in Debian, from a release on their developer's GitHub
+# (spec section 13, the contract: docs/GAMES-APPS.md). nzeus-apps.tsv pins each
+# one: version, address, SHA-256. apt and dpkg never see them. Each lives in a
+# folder of its own (nzapp_target), so removing one deletes only that folder:
+# never the user's games, BIOS files or saves.
+
+# the row of nzeus-apps.tsv for NAME (tab-separated), or nothing
+nzapp_row() {
+    test -s "$NZAPPS_LIST" || return 0
+    head -n 1 "$NZAPPS_LIST" | grep -q '^#nzeus-apps 1' || return 0
+    awk -F '\t' -v n="$1" 'NR > 1 && $1 == n { print; exit }' "$NZAPPS_LIST"
+}
+
+is_nzapp() {
+    test -n "$(nzapp_row "$1")"
+}
+
+# where an app of TYPE goes: the Games app and players GAMES_HOME/NAME, cores
+# CORES_DIR/NAME, anything else NZAPP_DIR/NAME
+nzapp_target() {
+    case "$1" in
+        hub|player) echo "$GAMES_HOME/$2" ;;
+        core) echo "$CORES_DIR/$2" ;;
+        *) echo "$NZAPP_DIR/$2" ;;
+    esac
+}
+
+# the folder NAME is installed in (one of the three), or nothing
+nzapp_home() {
+    for d in "$GAMES_HOME/$1" "$CORES_DIR/$1" "$NZAPP_DIR/$1"; do
+        if test -f "$d/nzeus-app.txt"; then echo "$d"; return 0; fi
+    done
+}
+
+# is NAME an NZEUS app that is on this console?
+has_nzapp_dir() {
+    test -n "$(nzapp_home "$1")"
+}
+
+# the row's fields into A_VER A_KB A_URL A_SHA; 1 = a damaged row (never used then)
+nzapp_fields() {
+    case "$1" in cores|saves|roms|bios) return 1 ;; esac      # (the games folders' own names)
+    row=$(nzapp_row "$1")
+    test -n "$row" || return 1
+    old_ifs=$IFS
+    IFS='	'                                        # (a tab: empty fields would vanish, so 9 = none is empty)
+    set -- $row
+    IFS=$old_ifs
+    test $# = 9 || return 1
+    A_VER=$3; A_KB=$4; A_URL=$5; A_SHA=$6
+    case "$A_KB" in ''|*[!0-9]*) return 1 ;; esac
+    case "$A_VER" in ''|*[!A-Za-z0-9.+~-]*) return 1 ;; esac
+    case "$A_SHA" in *[!0-9a-f]*) return 1 ;; esac
+    test "${#A_SHA}" = 64 || return 1
+    # a release file on GitHub, exactly: never a branch, never "latest", never anywhere else
+    printf '%s\n' "$A_URL" |
+        grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases/download/[A-Za-z0-9_.+-]+/[A-Za-z0-9_.+-]+$' ||
+        return 1
+    case "$A_URL" in */../*|*/..|*/./*) return 1 ;; esac
+    return 0
+}
+
+# the value of KEY in an app's nzeus-app.txt ("key=value" lines), first one only
+manifest_value() {
+    sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1 | tr -d '\r'
+}
+
+# the folders must be real folder paths (things are deleted in them)
+nzapp_dir_ok() {
+    for d in "$NZAPP_DIR" "$GAMES_HOME" "$SD_GAMES"; do
+        case "$d" in /*/*) ;; *) fail "The NZEUS apps folder is wrong." ;; esac
+        case "$d" in *..*) fail "The NZEUS apps folder is wrong." ;; esac
+    done
+}
+
+# plan for an NZEUS app: GitHub must answer, and there must be room on its card
+nzapp_plan() {
+    nzapp_fields "$1" || fail "The list of NZEUS apps is damaged."
+    in_catalog "$1" && fail "The list of NZEUS apps is damaged."
+    nzapp_dir_ok
+    test "$A_KB" -le "$NZAPP_MAX_KB" || fail "This app is too big for the App Store."
+    check_net_and_clock                            # (a clock in 1970 fails GitHub's HTTPS)
+    curl -sIfL -m 20 "https://github.com/" > /dev/null 2>&1 ||
+        fail "GitHub did not answer. Try again later."
+    mkdir -p "$NZAPP_DIR" || fail "Cannot write to the nzeus folder."
+    need_space_at "$NZAPP_DIR" $(( A_KB * 2 + SPARE_KB ))
+    DL=$A_KB; SP=$A_KB; EX=0
+}
+
+# stop the install: nothing of it is left behind
+nzapp_bad() {
+    rm -rf "$NZAPP_DIR/.new-$NAME"
+    rm -f "$NZAPP_DIR/.download" "$APPDIR/nzapp-names.txt" "$APPDIR/nzapp-list.txt"
+    fail "$*"
+}
+
+# a short note in a folder for the user's own files (never over one already there)
+folder_note() {
+    mkdir -p "$1" 2>/dev/null || return 0
+    test -e "$1/$2" || printf '%s\n' "$3" "The App Store never downloads games or BIOS files." > "$1/$2" 2>/dev/null
+    return 0
+}
+
+nzapp_install() {
+    NAME=$1
+    nzapp_plan "$NAME"
+    dl="$NZAPP_DIR/.download"
+    new="$NZAPP_DIR/.new-$NAME"
+    old="$NZAPP_DIR/.old-$NAME"
+    rm -rf "$new" "$old"
+    rm -f "$dl"
+    say "STEP download"
+    say "PROGRESS 0"
+    nice -n 10 curl -sSfL -m 900 --max-filesize $(( NZAPP_MAX_KB * 1024 )) -o "$dl" "$A_URL" >> "$LOG" 2>&1 ||
+        nzapp_bad "The download did not work. Try again later."
+    size=$(wc -c < "$dl" 2>/dev/null | tr -d ' ')
+    case "$size" in ''|*[!0-9]*) nzapp_bad "The download did not work. Try again later." ;; esac
+    test "$size" -le $(( NZAPP_MAX_KB * 1024 )) || nzapp_bad "The download is too big, so it was not installed."
+    set -- $(sha256sum "$dl" 2>/dev/null)
+    test "$1" = "$A_SHA" ||
+        nzapp_bad "The download is not the version that was tested, so it was not installed."
+    say "PROGRESS 50"
+    say "STEP install"
+    # the archive: only plain files and folders (no links, no devices), safe names,
+    # not too big when unpacked
+    tar -tvzf "$dl" > "$APPDIR/nzapp-list.txt" 2>> "$LOG" || nzapp_bad "The download is damaged."
+    tar -tzf "$dl" > "$APPDIR/nzapp-names.txt" 2>> "$LOG" || nzapp_bad "The download is damaged."
+    awk -v max=$(( NZAPP_UNPACKED_MAX_KB * 1024 )) '
+        { t = substr($1, 1, 1); if (t != "-" && t != "d") bad = 1; total += $3 }
+        END { exit (bad || total > max) ? 1 : 0 }' "$APPDIR/nzapp-list.txt" ||
+        nzapp_bad "This app's files are not safe to install, so it was not installed."
+    if grep -Eq '^/|(^|/)\.\.(/|$)' "$APPDIR/nzapp-names.txt"; then
+        nzapp_bad "This app's files are not safe to install, so it was not installed."
+    fi
+    mkdir "$new" || nzapp_bad "Cannot write to the nzeus folder."
+    tar -xzf "$dl" -C "$new" --no-same-owner --no-same-permissions >> "$LOG" 2>&1 ||
+        nzapp_bad "The app could not be unpacked. Is the card full?"
+    rm -f "$dl" "$APPDIR/nzapp-list.txt" "$APPDIR/nzapp-names.txt"
+    # its own description must match the pinned row, and say what it is
+    m="$new/nzeus-app.txt"
+    test -f "$m" || nzapp_bad "This is not an NZEUS app, so it was not installed."
+    test "$(manifest_value "$m" name)" = "$NAME" && test "$(manifest_value "$m" version)" = "$A_VER" ||
+        nzapp_bad "The app's own description does not match the App Store list, so it was not installed."
+    damaged="The app's own description is damaged, so it was not installed."
+    type=$(manifest_value "$m" type)
+    case "$type" in '') type=app ;; hub|player|core|app) ;; *) nzapp_bad "$damaged" ;; esac
+    system=$(manifest_value "$m" system)
+    case "$system" in *[!a-z0-9]*) nzapp_bad "$damaged" ;; esac
+    run=$(manifest_value "$m" run)
+    prog=${run%% *}
+    case "$prog" in /*|*..*) nzapp_bad "$damaged" ;; esac
+    if test "$type" != core; then                 # (a core is loaded by the Games app: no program of its own)
+        test -n "$prog" || nzapp_bad "$damaged"
+        test -f "$new/$prog" || nzapp_bad "The app's program is missing, so it was not installed."
+    fi
+    # nothing in it runs except its own program (and nothing is set-user-ID)
+    find "$new" -type f -exec chmod 644 {} \; 2>/dev/null
+    find "$new" -type d -exec chmod 755 {} \; 2>/dev/null
+    if test -n "$prog" && test -f "$new/$prog"; then
+        chmod 755 "$new/$prog" || nzapp_bad "Cannot write to the nzeus folder."
+    fi
+    # the old version (an update; it may have lived somewhere else) goes only once
+    # the new one is ready
+    target=$(nzapp_target "$type" "$NAME")
+    was=$(nzapp_home "$NAME")
+    if test -n "$was"; then
+        mv "$was" "$old" || nzapp_bad "Cannot write to the nzeus folder."
+    fi
+    mkdir -p "${target%/*}"
+    if ! mv "$new" "$target"; then
+        test -n "$was" && test -d "$old" && mv "$old" "$was"
+        nzapp_bad "Cannot write to the nzeus folder."
+    fi
+    rm -rf "$old"
+    # the folders for the user's own files (never filled, never deleted by the store):
+    # games on the card's big partition, BIOS files beside them, saves on /data
+    if test "$type" = hub || test -n "$system"; then
+        folder_note "$BIOS_DIR" "PUT-BIOS-FILES-HERE.txt" "Copy your own BIOS files here, if a game system needs one."
+        mkdir -p "$SAVES_DIR" 2>/dev/null
+    fi
+    if test -n "$system"; then
+        folder_note "$ROMS_DIR/$system" "PUT-YOUR-GAMES-HERE.txt" "Copy your own $system games here (with a USB cable or the Files app)."
+        mkdir -p "$SAVES_DIR/$system" 2>/dev/null
+    fi
+    sync
+    record_installed "$NAME"
+    # a Home tile for the Games app and other apps; players and cores are
+    # opened from the Games app
+    case "$type" in hub|app) home_add "$NAME" ;; esac
+    say "PROGRESS 100"
+    say "DONE"
+}
+
+# remove an NZEUS app: its own folder and its Home tile, nothing else (never
+# the user's games, BIOS files or saves)
+nzapp_remove() {
+    grep -Fxq -- "$1" "$INSTALLED" 2>/dev/null || fail "That program was not installed from the App Store."
+    nzapp_dir_ok
+    lock_apps
+    h=$(nzapp_home "$1")
+    case "$h" in
+        '') ;;                                    # (already gone: just forget it)
+        "$GAMES_HOME/$1"|"$CORES_DIR/$1"|"$NZAPP_DIR/$1") rm -rf "$h" || fail "Cannot write to the nzeus folder." ;;
+        *) fail "The NZEUS apps folder is wrong." ;;
+    esac
+    echo "$1" > "$APPDIR/removing.txt"
+    forget_installed "$APPDIR/removing.txt"
+    home_forget "$APPDIR/removing.txt"
+    rm -f "$APPDIR/removing.txt"
+    say "DONE"
+}
+
 # ---------------------------------------------------------------- commands
 
 case "$1" in
@@ -552,6 +786,20 @@ status)
         fi
         cat "$INSTALLED" | while read -r n; do
             valid_name "$n" || continue
+            h=$(nzapp_home "$n")
+            if test -n "$h" || is_nzapp "$n"; then
+                # an NZEUS app: its folder, not dpkg, says whether it is there
+                if test -n "$h"; then
+                    if ! is_nzapp "$n"; then say "OLD $n"; continue; fi
+                    say "INSTALLED $n"
+                    if nzapp_fields "$n" && test "$(manifest_value "$h/nzeus-app.txt" version)" != "$A_VER"; then
+                        say "NEWER $n"            # the owner pinned another version: offer the update
+                    fi
+                elif test "$tidy" = 1; then
+                    echo "$n" >> "$GONE"          # its folder was deleted some other way
+                fi
+                continue
+            fi
             pkg_status "$n"
             if test "$QRC" = 0 && test "$ST" = "install ok installed"; then
                 if in_catalog "$n"; then say "INSTALLED $n"; else say "OLD $n"; fi
@@ -580,6 +828,11 @@ plan)
     test $# = 2 || fail "Usage: nzeus-apps.sh plan NAME"
     check_name "$2"
     lock_apps
+    if is_nzapp "$2"; then
+        nzapp_plan "$2"
+        say "DOWNLOAD $DL"; say "SPACE $SP"; say "EXTRA 0"
+        exit 0
+    fi
     do_plan "$2"
     need_space $(( DL + SP + SPARE_KB ))
     test "$ALREADY" = 1 || echo "$2 $DL $SP $EX" > "$PLANNED"     # (for the install that follows)
@@ -591,6 +844,7 @@ install)
     test $# = 2 || fail "Usage: nzeus-apps.sh install NAME"
     check_name "$2"
     lock_apps
+    if is_nzapp "$2"; then nzapp_install "$2"; exit 0; fi
     do_plan "$2" again
     rm -f "$PLANNED"
     need_space $(( DL + SP + SPARE_KB ))
@@ -607,6 +861,11 @@ install)
 plan-remove)
     test $# = 2 || fail "Usage: nzeus-apps.sh plan-remove NAME"
     check_name_for_remove "$2"
+    if is_nzapp "$2" || has_nzapp_dir "$2"; then
+        grep -Fxq -- "$2" "$INSTALLED" 2>/dev/null || fail "That program was not installed from the App Store."
+        say "EXTRA 0"                             # (an NZEUS app takes nothing else with it)
+        exit 0
+    fi
     check_remove "$2"
     # the other packages that go with it (e.g. programs that use a library), for the question
     also=$(grep -Fxv -- "$2" "$APPDIR/removing.txt" | tr '\n' ' ')
@@ -618,6 +877,7 @@ plan-remove)
 remove)
     test $# = 2 || fail "Usage: nzeus-apps.sh remove NAME"
     check_name_for_remove "$2"
+    if is_nzapp "$2" || has_nzapp_dir "$2"; then nzapp_remove "$2"; exit 0; fi
     check_remove "$2"
     QUIET=1
     run_apt remove "$2" || { QUIET=; fail "$(reason)"; }

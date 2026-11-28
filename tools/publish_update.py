@@ -148,6 +148,13 @@ def deck_files(emoji=False, appstore=False):
         if problem:
             sys.exit(f"{catalog}: {problem} - not published")
         files.append(("appstore/catalog.tsv", catalog))
+        # its NZEUS apps (pinned community releases, hand-kept): with it, when there
+        nzapps = os.path.join(DECK_MODERN, "appstore", "nzeus-apps.tsv")
+        if os.path.isfile(nzapps):
+            with open(nzapps, "rb") as f:
+                if not f.readline().startswith(b"#nzeus-apps 1"):
+                    sys.exit(f"{nzapps}: wrong first line - not published")
+            files.append(("appstore/nzeus-apps.tsv", nzapps))
     # the emoji pictures (about 1400 small files): only when asked for
     if emoji:
         em = EMOJI_DIR or os.path.join(DECK_MODERN, "build", "emoji")

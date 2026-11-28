@@ -16,6 +16,8 @@
 #                               only when the PC publishes with --emoji)
 #   appstore/catalog.tsv     -> /usr/local/lib/nzeus/appstore/catalog.tsv
 #                               (the App Store's list of programs; only that name)
+#   appstore/nzeus-apps.tsv  -> /usr/local/lib/nzeus/appstore/nzeus-apps.tsv
+#                               (its NZEUS apps: pinned community releases; only that name)
 # Programs and helpers get mode 755, examples, pictures and the list 644.
 # Anything else, a list that is not signed with this console's key, or a
 # file whose SHA-256 differs = nothing is installed.
@@ -112,6 +114,7 @@ target() {
         python-examples/*.py) if plain_name "$n"; then echo "$PYEX/$n"; else echo ""; fi ;;
         emoji/*) if plain_name "$n"; then echo "$EMOJI/$n"; else echo ""; fi ;;
         appstore/catalog.tsv) echo "$APPSTORE/catalog.tsv" ;;      # (exactly this name)
+        appstore/nzeus-apps.tsv) echo "$APPSTORE/nzeus-apps.tsv" ;; # (exactly this name)
         *) echo "" ;;
     esac
 }

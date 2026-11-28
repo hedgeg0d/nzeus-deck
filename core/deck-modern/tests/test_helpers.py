@@ -181,9 +181,20 @@ class Helpers(unittest.TestCase):
         self.assertEqual(target.read_bytes(), old)
         self.assertEqual(self.binary.read_bytes(), ELF + b"old")
 
+    def test_update_installs_the_nzeus_apps_list(self):
+        # the App Store's NZEUS apps (pinned community releases): data (644), like the catalog
+        target = self.root / "appstore/nzeus-apps.tsv"
+        new = b"#nzeus-apps 1\nnzeus-ps1\tgames\t1.0\t10\turl\tsha\tdev\tGPL-3.0\tx\n"
+        self.manifest({"nzeus-modern": ELF + b"new", "appstore/nzeus-apps.tsv": new})
+        result = self.run_update("install")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(target.read_bytes(), new)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o644)
+
     def test_update_refuses_other_appstore_paths(self):
         for path in ("appstore/../x", "appstore/other", "appstore/sub/catalog.tsv",
-                     "appstore/catalog.tsv/x", "appstore/installed.txt", "appstore/"):
+                     "appstore/catalog.tsv/x", "appstore/installed.txt", "appstore/",
+                     "appstore/nzeus-apps.tsv/x", "appstore/sub/nzeus-apps.tsv"):
             with self.subTest(path=path):
                 self.manifest({"nzeus-modern": ELF + b"new", path: b"bad"})
                 result = self.run_update("install")
@@ -372,6 +383,10 @@ class Helpers(unittest.TestCase):
         self.assertNotIn("appstore/catalog.tsv", self.publish(helpers=helper_copy))
         listed = self.publish(helpers=helper_copy, appstore=True)
         self.assertEqual(listed["appstore/catalog.tsv"], hashlib.sha256(CATALOG_ROW).hexdigest())
+        # its NZEUS apps list goes with it (the repository's own copy)
+        nzapps = (helper_copy / "appstore/nzeus-apps.tsv").read_bytes()
+        self.assertTrue(nzapps.startswith(b"#nzeus-apps 1"))
+        self.assertEqual(listed["appstore/nzeus-apps.tsv"], hashlib.sha256(nzapps).hexdigest())
         result = self.run_update("install")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.root / "appstore/catalog.tsv").read_bytes(), CATALOG_ROW)

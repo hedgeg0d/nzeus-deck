@@ -16,7 +16,7 @@
  * per line, written by core/deck-modern/nzeus-apps.sh). */
 
 /* the store's categories, in the order of the list on screen */
-enum { AS_CAT_INSTALLED, AS_CAT_TESTED, AS_CAT_GAMES, AS_CAT_TOOLS, AS_CAT_INTERNET,
+enum { AS_CAT_INSTALLED, AS_CAT_TESTED, AS_CAT_NZEUS, AS_CAT_GAMES, AS_CAT_TOOLS, AS_CAT_INTERNET,
        AS_CAT_PROGRAMMING, AS_CAT_PYTHON, AS_CAT_ELECTRONICS, AS_CAT_SCIENCE,
        AS_CAT_SOUND, AS_CAT_COUNT };
 
@@ -26,9 +26,19 @@ typedef struct {
     int old;    /* 1 = installed by the store, but this list no longer has it (an update
                  * took it out): shown under Installed so it can be removed; no command,
                  * so it is never opened and gets no Home tile */
+    /* NZEUS apps (not in Debian; nzeus-apps.tsv, spec section 13): from a community
+     * developer's pinned release. command = its name (nzapps_open opens it) */
+    int nzapp, newer;                 /* newer: the owner pinned another version (status NEWER) */
+    int order;                        /* an NZEUS app's row in nzeus-apps.tsv (they come first, in that order) */
+    const char *author, *license;     /* "" for Debian programs */
 } AsEntry;
 
+/* nzeus-apps.tsv: a first line "#nzeus-apps 1", then 9 fields split by tabs:
+ *     name category version size_kb url sha256 author license summary
+ * (the helper downloads url and checks sha256; the store shows the rest). A
+ * damaged row leaves the whole file out: never a half shelf. */
 const char *as_catalog_path(void);   /* NZ_APPSTORE_CATALOG env, else the console path */
+const char *as_nzapps_path(void);    /* NZ_APPSTORE_NZAPPS env, else the console path */
 int  as_load(void);                  /* reads catalog + NZ_DIR/appstore/installed.txt; the list's programs
                                       * (not counting "old" ones: as_count() does), -1 = missing/damaged */
 void as_free(void);
@@ -37,8 +47,8 @@ const AsEntry *as_get(int i);
 int  as_find(const char *name);                       /* index or -1 */
 int  as_list(int category, int *out, int max);         /* Tested first, then A-Z; returns n */
 int  as_search(const char *text, int *out, int max);   /* name or summary, any case */
-const char *as_category_name(int category);            /* "Installed", "★ Tested", "Games", ... */
-void as_set_installed_from_status(const char *status_lines);  /* the helper's `status` answer */
+const char *as_category_name(int category);            /* "Installed", "★ Tested", "NZEUS apps", "Games", ... */
+void as_set_installed_from_status(const char *status_lines);  /* the helper's `status` answer (INSTALLED, OLD, NEWER) */
 /* Home pages (home.txt) */
 int  as_home_load(void);                  /* drops names no longer installed; returns count */
 int  as_home_count(void);

@@ -21,6 +21,7 @@
 #include "home.h"
 #include "appstore.h"
 #include "app_runprog.h"
+#include "nzapps.h"
 #include "icons.h"
 #include "nzui.h"
 #include "theme.h"
@@ -74,6 +75,8 @@ typedef struct {
     int category;        /* AS_CAT_... (picks the icon) */
     int looked_up;       /* 1 = looked up in the list (found or not) */
     int tile;            /* 1 = gets a tile: a program in the list, not a library */
+    int nzapp;           /* 1 = an NZEUS app (nzapps.c opens it, not the program screen) */
+    char label[64];      /* an NZEUS app's title from its description ("Games"); "" = the name */
 } Prog;
 
 static Prog *progs;      /* every name in home.txt, in order */
@@ -227,7 +230,7 @@ static void show_page(int pg, int sel)
             tiles[i] = make_tile(i, ICON_STORE, names[APP_APPSTORE]);
         else {
             const Prog *p = prog_at(pg, i);
-            tiles[i] = make_tile(i, p ? category_icon(p->category) : ICON_FILE, p ? p->name : "?");
+            tiles[i] = make_tile(i, p ? category_icon(p->category) : ICON_FILE, !p ? "?" : p->label[0] ? p->label : p->name);
         }
     }
     selected = sel < 0 ? 0 : sel >= n ? n - 1 : sel;
@@ -267,6 +270,10 @@ static void look_up(Prog *p, int n)
         snprintf(p[i].command, sizeof p[i].command, "%s", e->command);
         snprintf(p[i].keys, sizeof p[i].keys, "%s", e->keys);
         p[i].category = e->category;
+        p[i].nzapp = e->nzapp;
+        NzAppInfo info;
+        if (e->nzapp && nzapps_read(e->name, &info) == 0 && info.title[0])   /* (the Games tile says "Games") */
+            snprintf(p[i].label, sizeof p[i].label, "%s", info.title);
         p[i].tile = 1;
     }
     if (!borrowed) as_free();                  /* the list's memory goes back */
@@ -389,7 +396,8 @@ static void open_tile(int i)
     char command[sizeof p->command], keys[sizeof p->keys];
     snprintf(command, sizeof command, "%s", p->command);
     snprintf(keys, sizeof keys, "%s", p->keys);
-    app_runprog_open_fit(command, keys, p->category == AS_CAT_GAMES);   /* games fit the screen */
+    if (p->nzapp) nzapps_open(command);                                  /* its games list, then full screen */
+    else app_runprog_open_fit(command, keys, p->category == AS_CAT_GAMES);   /* games fit the screen */
 }
 
 static void tile_clicked(lv_event_t *e)

@@ -33,16 +33,19 @@
 #include "theme.h"
 #include "ui.h"
 #include "usbmode.h"
+#include "nzapps.h"
 
+/* SEC_GAMES is there only while the Games app (an NZEUS app, nzapps.c) is
+ * installed: the list hides it otherwise, and UP / DOWN pass over it */
 enum { SEC_APPEARANCE, SEC_SOUND, SEC_DISPLAY, SEC_TIME, SEC_CONTROLS, SEC_STORAGE,
-       SEC_STARTUP, SEC_WIFI, SEC_BLUETOOTH, SEC_USB, SEC_CLAUDE, SEC_ABOUT, SEC_POWER, SEC_COUNT };
+       SEC_STARTUP, SEC_WIFI, SEC_BLUETOOTH, SEC_USB, SEC_CLAUDE, SEC_ABOUT, SEC_POWER, SEC_GAMES, SEC_COUNT };
 static const char *const sec_names[SEC_COUNT] = {
     "Appearance", "Sound", "Display", "Date & time", "Controls", "Storage",
-    "Startup", "Wi-Fi", "Bluetooth", "USB", "Remote access", "About", "Power",
+    "Startup", "Wi-Fi", "Bluetooth", "USB", "Remote access", "About", "Power", "Games",
 };
 static const int sec_icons[SEC_COUNT] = {           /* -1, -2: the Bluetooth / USB signs (font symbols) */
     ICON_THEME, ICON_MUSIC, ICON_DESKTOP, ICON_CLOCK, ICON_KEYBOARD, ICON_FOLDER,
-    ICON_HANDHELD, ICON_WIFI, -1, -2, ICON_LOCK, ICON_ABOUT, ICON_POWER,
+    ICON_HANDHELD, ICON_WIFI, -1, -2, ICON_LOCK, ICON_ABOUT, ICON_POWER, ICON_GAME,
 };
 
 /* One row on the right: a value you change with LEFT/RIGHT, or a button. */
@@ -504,11 +507,31 @@ static const Row rows_usb[] = {
     { ROW_VALUE, "USB mode", usb_change, usb_value, NULL },
     { ROW_TEXT,  "", NULL, usb_status_value, NULL },              /* (the status line: the whole row) */
 };
+/* Games (only while the Games app is installed): what it is, where the
+ * user's files go, and its own settings screen */
+static void games_app_value(char *buf, size_t n)
+{
+    NzAppInfo a;
+    if (nzapps_games_app(&a)) snprintf(buf, n, "%s %s", a.title[0] ? a.title : a.name, a.version);
+    else snprintf(buf, n, "not installed");
+}
+static void games_roms_value(char *buf, size_t n) { snprintf(buf, n, "SD card: nzeus/games/roms"); }
+static void games_bios_value(char *buf, size_t n) { snprintf(buf, n, "SD card: nzeus/games/bios"); }
+static void games_saves_value(char *buf, size_t n) { snprintf(buf, n, "nzeus/games/saves"); }
+static void games_settings_press(void) { nzapps_open_games_settings(); }
+static const Row rows_games[] = {
+    { ROW_TEXT,   "Games app", NULL, games_app_value, NULL },
+    { ROW_BUTTON, "Games app settings", NULL, NULL, games_settings_press },
+    { ROW_TEXT,   "Your games", NULL, games_roms_value, NULL },
+    { ROW_TEXT,   "BIOS files", NULL, games_bios_value, NULL },
+    { ROW_TEXT,   "Saves", NULL, games_saves_value, NULL },
+};
+
 static const struct { const Row *rows; int count; } sections[SEC_COUNT] = {
 #define ROWS(a) { a, (int)(sizeof a / sizeof a[0]) }
     ROWS(rows_appearance), ROWS(rows_sound), ROWS(rows_display), ROWS(rows_time),
     ROWS(rows_controls), ROWS(rows_storage), ROWS(rows_startup), ROWS(rows_wifi), ROWS(rows_bt), ROWS(rows_usb),
-    ROWS(rows_claude), ROWS(rows_about), ROWS(rows_power),
+    ROWS(rows_claude), ROWS(rows_about), ROWS(rows_power), ROWS(rows_games),
 #undef ROWS
 };
 
@@ -670,6 +693,13 @@ static void build_panel(void)
         lv_obj_set_width(note, LV_PCT(100));
         lv_obj_set_style_pad_top(note, 6, 0);
         if (S.sec == SEC_CLAUDE) S.extra = note;       /* (so tests can read it) */
+    }
+    if (S.sec == SEC_GAMES) {
+        S.extra = th_label(S.panel, "Copy your own games and BIOS files to the SD card (USB cable or the "
+                                    "Files app). The App Store never downloads games or BIOS files.", TS_SMALL);
+        lv_label_set_long_mode(S.extra, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(S.extra, LV_PCT(100));
+        lv_obj_set_style_pad_top(S.extra, 6, 0);
     }
     if (S.sec == SEC_BLUETOOTH || S.sec == SEC_USB) {   /* a line of help under the rows, then the hints */
         S.extra = th_label(S.panel, "", TS_SMALL);
@@ -1145,6 +1175,7 @@ static void create(NzApp *a, lv_obj_t *root)
         lv_obj_t *l = lv_label_create(b);
         lv_label_set_text(l, sec_names[i]);
         lv_obj_add_event_cb(b, sec_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        if (i == SEC_GAMES && !nzapps_games_app(NULL)) lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);   /* no Games app */
     }
 
     S.panel = th_box(root, -1);                       /* the rows of the chosen section */
@@ -1173,7 +1204,9 @@ static int key(NzApp *a, int k)
     if (!S.in_panel) {
         switch (k) {
         case NZ_KEY_UP:    if (S.sec > 0) open_section(S.sec - 1); return 1;
-        case NZ_KEY_DOWN:  if (S.sec < SEC_COUNT - 1) open_section(S.sec + 1); return 1;
+        case NZ_KEY_DOWN:                             /* (a hidden section is passed over) */
+            if (S.sec < SEC_COUNT - 1 && !lv_obj_has_flag(S.secs[S.sec + 1], LV_OBJ_FLAG_HIDDEN)) open_section(S.sec + 1);
+            return 1;
         case NZ_KEY_A:
         case NZ_KEY_RIGHT: S.in_panel = 1; S.row = 0; show_selection(); return 1;
         default: return 0;                            /* B: leave Settings */

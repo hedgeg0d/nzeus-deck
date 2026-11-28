@@ -72,6 +72,7 @@ const char *app_editor_path(void);       /* app_editor.c: the file open in the E
 #include "keyvault.h"
 #include "vtwidget.h"
 #include "app_runprog.h"
+#include "nzapps.h"
 int app_settings_section(void);           /* app_settings.c */
 const char *app_settings_row_value(int i);
 int app_python_count(void);               /* app_python.c */
@@ -2756,7 +2757,10 @@ int main(int argc, char **argv)
                       "  if [ -s $D/prune ]; then p=$(cat $D/prune); H=${I%/*}/home.txt\n"
                       "    grep -vx \"$p\" $I > $I.new; mv $I.new $I; grep -vx \"$p\" $H > $H.new; mv $H.new $H; rm -f $D/prune; fi\n"
                       "  [ -f $I ] && while read -r n; do\n"
-                      "    if cut -f1 \"$NZ_APPSTORE_CATALOG\" | grep -qx \"$n\"; then echo \"INSTALLED $n\"; else echo \"OLD $n\"; fi\n"
+                      "    if cut -f1 \"$NZ_APPSTORE_CATALOG\" | grep -qx \"$n\" ||\n"
+                      "       { [ -n \"$NZ_APPSTORE_NZAPPS\" ] && cut -f1 \"$NZ_APPSTORE_NZAPPS\" | grep -qx \"$n\"; }; then\n"
+                      "      echo \"INSTALLED $n\"; if [ -f $D/newer ] && grep -qx \"$n\" $D/newer; then echo \"NEWER $n\"; fi\n"
+                      "    else echo \"OLD $n\"; fi\n"
                       "  done < $I ;;\n"
                       "plan) sleep 0.2; [ -e $D/plan_error ] && { echo \"error $(cat $D/plan_error)\"; exit 1; }\n"
                       "  echo 'STEP lists'; sleep 0.8; echo 'DOWNLOAD 2150'; echo 'SPACE 5300'; echo 'EXTRA 1' ;;\n"
@@ -3085,6 +3089,243 @@ int main(int argc, char **argv)
                 file_put(inst, "");
                 file_put(home, "");
                 home_refresh();
+            }
+
+            /* NZEUS apps (spec section 13, docs/GAMES-APPS.md): community apps from
+             * nzeus-apps.tsv, not from Debian. The Games app (type hub) first, then a
+             * player (an emulator). Installing the Games app brings the Games tile and the
+             * Settings "Games" page; removing it takes them away. A player lists the user's
+             * own games (ROMS/SYSTEM on the SD card) and starts full screen with HOME = its
+             * saves folder */
+            {
+                int app_settings_section(void);
+                const char *app_appstore_row_sub(int i);
+                const char *nzl = "/tmp/fake_nzeus_apps.tsv", *nzbad = "/tmp/fake_nzeus_apps_bad.tsv";
+                const char *sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+                char text[2000], hubrow[600], row[600];
+                snprintf(hubrow, sizeof hubrow, "nzeus-games\tgames\t0.1\t40\t"
+                         "https://github.com/dev/games/releases/download/v0.1/nzeus-games-0.1.tar.gz\t%s\t"
+                         "hedge\tGPL-3.0\tThe Games app: the home of your games\n", sha);
+                snprintf(row, sizeof row, "nzeus-thing\tgames\t1.0\t2600\t"
+                         "https://github.com/dev/thing/releases/download/v1.0/nzeus-thing-1.0.tar.gz\t%s\t"
+                         "hedge\tGPL-3.0\tA test emulator for the console\n", sha);
+                snprintf(text, sizeof text, "#nzeus-apps 1\n%s%s", hubrow, row);
+                file_put(nzl, text);
+                setenv("NZ_APPSTORE_NZAPPS", nzl, 1);
+                setenv("NZ_GAMES_HOME", "/tmp/fake_nzgames", 1);
+                setenv("NZ_SD_GAMES", "/tmp/fake_sd/nzeus/games", 1);
+                setenv("NZ_NZAPP_DIR", "/tmp/fake_nzapps", 1);
+                if (system("rm -rf /tmp/fake_nzapps /tmp/fake_nzgames /tmp/fake_sd && mkdir -p /tmp/fake_nzapps") != 0) {}
+                file_put(inst, "");
+                file_put(home, "");
+
+                /* the list */
+                int listed = as_load(), out[64];
+                const AsEntry *e = as_get(as_find("nzeus-thing"));
+                int ng = as_list(AS_CAT_GAMES, out, 64);
+                check(listed == 32 && e && e->nzapp && e->tested && e->category == AS_CAT_GAMES &&
+                      !strcmp(e->author, "hedge") && !strcmp(e->license, "GPL-3.0") && !strcmp(e->version, "1.0") &&
+                      e->size_kb == 2600 && as_list(AS_CAT_NZEUS, out, 8) == 2 &&
+                      !strcmp(as_category_name(AS_CAT_NZEUS), "NZEUS apps") &&
+                      as_get(as_find("2048")) && !as_get(as_find("2048"))->nzapp,
+                      "NZEUS apps: nzeus-apps.tsv adds community apps (author, license, version, size; a shelf of their own)");
+                as_list(AS_CAT_GAMES, out, 64);
+                check(ng >= 3 && !strcmp(as_get(out[0])->name, "nzeus-games") && !strcmp(as_get(out[1])->name, "nzeus-thing") &&
+                      !as_get(out[2])->nzapp,
+                      "NZEUS apps: the Games section starts with the Games app, then the emulators (the list's order), then Debian's games");
+                as_free();
+                snprintf(text, sizeof text, "#nzeus-apps 1\n%snzeus-other\tgames\t1.0\t10\tonly five\tfields\n", row);
+                file_put(nzbad, text);
+                setenv("NZ_APPSTORE_NZAPPS", nzbad, 1);
+                listed = as_load();
+                check(listed == 30 && as_find("nzeus-thing") < 0 && as_list(AS_CAT_NZEUS, out, 8) == 0,
+                      "NZEUS apps: one damaged row leaves the whole file out (never a half shelf)");
+                as_free();
+                file_put(nzbad, "#nzeus-apps 1\n2048\tgames\t1.0\t10\turl\tsha\tme\tMIT\tNot the Debian one\n");
+                listed = as_load();
+                e = as_get(as_find("2048"));
+                check(listed == 30 && e && !e->nzapp && as_list(AS_CAT_NZEUS, out, 8) == 0,
+                      "NZEUS apps: a name that Debian's list already has is not taken");
+                as_free();
+                setenv("NZ_APPSTORE_NZAPPS", nzl, 1);
+
+                /* no Games app yet: no Games page in Settings */
+                ui_open_app(APP_SETTINGS); frames(3);
+                for (int k = 0; k < 16; k++) tap(3);          /* DOWN to the last section */
+                check(app_settings_section() == 12 && !nzapps_games_app(NULL),
+                      "NZEUS apps: without the Games app, Settings has no Games page (the last section is Power)");
+                tap(14); frames(3);
+
+                /* the store: the shelf after Tested, marked as community apps */
+                if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(5);
+                tap(3); frames(2);                            /* DOWN: the next category */
+                printf("      NZEUS apps shelf: %d rows: [%s | %s] [%s]\n", app_appstore_rows(), app_appstore_row(0),
+                       app_appstore_row_sub(0), app_appstore_row(1));
+                check(app_appstore_category() == AS_CAT_NZEUS && app_appstore_rows() == 2 &&
+                      strstr(app_appstore_row(0), "nzeus-games") && strstr(app_appstore_row_sub(0), "community app") &&
+                      strstr(app_appstore_row(1), "nzeus-thing"),
+                      "NZEUS apps: a shelf of its own after Tested, the Games app first; rows say \"community app\"");
+                save("core_appstore_7_nzeus_apps");
+                tap(5); tap(13); frames(2);                   /* RIGHT, A: the Games app's page */
+                check(app_appstore_state() == S_DETAILS &&
+                      strstr(app_appstore_text(), "From a community developer: hedge. Not part of Debian or NZEUS Deck.") &&
+                      strstr(app_appstore_text(), "License: GPL-3.0") &&
+                      strstr(app_appstore_text(), "Tested on the console: version 0.1") &&
+                      strstr(app_appstore_text(), "Game and BIOS files are not included. Add your own."),
+                      "NZEUS apps: its page names the developer and the license, and says games are not included");
+                save("core_appstore_8_nzeus_app_details");
+
+                /* install the Games app (the placeholder's shape: type hub, settings options) */
+                tap(13); frames(2);                           /* A: install (first what it takes) */
+                WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+                check(nzui_active() && popup_label(lv_layer_top(), "Install nzeus-games?\nFrom a community developer (hedge).", 8),
+                      "NZEUS apps: the question says it comes from a community developer");
+                /* (what the real helper makes from the release: the app in GAMES/NAME, a Home tile) */
+                if (system("mkdir -p /tmp/fake_nzgames/nzeus-games") != 0) {}
+                file_put("/tmp/fake_nzgames/nzeus-games/nzeus-app.txt",
+                         "name=nzeus-games\nversion=0.1\ntitle=Games\ntype=hub\nrun=games-app\nsettings=--settings\nlicense=LICENSE.txt\n");
+                file_put("/tmp/fake_nzgames/nzeus-games/games-app",
+                         "#!/bin/sh\necho \"GAMES HOME=$HOME ARGS=$* BIOS=$NZ_GAMES_BIOS\" > /tmp/fake_nzapps/ran.txt\n");
+                if (system("chmod 755 /tmp/fake_nzgames/nzeus-games/games-app") != 0) {}
+                tap(13); frames(2);                           /* yes */
+                WAIT_FOR(app_appstore_state() != S_INSTALLING);
+                WAIT_FOR(file_contains("/tmp/fake_apps/calls", "install nzeus-games")); frames(10);
+                file_put(home, "nzeus-games\n");
+                check(app_appstore_state() == S_DONE && strstr(app_appstore_text(), "The Games tile is on the Home screen's extra pages") &&
+                      nzapps_games_app(NULL) == 1,
+                      "NZEUS apps: the Games app installs through the helper; its tile and Settings page come with it");
+                hw_fullscreen_run = fake_fullscreen;
+                fullscreen_runs = 0;
+                unlink("/tmp/fake_nzapps/ran.txt");
+                tap(13); frames(3);                           /* A: open it */
+                check(fullscreen_runs == 1 &&
+                      file_contains("/tmp/fake_nzapps/ran.txt", "GAMES HOME=/tmp/fake_nzgames/saves ARGS= BIOS=/tmp/fake_sd/nzeus/games/bios"),
+                      "NZEUS apps: the Games app starts full screen, told where the BIOS files are, HOME = the saves folder");
+                tap(14); frames(10);                          /* B: the list */
+                tap(14); frames(3);                           /* (the store closes) */
+
+                /* the Settings "Games" page, and its button: the Games app's own settings */
+                ui_open_app(APP_SETTINGS); frames(3);
+                for (int k = 0; k < 16; k++) tap(3);          /* DOWN to the last section */
+                check(app_settings_section() == 13 && strstr(app_settings_row_value(0), "Games 0.1") &&
+                      strstr(app_settings_row_value(2), "nzeus/games/roms"),
+                      "NZEUS apps: with the Games app, Settings has a Games page (its name, where the games go)");
+                save("core_settings_games");
+                unlink("/tmp/fake_nzapps/ran.txt");
+                tap(5); tap(3); tap(13); frames(3);           /* RIGHT, DOWN, A: Games app settings */
+                check(fullscreen_runs == 2 && file_contains("/tmp/fake_nzapps/ran.txt", "ARGS=--settings"),
+                      "NZEUS apps: Settings > Games > Games app settings starts the Games app with its settings options");
+                tap(14); tap(14); frames(3);
+
+                /* a player (an emulator): no games yet, then the user's games, then full screen */
+                if (system("mkdir -p /tmp/fake_nzgames/nzeus-thing/bin") != 0) {}
+                file_put("/tmp/fake_nzgames/nzeus-thing/nzeus-app.txt",
+                         "name=nzeus-thing\nversion=1.0\ntitle=Test emulator\ntype=player\nrun=bin/thing -iso {file}\n"
+                         "files=.cue .iso\nsystem=psx\nlicense=gpl.txt\n");
+                file_put("/tmp/fake_nzgames/nzeus-thing/bin/thing",
+                         "#!/bin/sh\necho \"HOME=$HOME ARGS=$*\" > /tmp/fake_nzapps/ran.txt\n");
+                if (system("chmod 755 /tmp/fake_nzgames/nzeus-thing/bin/thing") != 0) {}
+                file_put(inst, "nzeus-games\nnzeus-thing\n");
+                nzapps_open("nzeus-thing"); frames(2);
+                check(nzui_active() && popup_label(lv_layer_top(), "No games yet", 8) && nzapps_game_count() == 0,
+                      "NZEUS apps: an emulator with no games -> \"No games yet\" and where they go (the store never downloads games)");
+                save("core_appstore_9_nzeus_no_games");
+                tap(13); frames(2);                           /* OK */
+                if (system("mkdir -p '/tmp/fake_sd/nzeus/games/roms/psx/Disc set' /tmp/fake_sd/nzeus/games/roms/psx/a/b") != 0) {}
+                file_put("/tmp/fake_sd/nzeus/games/roms/psx/Game One.cue", "x");
+                file_put("/tmp/fake_sd/nzeus/games/roms/psx/Disc set/Two.ISO", "x");
+                file_put("/tmp/fake_sd/nzeus/games/roms/psx/notes.txt", "x");
+                file_put("/tmp/fake_sd/nzeus/games/roms/psx/a/b/too-deep.cue", "x");
+                unlink("/tmp/fake_nzapps/ran.txt");
+                nzapps_open("nzeus-thing"); frames(2);
+                check(nzui_active() && popup_label(lv_layer_top(), "Test emulator: choose a game", 8) &&
+                      nzapps_game_count() == 2 && !strcmp(nzapps_game(0), "Disc set/Two.ISO") &&
+                      !strcmp(nzapps_game(1), "Game One.cue"),
+                      "NZEUS apps: an emulator lists the user's games from the SD card (its endings, any case, one folder down)");
+                save("core_appstore_10_nzeus_games");
+                tap(3); tap(13); frames(3);                   /* DOWN, A: Game One.cue */
+                check(file_contains("/tmp/fake_nzapps/ran.txt",
+                                    "HOME=/tmp/fake_nzgames/saves/psx ARGS=-iso /tmp/fake_sd/nzeus/games/roms/psx/Game One.cue"),
+                      "NZEUS apps: the game starts full screen: the emulator, -iso GAME, HOME = its saves folder");
+                hw_fullscreen_run = NULL;
+
+                /* the owner pinned a newer version: Update */
+                file_put("/tmp/fake_apps/newer", "nzeus-thing\n");
+                if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(5);
+                WAIT_FOR(app_appstore_category() == AS_CAT_INSTALLED && strstr(app_appstore_row(1), "update")); frames(2);
+                printf("      Installed: %d rows: [%s] [%s]\n", app_appstore_rows(), app_appstore_row(0), app_appstore_row(1));
+                check(app_appstore_category() == AS_CAT_INSTALLED && app_appstore_rows() == 2 &&
+                      strstr(app_appstore_row(1), "nzeus-thing") && strstr(app_appstore_row(1), "update"),
+                      "NZEUS apps: status NEWER -> the row says \"update\"");
+                tap(5); tap(3); tap(13); frames(2);           /* RIGHT, DOWN, A: its page */
+                check(strstr(app_appstore_text(), "A newer version was tested. Press A to update.") &&
+                      popup_label(apps_focused()->root, "Update", 8),
+                      "NZEUS apps: its page offers A = Update");
+                tap(13); frames(2);
+                WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+                check(nzui_active() && popup_label(lv_layer_top(), "Update nzeus-thing?", 8),
+                      "NZEUS apps: A asks \"Update nzeus-thing?\" (an install over the old version)");
+                tap(14); frames(2);                           /* no */
+                unlink("/tmp/fake_apps/newer");
+                tap(14); frames(10);                          /* B: the list */
+                tap(14); frames(3);                           /* (the store closes: Home) */
+
+                /* the Games tile (the Games app's Home tile) opens it */
+                hw_fullscreen_run = fake_fullscreen;
+                fullscreen_runs = 0;
+                home_refresh();
+                for (int k = 0; k < 3 && home_page() < 2; k++) tap(11);   /* R1: page 2 */
+                home_key(NZ_KEY_RIGHT);                       /* tile 1 */
+                check(home_tile_name(1) && !strcmp(home_tile_name(1), "nzeus-games") && !home_page_has("nzeus-thing"),
+                      "NZEUS apps: the Games app has a tile on the extra Home pages (an emulator has none)");
+                tap(13); frames(3);                           /* A */
+                check(fullscreen_runs == 1, "NZEUS apps: A on the Games tile starts the Games app");
+                hw_fullscreen_run = NULL;
+                for (int k = 0; k < 3 && home_page() > 1; k++) tap(10);   /* L1: back to page 1 */
+
+                /* remove the Games app: the user's games are kept; tile and Settings page go */
+                if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(5);
+                WAIT_FOR(app_appstore_category() == AS_CAT_INSTALLED && strstr(app_appstore_row(0), "installed")); frames(2);
+                tap(5); frames(2);                            /* RIGHT */
+                /* Y once the store's own "what is installed" check is back (before it, it says "One moment") */
+                for (int k = 0; k < 40 && !nzui_active(); k++) {
+                    ui_toast("");
+                    tap(15); frames(2);                       /* Y */
+                    WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+                    if (!nzui_active()) frames(10);
+                }
+                check(nzui_active() &&
+                      popup_label(lv_layer_top(), "Remove nzeus-games?\nYour games, BIOS files and saves are kept.", 8),
+                      "NZEUS apps: the remove question says the user's games are kept");
+                tap(13); frames(2);
+                WAIT_FOR(app_appstore_state() != S_REMOVING);
+                check(app_appstore_state() == S_DONE && file_contains("/tmp/fake_apps/calls", "remove nzeus-games"),
+                      "NZEUS apps: ... removed through the helper");
+                tap(14); frames(3);
+                tap(14); frames(3);
+                if (system("rm -rf /tmp/fake_nzgames/nzeus-games") != 0) {}   /* (what the real helper deletes) */
+                file_put(home, "");
+                ui_open_app(APP_SETTINGS); frames(3);
+                for (int k = 0; k < 16; k++) tap(3);
+                check(nzapps_games_app(NULL) == 0 && app_settings_section() == 12 &&
+                      access("/tmp/fake_sd/nzeus/games/roms/psx/Game One.cue", F_OK) == 0,
+                      "NZEUS apps: the Games app removed -> no Games page in Settings; the user's games are still there");
+                tap(14); frames(3);
+                unsetenv("NZ_APPSTORE_NZAPPS");
+                unsetenv("NZ_GAMES_HOME");
+                unsetenv("NZ_SD_GAMES");
+                unsetenv("NZ_NZAPP_DIR");
+                if (system("rm -rf /tmp/fake_nzapps /tmp/fake_nzgames /tmp/fake_sd") != 0) {}
+                file_put(inst, "");
+                file_put(home, "");
+                home_refresh();
+                fullscreen_runs = 0;                          /* (the Web tests count from 0) */
             }
 
             /* an interrupted install (status says BROKEN): the repair screen first */

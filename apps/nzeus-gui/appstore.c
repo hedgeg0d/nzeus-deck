@@ -16,6 +16,8 @@
 #include "settings.h"
 
 #define CONSOLE_CATALOG "/usr/local/lib/nzeus/appstore/catalog.tsv"
+#define CONSOLE_NZAPPS  "/usr/local/lib/nzeus/appstore/nzeus-apps.tsv"   /* NZEUS apps (spec 13) */
+#define NZAPPS_MAX      64                              /* NZEUS apps read at most */
 #define APPSTORE_DIR    NZ_DIR "/appstore"
 #define INSTALLED_FILE  APPSTORE_DIR "/installed.txt"   /* written by nzeus-apps.sh */
 #define HOME_FILE       APPSTORE_DIR "/home.txt"        /* the Home pages' program tiles */
@@ -23,6 +25,7 @@
 #define FIELDS          9                               /* columns in a catalog row */
 
 static char *text;          /* the whole file (fields are cut out of it) */
+static char *nz_text;       /* the same for nzeus-apps.tsv */
 static AsEntry *entries;
 static int count;
 
@@ -39,8 +42,16 @@ const char *as_catalog_path(void)
     return p && *p ? p : CONSOLE_CATALOG;
 }
 
+const char *as_nzapps_path(void)
+{
+    const char *p = getenv("NZ_APPSTORE_NZAPPS");
+    return p && *p ? p : CONSOLE_NZAPPS;
+}
+
 void as_free(void)
 {
+    free(nz_text);
+    nz_text = NULL;
     free(text);
     free(entries);
     text = NULL;
@@ -119,12 +130,59 @@ static void read_installed(void)
         memset(e, 0, sizeof *e);
         e->name = old_names[olds++];
         e->summary = "No longer in the App Store list";
-        e->version = e->command = e->keys = "";
+        e->version = e->command = e->keys = e->author = e->license = "";
         e->category = AS_CAT_INSTALLED;         /* (in no shelf of its own: only Installed) */
         e->installed = 1;
         e->old = 1;
     }
     fclose(f);
+}
+
+/* the NZEUS apps (nzeus-apps.tsv), after the Debian programs. All rows or
+ * none: a damaged row, a bad name, or a name the Debian list has too leaves
+ * the whole file out. A missing file is fine (no NZEUS apps shelf). */
+static void read_nzapps(void)
+{
+    long size = 0;
+    nz_text = read_file(as_nzapps_path(), &size);
+    if (!nz_text) return;
+    int first = count, ok = (long)strlen(nz_text) == size &&
+                            !strncmp(nz_text, "#nzeus-apps 1", 13) && strchr(" \r\n", nz_text[13]);
+    char *line = ok ? strchr(nz_text, '\n') : NULL;
+    while (ok && line) {
+        line++;
+        char *next = strchr(line, '\n');
+        if (next) *next = '\0';
+        size_t len = strlen(line);
+        if (len && line[len - 1] == '\r') line[--len] = '\0';
+        if (len) {
+            char *f[FIELDS];
+            if (count - first >= NZAPPS_MAX || !split_row(line, f) || !good_name(f[0]) || as_find(f[0]) >= 0) {
+                ok = 0;
+                break;
+            }
+            AsEntry *e = &entries[count++];
+            e->name = e->command = f[0];
+            e->category = category_of(f[1]);
+            e->version = f[2];
+            e->size_kb = atoi(f[3]);
+            if (e->size_kb < 0) e->size_kb = 0;
+            e->author = f[6];
+            e->license = f[7];
+            e->summary = f[8];
+            e->keys = "";
+            e->tested = 1;                      /* (only a version the owner tested is ever listed) */
+            e->nzapp = 1;
+            e->order = count - first;           /* (1, 2, ...: the owner's order, the Games app first) */
+        }
+        line = next;
+    }
+    if (!ok) {                                  /* no half shelf */
+        memset(&entries[first], 0, (size_t)(count - first) * sizeof *entries);
+        count = first;
+        free(nz_text);
+        nz_text = NULL;
+    }
 }
 
 int as_load(void)
@@ -143,7 +201,7 @@ int as_load(void)
     /* one entry per line at most */
     int lines = 1;
     for (long i = 0; i < size; i++) if (text[i] == '\n') lines++;
-    entries = calloc(lines + OLD_MAX, sizeof *entries);    /* (+ room for "old" ones) */
+    entries = calloc(lines + OLD_MAX + NZAPPS_MAX, sizeof *entries);   /* (+ room for "old" ones and NZEUS apps) */
     if (!entries) { as_free(); return -1; }
 
     char *line = strchr(text, '\n');            /* (skip the first line) */
@@ -167,9 +225,11 @@ int as_load(void)
             e->command = f[6];
             e->keys = f[7];
             e->summary = f[8];
+            e->author = e->license = "";
         }
         line = next;
     }
+    read_nzapps();
     int listed = count;
     read_installed();                           /* (may add "old" entries after these) */
     return listed;
@@ -219,8 +279,10 @@ int as_list(int category, int *out, int max)
     for (int i = 0; i < count; i++) {
         const AsEntry *e = &entries[i];
         int in = category == AS_CAT_INSTALLED ? e->installed :
-                 category == AS_CAT_TESTED    ? e->tested    : e->category == category;
-        if (in) { hits[n].index = i; hits[n].rank = e->tested ? 0 : 1; n++; }   /* Tested first */
+                 category == AS_CAT_TESTED    ? e->tested    :
+                 category == AS_CAT_NZEUS     ? e->nzapp     : e->category == category;
+        /* NZEUS apps first, in the list's own order (the Games app first), then Tested, then the rest */
+        if (in) { hits[n].index = i; hits[n].rank = e->nzapp ? e->order - NZAPPS_MAX - 1 : e->tested ? 0 : 1; n++; }
     }
     n = sorted_out(hits, n, out, max);
     free(hits);
@@ -263,6 +325,7 @@ const char *as_category_name(int category)
 {
     static const char *names[AS_CAT_COUNT] = {
         "Installed", "\xe2\x98\x85 Tested",        /* (a star, U+2605) */
+        "NZEUS apps",
         "Games", "Tools", "Internet", "Programming", "Python",
         "Electronics & Radio", "Science & Math", "Sound & Video" };
     return category >= 0 && category < AS_CAT_COUNT ? names[category] : "";
@@ -270,18 +333,20 @@ const char *as_category_name(int category)
 
 void as_set_installed_from_status(const char *status_lines)
 {
-    for (int i = 0; i < count; i++) entries[i].installed = 0;
+    for (int i = 0; i < count; i++) entries[i].installed = entries[i].newer = 0;
     const char *p = status_lines;
     while (p && *p) {
         size_t len = strcspn(p, "\r\n");
         /* INSTALLED name, or OLD name (one this list no longer has) */
-        int skip = !strncmp(p, "INSTALLED ", 10) ? 10 : !strncmp(p, "OLD ", 4) ? 4 : 0;
+        int skip = !strncmp(p, "INSTALLED ", 10) ? 10 : !strncmp(p, "OLD ", 4) ? 4 :
+                   !strncmp(p, "NEWER ", 6) ? 6 : 0;
         if (skip && len > (size_t)skip && len < 256) {
             char name[256];
             memcpy(name, p + skip, len - skip);
             name[len - skip] = '\0';
             int i = as_find(name);
-            if (i >= 0 && entries[i].old == (skip == 4)) entries[i].installed = 1;
+            if (i >= 0 && skip == 6) { if (entries[i].nzapp) entries[i].newer = 1; }   /* NEWER: an update to offer */
+            else if (i >= 0 && entries[i].old == (skip == 4)) entries[i].installed = 1;
         }
         p += len;
         while (*p == '\r' || *p == '\n') p++;

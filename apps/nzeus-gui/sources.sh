@@ -42,7 +42,7 @@ UI_FILES="$UI_FILES app_update.c"
 # app_runprog.c: the full-screen program screen it opens programs in
 UI_FILES="$UI_FILES app_appstore.c app_runprog.c"
 # the App Store's list of programs (catalog.tsv) and the Home pages' tiles (home.txt)
-UI_FILES="$UI_FILES appstore.c"
+UI_FILES="$UI_FILES appstore.c nzapps.c"
 # Files' PDF reader: Poppler renders one bounded page outside the GUI.
 UI_FILES="$UI_FILES pdfreader.c"
 UI_FILES="$UI_FILES carsupport.c"
