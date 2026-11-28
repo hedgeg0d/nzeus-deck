@@ -2795,7 +2795,21 @@ int main(int argc, char **argv)
                      "  [ -n \"$k\" ] || exit 0\n"
                      "  printf 'KEY %s\\r\\n' \"$k\"\n"
                      "done\n");
-            if (system("chmod 755 /tmp/fake_runprog/fakeprog && cd /tmp/fake_runprog && "
+            /* smallgame: like many small games, it draws only a 20 x 8 corner of the screen
+             * (a blue board), until Enter puts a message on row 16; q ends it */
+            file_put("/tmp/fake_runprog/smallgame",
+                     "#!/bin/sh\n"
+                     "stty raw -echo\n"
+                     "printf '\\033[?1049h\\033[H\\033[2J\\033[?25l'\n"
+                     "i=1; while [ $i -le 8 ]; do printf '\\033[%d;1H\\033[44m%20s\\033[0m' $i ''; i=$((i+1)); done\n"
+                     "printf '\\033[2;3H\\033[44mSMALL GAME\\033[0m'\n"
+                     "while :; do\n"
+                     "  k=$(dd bs=16 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n')\n"
+                     "  [ -n \"$k\" ] || exit 0\n"
+                     "  [ \"$k\" = 0d ] && printf '\\033[16;1HGAME OVER, press q'\n"
+                     "  [ \"$k\" = 71 ] && exit 0\n"
+                     "done\n");
+            if (system("chmod 755 /tmp/fake_runprog/fakeprog /tmp/fake_runprog/smallgame && cd /tmp/fake_runprog && "
                        "cp fakeprog /tmp/fake_games/ninvaders && cp fakeprog stubborn") != 0) {}
             setenv("NZ_GAMES_DIRS", "/tmp/fake_games", 1);
             char old_path[2048];
@@ -3210,8 +3224,8 @@ int main(int argc, char **argv)
                 if (lc_ctype) { setenv("LC_CTYPE", lc_ctype, 1); free(lc_ctype); }
                 app_runprog_grid(&cols, &rows);
                 check(apps_focused() && apps_focused()->id == APP_RUNPROG && app_runprog_running() &&
-                      runprog_shows("FAKE PROGRAM READY"),
-                      "Program screen: the program runs and its screen shows (the alternate screen)");
+                      runprog_shows("FAKE PROGRAM READY") && !app_runprog_fit(),
+                      "Program screen: the program runs and its screen shows (the alternate screen; not a game: normal size)");
                 {
                     lv_area_t ta = { 0 };
                     if (app_runprog_terminal()) lv_obj_get_coords(app_runprog_terminal(), &ta);
@@ -3256,10 +3270,11 @@ int main(int argc, char **argv)
                 save("core_runprog_2_keys");
                 tap(1); frames(2);                            /* START: the menu */
                 check(nzui_active() && popup_label(lv_layer_top(), "Close the program", 8) &&
-                      popup_label(lv_layer_top(), "Send Ctrl+C", 8) && popup_label(lv_layer_top(), "Keyboard help", 8),
-                      "Program screen: START = a menu (Send Ctrl+C, Close the program, Keyboard help)");
+                      popup_label(lv_layer_top(), "Send Ctrl+C", 8) && popup_label(lv_layer_top(), "Fit to screen", 8) &&
+                      popup_label(lv_layer_top(), "Keyboard help", 8),
+                      "Program screen: START = a menu (Send Ctrl+C, Close the program, Fit to screen, Keyboard help)");
                 save("core_runprog_3_menu");
-                tap(3); tap(3); tap(13); frames(2);           /* DOWN x2, A: Keyboard help */
+                tap(3); tap(3); tap(3); tap(13); frames(2);   /* DOWN x3, A: Keyboard help */
                 check(nzui_active() && popup_label(lv_layer_top(), "Buttons", 8),
                       "Program screen: Keyboard help shows what each button does");
                 save("core_runprog_4_help");
@@ -3347,6 +3362,66 @@ int main(int argc, char **argv)
                 check(app_runprog_running() && runprog_shows("FAKE PROGRAM READY"),
                       "Program screen: ... and it runs (the games folder is searched after PATH)");
                 apps_close(apps_get(APP_RUNPROG)); frames(2);
+
+                /* Fit to screen: a game that draws only a corner is shown bigger, in the middle */
+                {
+                    int zx = 0, zy2 = 0, sc = 0, sr = 0;
+                    lv_area_t ta = { 0 };
+                    check(app_runprog_open_fit("smallgame", "", 1) == 1 && app_runprog_fit(),
+                          "Fit to screen: a game opens with Fit to screen on");
+                    WAIT_FOR(runprog_shows("SMALL GAME"));
+                    vtw_get_zoom(app_runprog_terminal(), &zx, &zy2, &sc, &sr);
+                    check(runprog_shows("SMALL GAME") && zx == 1 && zy2 == 2,
+                          "Fit to screen: its first picture is shown at normal size (measured after 0.7 s)");
+                    WAIT_FOR((vtw_get_zoom(app_runprog_terminal(), &zx, &zy2, &sc, &sr), zx > 1));
+                    frames(2);
+                    lv_obj_get_coords(app_runprog_terminal(), &ta);
+                    app_runprog_grid(&cols, &rows);
+                    printf("      fit: zoom %d,%d, %d x %d letters shown, at x %d..%d, y %d..%d\n", zx, zy2, sc, sr, ta.x1, ta.x2, ta.y1, ta.y2);
+                    check(zx == 4 && zy2 == 6 && sc == 20 && sr == 8 && ta.x1 == 0 && ta.y1 == 0 && ta.x2 == 639 && ta.y2 == 479 &&
+                          cols == 80 && rows == 24,
+                          "Fit to screen: the 20 x 8 board fills the screen (4 x wider, 3 x taller); the game still has 80 x 24");
+                    save("core_runprog_9_fit");
+                    tap(13);                                      /* A = Enter: a message further down */
+                    WAIT_FOR(runprog_shows("GAME OVER"));
+                    WAIT_FOR((vtw_get_zoom(app_runprog_terminal(), &zx, &zy2, &sc, &sr), sr == 16));
+                    frames(2);
+                    lv_obj_get_coords(app_runprog_terminal(), &ta);
+                    check(zx == 2 && zy2 == 3 && sc == 20 && sr == 16 && ta.x1 == 160 && ta.x2 == 479 && ta.y1 == 0 && ta.y2 == 479,
+                          "Fit to screen: the game draws on row 16 -> a step smaller (2 x, 1.5 x), still in the middle");
+                    save("core_runprog_10_fit_grown");
+                    tap(1); frames(2);                            /* START */
+                    check(popup_label(lv_layer_top(), "Normal size", 8) && !popup_label(lv_layer_top(), "Fit to screen", 8),
+                          "Fit to screen: the START menu offers Normal size");
+                    tap(3); tap(3); tap(13); frames(3);           /* DOWN x2, A: Normal size */
+                    vtw_get_zoom(app_runprog_terminal(), &zx, &zy2, &sc, &sr);
+                    lv_obj_get_coords(app_runprog_terminal(), &ta);
+                    check(!app_runprog_fit() && zx == 1 && zy2 == 2 && sc == 80 && sr == 24 && ta.x1 == 0 && ta.x2 == 639 &&
+                          ta.y2 == 479 && !strcmp(app_runprog_status(), "Normal size"),
+                          "Fit to screen: START > Normal size -> the whole 80 x 24 screen again");
+                    frames(30);
+                    vtw_get_zoom(app_runprog_terminal(), &zx, &zy2, NULL, NULL);
+                    check(zx == 1 && zy2 == 2, "Fit to screen: ... and it stays normal size");
+                    tap(1); frames(2); tap(3); tap(3); tap(13); frames(3);   /* START > Fit to screen */
+                    vtw_get_zoom(app_runprog_terminal(), &zx, &zy2, &sc, &sr);
+                    check(app_runprog_fit() && zx == 2 && zy2 == 3 && sr == 16 && !strcmp(app_runprog_status(), "Fit to screen"),
+                          "Fit to screen: START > Fit to screen -> bigger again at once");
+                    apps_close(apps_get(APP_RUNPROG)); frames(2);
+
+                    /* a program that uses the whole screen: Fit to screen changes nothing */
+                    app_runprog_open("fakeprog", "");
+                    WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
+                    {
+                        const char *corner = "\033[24;60Hbottom right";   /* as if it used all of it */
+                        vtw_feed(app_runprog_terminal(), corner, strlen(corner));
+                    }
+                    tap(1); frames(2); tap(3); tap(3); tap(13); frames(3);   /* START > Fit to screen */
+                    vtw_get_zoom(app_runprog_terminal(), &zx, &zy2, NULL, NULL);
+                    check(app_runprog_fit() && zx == 1 && zy2 == 2 &&
+                          !strcmp(app_runprog_status(), "Fit to screen: the program already fills the screen"),
+                          "Fit to screen: a program that uses the whole screen stays as it is, and says so");
+                    apps_close(apps_get(APP_RUNPROG)); frames(2);
+                }
 
                 /* no pseudo-terminal (NZ_FORCE_PIPES): it says so */
                 setenv("NZ_FORCE_PIPES", "1", 1);
@@ -3510,8 +3585,9 @@ int main(int argc, char **argv)
                     tap(13);
                     WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
                     check(home_tile_name(1) && !strcmp(home_tile_name(1), "ninvaders") && apps_focused() &&
-                          apps_focused()->id == APP_RUNPROG && app_runprog_running() && runprog_shows("FAKE PROGRAM READY"),
-                          "Home pages: A on the ninvaders tile -> it runs on the program screen");
+                          apps_focused()->id == APP_RUNPROG && app_runprog_running() && runprog_shows("FAKE PROGRAM READY") &&
+                          app_runprog_fit(),
+                          "Home pages: A on the ninvaders tile -> it runs on the program screen (a game: Fit to screen)");
                     /* meanwhile the store's helper changes home.txt: Home reads it when it shows again */
                     file_put(hhome, eleven);
                     apps_close(apps_get(APP_RUNPROG)); frames(2);

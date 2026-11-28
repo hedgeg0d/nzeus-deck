@@ -389,7 +389,7 @@ static void open_tile(int i)
     char command[sizeof p->command], keys[sizeof p->keys];
     snprintf(command, sizeof command, "%s", p->command);
     snprintf(keys, sizeof keys, "%s", p->keys);
-    app_runprog_open(command, keys);
+    app_runprog_open_fit(command, keys, p->category == AS_CAT_GAMES);   /* games fit the screen */
 }
 
 static void tile_clicked(lv_event_t *e)

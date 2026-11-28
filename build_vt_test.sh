@@ -123,6 +123,12 @@ mutant "scrollback: new output moves the view while reading back" 's/if (t->sb_o
 mutant "scrollback: new output redraws the view while reading back" 's/    if (t->sb_offset) return;                     \/\* scrolled back/    if (0) return;  \/\* scrolled back/'
 mutant "scrollback: the alternate screen scrolls" 's/if (!t || t->altscreen) return 0; /if (!t) return 0; /'
 mutant "scrollback: a bigger screen does not take lines back" 's/\.sb_popline = sb_popline,/.sb_popline = NULL,/'
+# zoom for small programs (Fit to screen, 2026-11-28)
+mutant "zoom: letters drawn at normal size" 's/if (p->zx == 1 \&\& p->zy2 == 2) { lv_draw_label/if (1) { lv_draw_label/'
+mutant "zoom: changes redrawn at the normal-size place" 's/^    int w = cell_w(t), h = cell_h(t);$/    int w = CW, h = CH;/'
+mutant "zoom: rounded the wrong way (1.5 x rows uneven)" 's/return p->oy + (y - p->oy) \* p->zy2 \/ 2; /return p->oy + ((y - p->oy) * p->zy2 + 1) \/ 2; /'
+mutant "zoom: a black background counts as used" 's/cell_color(t, \&cell.bg, 0).full != t->bg.full/1/'
+mutant "fit: the biggest step is not chosen" 's/if (x \* y > bx \* by) { bx = x; by = y; }/if (x * y > bx * by \&\& bx == 1) { bx = x; by = y; }/'
 
 # 8) the console (MIPS) build: libvterm + widget must compile; our code with zero warnings
 T=~/r36s/mipsel-buildroot-linux-gnu_sdk-buildroot

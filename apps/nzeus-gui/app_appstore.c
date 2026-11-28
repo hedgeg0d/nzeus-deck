@@ -724,7 +724,7 @@ static void open_program(const AsEntry *e)
 {
     if (e->old) ui_toast("This program is no longer in the App Store list. Y removes it.");
     else if (e->is_lib) ui_open_app(APP_PYTHON);
-    else app_runprog_open(e->command, e->keys);
+    else app_runprog_open_fit(e->command, e->keys, e->category == AS_CAT_GAMES);   /* games fit the screen */
 }
 
 static void search_answer(const char *text, void *ctx)

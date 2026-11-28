@@ -6,10 +6,18 @@
  * "START: menu, close the program" for 3 s; the same kind of note later says
  * "Program ended (press B)". (Desktop mode: the program is in a window.)
  *
+ * Fit to screen (on from the start for games; START menu for any program):
+ * many small games use only a corner of the 80 x 24 letters (2048: 28 x 16).
+ * After the program has drawn for a moment, the part it uses is shown
+ * bigger, in the middle of the screen, letters still sharp (vtw_set_zoom).
+ * The part only grows (a later message further down makes the picture a
+ * step smaller again), so the picture never jumps bigger while playing.
+ *
  * Buttons (the same as the Deck's other full-screen terminal, so they feel the same):
  *   A Enter   B Esc   Y Ctrl+C   D-pad arrow keys   X on-screen keyboard
  *   L1 / R1   Page Up / Page Down
- *   START     menu: Send Ctrl+C, Close the program, Keyboard help
+ *   START     menu: Send Ctrl+C, Close the program, Fit to screen / Normal size,
+ *             Keyboard help
  * A program from the store's tested list can change A, B, X, Y, L1 and R1
  * (keys like "A=space Y=q"). A USB keyboard works fully.
  * Close the program: SIGTERM (please end), then SIGKILL (end now) if it is
@@ -40,6 +48,8 @@
 #define KILL_AFTER  3000    /* Close the program: ms from SIGTERM to SIGKILL */
 #define GRACE_MS    250     /* the screen closed from outside: ms from SIGTERM to SIGKILL */
 #define HINT_MS     3000    /* how long the "START: menu" note stays */
+#define FIT_WAIT    700     /* Fit to screen: ms the program draws its first picture before it is measured */
+#define FIT_EVERY   250     /* ... then measured again this often (ms) */
 
 /* Where Debian puts games (not in the Deck's own PATH). NZ_GAMES_DIRS
  * changes this list (the PC tests use their own folder). */
@@ -71,10 +81,15 @@ static struct {
     int stopping;                   /* Close the program: SIGTERM sent ... */
     uint32_t stop_at;               /* ... at this time (ms) */
     int killed;                     /* SIGKILL sent too */
+    int fit;                        /* Fit to screen is on */
+    int box_cols, box_rows;         /* ... the part of the screen the program has used so far */
+    int screen_w, screen_h;         /* the room for the program (pixels) */
+    uint32_t started, fit_at;       /* when it started, when it was last measured (ms) */
 } R;
 
 /* what app_runprog_open asked for (create() reads it) */
 static char next_command[CMD_MAX], next_keys[128];
+static int next_fit;
 static char title[CMD_MAX];         /* the window title (desktop mode): the program's name */
 
 /* ---------- button changes ("A=space Y=q") ---------- */
@@ -134,6 +149,50 @@ static void hide_note(void)
     R.status[0] = 0;
     lv_obj_add_flag(R.note, LV_OBJ_FLAG_HIDDEN);
     R.note_until = 0;
+}
+
+/* ---------- Fit to screen ---------- */
+
+/* Show the used part (R.box_*) as big as it fits, in the middle; or, with
+ * Fit to screen off or a program that uses (nearly) everything, the whole
+ * screen at normal size. Returns 1 if it is shown bigger. */
+static int apply_zoom(void)
+{
+    int zx = 1, zy2 = 2, was_zx, was_zy2, was_c, was_r, now_c, now_r;
+    if (R.fit) vtw_fit_zoom(R.box_cols, R.box_rows, R.screen_w, R.screen_h, &zx, &zy2);
+    vtw_get_zoom(R.vt, &was_zx, &was_zy2, &was_c, &was_r);
+    vtw_set_zoom(R.vt, zx, zy2, R.box_cols, R.box_rows);
+    vtw_get_zoom(R.vt, NULL, NULL, &now_c, &now_r);
+    if (zx != was_zx || zy2 != was_zy2 || now_c != was_c || now_r != was_r) {   /* (only when it changed) */
+        if (zx == 1 && zy2 == 2) lv_obj_align(R.vt, LV_ALIGN_TOP_MID, 0, 0);
+        else lv_obj_center(R.vt);
+    }
+    return zx != 1 || zy2 != 2;
+}
+
+/* every frame (tick): measure the used part now and then, grow the box */
+static void fit_check(void)
+{
+    uint32_t now = nzeus_tick_ms();
+    if (!R.fit || !R.vt || R.ended) return;
+    if (now - R.started < FIT_WAIT || now - R.fit_at < FIT_EVERY) return;
+    R.fit_at = now;
+    int c, r;
+    vtw_used_area(R.vt, &c, &r);
+    if (c > R.box_cols) R.box_cols = c;           /* the box only grows: the picture never jumps bigger */
+    if (r > R.box_rows) R.box_rows = r;
+    if (R.box_cols && R.box_rows) apply_zoom();
+}
+
+/* START > Fit to screen / Normal size */
+static void toggle_fit(void)
+{
+    R.fit = !R.fit;
+    if (!R.fit) { apply_zoom(); show_note("Normal size", 1500); return; }
+    vtw_used_area(R.vt, &R.box_cols, &R.box_rows);   /* measured afresh, now */
+    R.started = R.fit_at = nzeus_tick_ms() - FIT_WAIT;
+    if (R.box_cols && R.box_rows && apply_zoom()) show_note("Fit to screen", 1500);
+    else show_note("Fit to screen: the program already fills the screen", 2500);
 }
 
 /* ---------- the program ---------- */
@@ -215,15 +274,17 @@ static void menu_chosen(int c, void *ctx)
     switch (c) {
     case 0: vtw_key(R.vt, KB_CHAR, 'c', VTW_MOD_CTRL); break;
     case 1: stop_program(); break;
-    case 2: show_help(); break;
+    case 2: toggle_fit(); break;
+    case 3: show_help(); break;
     default: break;
     }
 }
 
 static void open_menu(void)
 {
-    static const char *const items[] = { "Send Ctrl+C", "Close the program", "Keyboard help" };
-    nz_menu(R.command, items, 3, menu_chosen, NULL);
+    static const char *items[] = { "Send Ctrl+C", "Close the program", "", "Keyboard help" };
+    items[2] = R.fit ? "Normal size" : "Fit to screen";
+    nz_menu(R.command, items, 4, menu_chosen, NULL);
 }
 
 /* ---------- the app ---------- */
@@ -235,7 +296,9 @@ static void create(NzApp *a, lv_obj_t *root)
     memcpy(R.map, defaults, sizeof R.map);
     apply_keys(next_keys);
     snprintf(R.command, sizeof R.command, "%s", next_command);
+    R.fit = next_fit;
     next_command[0] = next_keys[0] = 0;               /* (used once) */
+    next_fit = 0;
     th_add(root, TS_TERM);
 
     /* the note: small text on the accent colour, at the bottom, over the program */
@@ -250,8 +313,10 @@ static void create(NzApp *a, lv_obj_t *root)
      * pixels = 80 x 24); never under 80 x 20, as most programs need that
      * much (in a small window the rest is cut off) */
     lv_obj_update_layout(root);
-    R.cols = lv_obj_get_content_width(root) / VTW_CELL_W;
-    R.rows = lv_obj_get_content_height(root) / VTW_CELL_H;
+    R.screen_w = lv_obj_get_content_width(root);
+    R.screen_h = lv_obj_get_content_height(root);
+    R.cols = R.screen_w / VTW_CELL_W;
+    R.rows = R.screen_h / VTW_CELL_H;
     if (R.cols < MIN_COLS) R.cols = MIN_COLS;
     if (R.rows < MIN_ROWS) R.rows = MIN_ROWS;
 
@@ -280,6 +345,7 @@ static void create(NzApp *a, lv_obj_t *root)
         show_note("This Deck can't show full-screen programs (no pseudo-terminal)", 6000);
     else
         show_note("START: menu, close the program", HINT_MS);
+    R.started = R.fit_at = nzeus_tick_ms();
 }
 
 /* every frame: the program's output to the screen, its end, the note */
@@ -290,6 +356,7 @@ static void tick(NzApp *a)
     if (!R.vt) return;
     vtw_poll(R.vt);                                   /* (after the end: the last of its output) */
     if (R.ended) return;
+    fit_check();
     if (vtw_child_running(R.vt)) {
         if (R.stopping && !R.killed && nzeus_tick_ms() - R.stop_at >= KILL_AFTER) {
             vtw_kill(R.vt, SIGKILL);                  /* it didn't end when asked: end it now */
@@ -382,14 +449,21 @@ static int command_ok(const char *c)
 
 int app_runprog_open(const char *command, const char *keys)
 {
+    return app_runprog_open_fit(command, keys, 0);
+}
+
+int app_runprog_open_fit(const char *command, const char *keys, int fit)
+{
     if (!command_ok(command)) { ui_toast("This program can't be opened"); return 0; }
     if (app_runprog.root) apps_close(&app_runprog);  /* one program at a time: the one shown ends first */
     snprintf(next_command, sizeof next_command, "%s", command);
     snprintf(next_keys, sizeof next_keys, "%s", keys ? keys : "");
+    next_fit = fit ? 1 : 0;
     snprintf(title, sizeof title, "%s", command);
     app_runprog.title = title;
     int opened = apps_open(APP_RUNPROG) && app_runprog.root;   /* (desktop: no room for a window) */
     next_command[0] = next_keys[0] = 0;               /* (used, or not wanted any more) */
+    next_fit = 0;
     return opened;
 }
 
@@ -404,3 +478,4 @@ const char *app_runprog_row(int r)
 const char *app_runprog_status(void) { return R.status; }
 void app_runprog_grid(int *cols, int *rows) { *cols = R.cols; *rows = R.rows; }
 lv_obj_t *app_runprog_terminal(void) { return R.vt; }
+int app_runprog_fit(void) { return R.fit; }

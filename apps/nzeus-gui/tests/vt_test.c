@@ -416,6 +416,89 @@ static void run_checks(void)
         reset();
     }
 
+    /* ---- zoom: a small program shown bigger (vtw_set_zoom, vtw_used_area, vtw_fit_zoom) */
+    {
+        int uc, ur, zx, zy2;
+        reset();
+        vtw_used_area(vt, &uc, &ur);
+        check(uc == 0 && ur == 0, "zoom: an empty screen has used nothing (0 x 0)");
+        feed("\033[5;10HX");
+        vtw_used_area(vt, &uc, &ur);
+        check(uc == 10 && ur == 5, "zoom: a letter at row 5, column 10 -> used area 10 x 5 (from the top-left corner)");
+        reset();
+        feed("\033[44m\033[3;4H \033[0m\033[40m\033[8;30H   \033[0m");
+        vtw_used_area(vt, &uc, &ur);
+        check(uc == 4 && ur == 3, "zoom: a blue background counts, black on the black screen doesn't");
+        reset();
+        feed("\033[7m\033[2;6H \033[0m");
+        vtw_used_area(vt, &uc, &ur);
+        check(uc == 6 && ur == 2, "zoom: a reversed blank counts (it shows as a block)");
+
+        check(vtw_fit_zoom(28, 16, 640, 480, &zx, &zy2) == 1 && zx == 2 && zy2 == 3,
+              "zoom: a 28 x 16 game (2048) on 640 x 480 -> 2 x wider, 1.5 x taller (448 x 480)");
+        check(vtw_fit_zoom(80, 24, 640, 480, &zx, &zy2) == 0 && zx == 1 && zy2 == 2,
+              "zoom: a program that uses the whole 80 x 24 stays normal size");
+        check(vtw_fit_zoom(20, 10, 640, 480, &zx, &zy2) == 1 && zx == 2 && zy2 == 4,
+              "zoom: 20 x 10 -> twice the size (3 x would be 500 px tall: too much)");
+        check(vtw_fit_zoom(10, 5, 640, 480, &zx, &zy2) == 1 && zx == 4 && zy2 == 8,
+              "zoom: 10 x 5 -> the biggest step, 4 x (320 x 400)");
+        check(vtw_fit_zoom(0, 0, 640, 480, &zx, &zy2) == 0 && vtw_fit_zoom(70, 3, 640, 480, &zx, &zy2) == 0,
+              "zoom: nothing drawn, or a wide line, stays normal size");
+
+        /* the same small picture at normal size and zoomed: every zoomed pixel
+         * must be the normal-size pixel it came from (sharp, nothing moved) */
+        reset();
+        feed("\033[?25l\033[1mBold\033[0m \033[4mul\033[0m \033[41mred\033[0m\r\n"
+             "\342\224\214\342\224\200\342\224\220 \342\226\200 \342\226\210 \342\225\221 g\r\n"
+             "\033[32mplain\033[0m \033[9mstk\033[0m");
+        lv_obj_invalidate(vt);
+        render();
+        static uint16_t normal[60][100];
+        for (int y = 0; y < 60; y++) for (int x = 0; x < 100; x++) normal[y][x] = px(x, y);
+        int lit = 0;
+        for (int y = 0; y < 60; y++) for (int x = 0; x < 100; x++) lit += normal[y][x] != BG;
+        const int steps[][2] = { { 2, 4 }, { 2, 3 }, { 3, 5 } };
+        for (int s = 0; s < 3; s++) {
+            int sx = steps[s][0], sy = steps[s][1], bad = 0;
+            vtw_set_zoom(vt, sx, sy, 12, 3);
+            render();
+            int w = lv_obj_get_width(vt), h = lv_obj_get_height(vt);
+            for (int Y = 0; Y < 3 * 10 * sy && !bad; Y++)
+                for (int X = 0; X < 12 * 8 * sx && X < W && !bad; X++)
+                    if (Y < H && px(X, Y) != normal[(2 * Y + 1) / sy][X / sx]) {
+                        printf("      zoom %d,%d: pixel (%d,%d) is 0x%04x, normal-size (%d,%d) is 0x%04x\n", sx, sy, X, Y,
+                               px(X, Y), X / sx, (2 * Y + 1) / sy, normal[(2 * Y + 1) / sy][X / sx]);
+                        bad = 1;
+                    }
+            char what[160];
+            snprintf(what, sizeof what, "zoom %d x %d/2: %d x %d px, every pixel is the normal-size one made bigger (sharp letters, boxes, colours)",
+                     sx, sy, w, h);
+            check(!bad && lit > 300 && w == 12 * 8 * sx && h == 3 * 10 * sy, what);
+        }
+        /* a change while zoomed: only its (bigger) cell is redrawn, and it lands in the right place */
+        vtw_set_zoom(vt, 2, 4, 12, 3);
+        render();
+        flushed_pixels = 0;
+        feed("\033[2;5H#");
+        render();
+        long partial = flushed_pixels;
+        uint16_t got[120][192];
+        for (int y = 0; y < 120; y++) for (int x = 0; x < 192; x++) got[y][x] = px(x, y);
+        lv_obj_invalidate(vt);
+        render();
+        int same = 1;
+        for (int y = 0; y < 120; y++) for (int x = 0; x < 192; x++) same &= got[y][x] == px(x, y);
+        printf("      zoomed change: %ld pixels redrawn\n", partial);
+        check(same && partial > 0 && partial < 192 * 120 / 2,   /* (the change + the old cursor cells: one joined band, not the whole widget) */
+              "zoom: a change redraws only its zoomed cell, and matches a full redraw");
+        vtw_set_zoom(vt, 1, 2, 0, 0);
+        render();
+        check(lv_obj_get_width(vt) == 80 * 8 && lv_obj_get_height(vt) == 30 * 20,
+              "zoom: back to normal size shows the whole screen again");
+        feed("\033[?25h");
+        reset();
+    }
+
     /* ---- running programs */
     reset();
     char *sh_pipe[] = { "/bin/sh", "-c", "echo ready; read x; echo got:$x", NULL };

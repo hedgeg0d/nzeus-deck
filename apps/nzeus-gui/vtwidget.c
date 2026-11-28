@@ -101,9 +101,25 @@ typedef struct {
     int sb_offset;              /* how many lines the view is scrolled back (0 = live) */
     int altscreen;              /* a full-screen program's own screen is up (no scrolling) */
     unsigned long changes;      /* +1 for every bit of output (the chat view: "anything new?") */
+
+    /* Zoom (vtw_set_zoom): every cell is drawn zx times wider and zy2 / 2
+     * times taller (zx = 1, zy2 = 2: the normal 8 x 20 cell), and only the
+     * top-left show_cols x show_rows cells are shown. Everything is drawn
+     * as if at normal size; fill() and draw_text() make it bigger. */
+    int zx, zy2;
+    int show_cols, show_rows;
 } vtw_t;
 
 static vtw_t *get(lv_obj_t *obj) { return obj ? (vtw_t *)lv_obj_get_user_data(obj) : NULL; }
+
+static int zoomed(const vtw_t *t) { return t->zx != 1 || t->zy2 != 2; }
+static int cell_w(const vtw_t *t) { return CW * t->zx; }          /* a cell on screen, in pixels */
+static int cell_h(const vtw_t *t) { return CH * t->zy2 / 2; }      /* (CH is even: always whole pixels) */
+
+static void set_obj_size(vtw_t *t)
+{
+    lv_obj_set_size(t->obj, t->show_cols * cell_w(t), t->show_rows * cell_h(t));
+}
 
 /* ------------------------------------------------------------------ colours */
 
@@ -178,12 +194,16 @@ static void flush_damage(vtw_t *t)
     lv_area_t all = { 0, 0, -1, -1 };
     lv_area_t o;
     lv_obj_get_coords(t->obj, &o);
+    int w = cell_w(t), h = cell_h(t);
     for (int r = 0; r < t->rows; r++) {
         if (t->dirty_lo[r] > t->dirty_hi[r]) continue;
-        lv_area_t a = { (lv_coord_t)(o.x1 + t->dirty_lo[r] * CW), (lv_coord_t)(o.y1 + r * CH),
-                        (lv_coord_t)(o.x1 + (t->dirty_hi[r] + 1) * CW - 1), (lv_coord_t)(o.y1 + (r + 1) * CH - 1) };
+        int lo = t->dirty_lo[r], hi = t->dirty_hi[r];
         t->dirty_lo[r] = 0xffff;
         t->dirty_hi[r] = 0;
+        if (r >= t->show_rows || lo >= t->show_cols) continue;   /* zoomed: a part that isn't shown */
+        if (hi >= t->show_cols) hi = t->show_cols - 1;
+        lv_area_t a = { (lv_coord_t)(o.x1 + lo * w), (lv_coord_t)(o.y1 + r * h),
+                        (lv_coord_t)(o.x1 + (hi + 1) * w - 1), (lv_coord_t)(o.y1 + (r + 1) * h - 1) };
         if (all.x2 < all.x1) all = a; else _lv_area_join(&all, &all, &a);
         if (nb > 0 && band[nb - 1].y2 + 1 == a.y1) _lv_area_join(&band[nb - 1], &band[nb - 1], &a);
         else if (nb < 8) band[nb++] = a;
@@ -333,16 +353,30 @@ static void vt_write(vtw_t *t, const char *b, size_t n)
 
 /* ------------------------------------------------------------- drawing */
 
+/* The drawing code below works in "normal size" pixels: 8 x 20 per cell,
+ * counted from the widget's corner (ox, oy). When zoomed, fill() makes every
+ * one of those pixels zx wide and zy2 / 2 tall on the screen, so boxes,
+ * blocks, underlines and the cursor all grow with the letters. */
 typedef struct {
     lv_draw_ctx_t *ctx;
     lv_draw_rect_dsc_t rect;
+    int ox, oy, zx, zy2;
 } painter_t;
 
-static void fill(painter_t *p, int x1, int y1, int x2, int y2, lv_color_t c)
+static int zoom_x(const painter_t *p, int x) { return p->ox + (x - p->ox) * p->zx; }
+static int zoom_y(const painter_t *p, int y) { return p->oy + (y - p->oy) * p->zy2 / 2; }   /* (y >= oy) */
+
+static void fill_screen(painter_t *p, int x1, int y1, int x2, int y2, lv_color_t c)   /* screen pixels */
 {
     lv_area_t a = { (lv_coord_t)x1, (lv_coord_t)y1, (lv_coord_t)x2, (lv_coord_t)y2 };
     p->rect.bg_color = c;
     lv_draw_rect(p->ctx, &p->rect, &a);
+}
+
+static void fill(painter_t *p, int x1, int y1, int x2, int y2, lv_color_t c)   /* normal-size pixels */
+{
+    if (p->zx == 1 && p->zy2 == 2) { fill_screen(p, x1, y1, x2, y2, c); return; }
+    fill_screen(p, zoom_x(p, x1), zoom_y(p, y1), zoom_x(p, x2 + 1) - 1, zoom_y(p, y2 + 1) - 1, c);
 }
 
 /* Box drawing U+2500..U+257F: each character is described by its four arms
@@ -803,6 +837,44 @@ static void resolve_kept(vtw_t *t, sbline_t *l, int c0, int c1)
     }
 }
 
+/* Text in the area a (normal-size pixels). Normal size: LVGL draws it with
+ * the font. Zoomed: every pixel of every letter is filled as a rectangle,
+ * and fill() makes it bigger, so the letters stay sharp (no blurry
+ * stretching). The letters land where LVGL would put them
+ * (lv_draw_sw_letter.c: top = y + line_height - base_line - box_h - ofs_y). */
+static void draw_text(painter_t *p, const lv_draw_label_dsc_t *ld, const lv_area_t *a, const char *text)
+{
+    if (p->zx == 1 && p->zy2 == 2) { lv_draw_label(p->ctx, ld, a, text, NULL); return; }
+    const lv_font_t *f = ld->font;
+    for (int i = 0; text[i]; i++) {
+        uint32_t letter = (unsigned char)text[i];
+        lv_font_glyph_dsc_t g;
+        if (!lv_font_get_glyph_dsc(f, &g, letter, 0) || g.resolved_font != f || g.bpp != 1) continue;
+        const uint8_t *bits = lv_font_get_glyph_bitmap(f, letter);   /* 1 bit per pixel, rows run together */
+        if (!bits || !g.box_w || !g.box_h) continue;                /* (a space has no pixels) */
+        int x = a->x1 + i * CW + g.ofs_x;
+        int y = a->y1 + (f->line_height - f->base_line) - g.box_h - g.ofs_y;
+#define BIT(r, c) ((bits[((r) * g.box_w + (c)) / 8] >> (7 - ((r) * g.box_w + (c)) % 8)) & 1)
+        for (int r = 0; r < g.box_h;) {
+            int r2 = r;                                 /* rows that look the same are filled together */
+            for (; r2 + 1 < g.box_h; r2++) {
+                int same = 1;
+                for (int c = 0; c < g.box_w && same; c++) same = BIT(r2 + 1, c) == BIT(r, c);
+                if (!same) break;
+            }
+            for (int c = 0; c < g.box_w;) {             /* each run of set pixels: one rectangle */
+                if (!BIT(r, c)) { c++; continue; }
+                int e = c;
+                while (e + 1 < g.box_w && BIT(r, e + 1)) e++;
+                fill(p, x + c, y + r, x + e, y + r2, ld->color);
+                c = e + 1;
+            }
+            r = r2 + 1;
+        }
+#undef BIT
+    }
+}
+
 /* Draw one row from t->cells (filled by resolve_row or resolve_kept).
  * r = the screen row (for the cursor), -1 for a kept line. */
 static void draw_row(vtw_t *t, painter_t *p, lv_draw_label_dsc_t *ld, int r, int c0, int c1, int x0, int y)
@@ -837,10 +909,10 @@ static void draw_row(vtw_t *t, painter_t *p, lv_draw_label_dsc_t *ld, int r, int
         lv_area_t a = { (lv_coord_t)(x0 + c * CW), (lv_coord_t)(y + PAD - FONT_TOP),
                         (lv_coord_t)(x0 + (last + 2) * CW - 1), (lv_coord_t)(y + CH - 1) };
         ld->color = cl[c].fg;
-        lv_draw_label(p->ctx, ld, &a, t->text, NULL);
+        draw_text(p, ld, &a, t->text);
         if (cl[c].flags & CF_BOLD) {          /* fake bold: the same text 1 pixel to the right */
             a.x1++; a.x2++;
-            lv_draw_label(p->ctx, ld, &a, t->text, NULL);
+            draw_text(p, ld, &a, t->text);
         }
         c = last + 1;
     }
@@ -878,22 +950,27 @@ static void draw_event(lv_event_t *e)
     painter_t p;
     p.ctx = ctx;
     lv_draw_rect_dsc_init(&p.rect);
+    p.ox = o.x1;
+    p.oy = o.y1;
+    p.zx = t->zx;
+    p.zy2 = t->zy2;
     lv_draw_label_dsc_t ld;
     lv_draw_label_dsc_init(&ld);
     ld.font = &lv_font_nzeus_mono_16;
 
-    fill(&p, clip.x1, clip.y1, clip.x2, clip.y2, t->bg);    /* default background, once */
+    fill_screen(&p, clip.x1, clip.y1, clip.x2, clip.y2, t->bg);    /* default background, once */
 
-    int c0 = (clip.x1 - o.x1) / CW, c1 = (clip.x2 - o.x1) / CW;
-    int r0 = (clip.y1 - o.y1) / CH, r1 = (clip.y2 - o.y1) / CH;
+    int w = cell_w(t), h = cell_h(t);     /* a cell on screen (bigger when zoomed) */
+    int c0 = (clip.x1 - o.x1) / w, c1 = (clip.x2 - o.x1) / w;
+    int r0 = (clip.y1 - o.y1) / h, r1 = (clip.y2 - o.y1) / h;
     if (c0 > 0) c0--;                     /* a wide character may start one cell to the left */
-    if (c1 >= t->cols) c1 = t->cols - 1;
-    if (r1 >= t->rows) r1 = t->rows - 1;
+    if (c1 >= t->show_cols) c1 = t->show_cols - 1;
+    if (r1 >= t->show_rows) r1 = t->show_rows - 1;
 
     const lv_area_t *saved = ctx->clip_area;
     for (int r = r0; r <= r1; r++) {
         /* draw each row clipped to itself: the font's label box is 18 px tall and starts above the row */
-        lv_area_t row = { clip.x1, (lv_coord_t)(o.y1 + r * CH), clip.x2, (lv_coord_t)(o.y1 + r * CH + CH - 1) };
+        lv_area_t row = { clip.x1, (lv_coord_t)(o.y1 + r * h), clip.x2, (lv_coord_t)(o.y1 + r * h + h - 1) };
         lv_area_t rc;
         if (!_lv_area_intersect(&rc, &row, &clip)) continue;
         ctx->clip_area = &rc;
@@ -982,6 +1059,10 @@ lv_obj_t *vtw_create(lv_obj_t *parent, int cols, int rows)
     t->exit_code = -1;
     t->cur_visible = 1;
     t->cur_shape = VTERM_PROP_CURSORSHAPE_BLOCK;
+    t->zx = 1;                                    /* normal size, the whole screen shown */
+    t->zy2 = 2;
+    t->show_cols = cols;
+    t->show_rows = rows;
     t->fg = rgb_to_color(0xe5e5e5);
     t->bg = rgb_to_color(0x000000);
     make_palette(t);
@@ -1000,10 +1081,10 @@ lv_obj_t *vtw_create(lv_obj_t *parent, int cols, int rows)
 
     lv_obj_t *obj = lv_obj_create(parent);
     lv_obj_remove_style_all(obj);                 /* no theme background/border/padding */
-    lv_obj_set_size(obj, cols * CW, rows * CH);
     lv_obj_clear_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_user_data(obj, t);
     t->obj = obj;
+    set_obj_size(t);                              /* cols * 8 x rows * 20 */
     lv_obj_add_event_cb(obj, draw_event, LV_EVENT_DRAW_MAIN, NULL);
     lv_obj_add_event_cb(obj, cover_event, LV_EVENT_COVER_CHECK, NULL);
     lv_obj_add_event_cb(obj, delete_event, LV_EVENT_DELETE, NULL);
@@ -1373,7 +1454,10 @@ void vtw_resize(lv_obj_t *vt, int cols, int rows)
     t->sb_offset = 0;                             /* the live screen (lines may move to / from the kept ones) */
     t->changes++;
     vterm_set_size(t->vt, rows, cols);
-    lv_obj_set_size(vt, cols * CW, rows * CH);
+    if (!zoomed(t)) { t->show_cols = cols; t->show_rows = rows; }    /* normal size: all of it */
+    if (t->show_cols > cols) t->show_cols = cols;
+    if (t->show_rows > rows) t->show_rows = rows;
+    set_obj_size(t);
     lv_obj_update_layout(vt);                     /* new coordinates now, not at the next redraw */
     set_winsize(t);                              /* the program gets SIGWINCH */
     lv_obj_invalidate(vt);
@@ -1495,4 +1579,76 @@ unsigned long vtw_changes(lv_obj_t *vt)
 {
     vtw_t *t = get(vt);
     return t ? t->changes : 0;
+}
+
+/* ------------------------------------------------ zoom (small programs) */
+
+void vtw_set_zoom(lv_obj_t *vt, int zx, int zy2, int show_cols, int show_rows)
+{
+    vtw_t *t = get(vt);
+    if (!t || zx < 1 || zx > 8 || zy2 < 2 || zy2 > 16) return;
+    if (zx == 1 && zy2 == 2) { show_cols = t->cols; show_rows = t->rows; }   /* normal: all of it */
+    if (show_cols < 1 || show_cols > t->cols) show_cols = t->cols;
+    if (show_rows < 1 || show_rows > t->rows) show_rows = t->rows;
+    if (t->zx == zx && t->zy2 == zy2 && t->show_cols == show_cols && t->show_rows == show_rows) return;
+    t->zx = zx;
+    t->zy2 = zy2;
+    t->show_cols = show_cols;
+    t->show_rows = show_rows;
+    set_obj_size(t);
+    lv_obj_update_layout(vt);
+    lv_obj_invalidate(vt);
+}
+
+void vtw_get_zoom(lv_obj_t *vt, int *zx, int *zy2, int *show_cols, int *show_rows)
+{
+    vtw_t *t = get(vt);
+    if (zx) *zx = t ? t->zx : 1;
+    if (zy2) *zy2 = t ? t->zy2 : 2;
+    if (show_cols) *show_cols = t ? t->show_cols : 0;
+    if (show_rows) *show_rows = t ? t->show_rows : 0;
+}
+
+/* A cell is "used" when it shows something: a character, or a background
+ * (or reversed colours) that differs from the plain screen. A program that
+ * paints black on a black screen has not used that cell. */
+void vtw_used_area(lv_obj_t *vt, int *cols, int *rows)
+{
+    vtw_t *t = get(vt);
+    int uc = 0, ur = 0;
+    for (int r = 0; t && r < t->rows; r++)
+        for (int c = 0; c < t->cols; c++) {
+            VTermScreenCell cell;
+            VTermPos pos = { r, c };
+            if (!vterm_screen_get_cell(t->screen, pos, &cell)) continue;
+            uint32_t ch = cell.chars[0];
+            int used = (ch != 0 && ch != ' ' && ch != (uint32_t)-1) || cell.attrs.reverse ||
+                       cell_color(t, &cell.bg, 0).full != t->bg.full;
+            if (!used) continue;
+            if (c + 1 > uc) uc = c + 1;
+            if (r + 1 > ur) ur = r + 1;
+        }
+    if (cols) *cols = uc;
+    if (rows) *rows = ur;
+}
+
+/* The zoom steps: each letter zx times wider and zy2 / 2 times taller.
+ * Letters are normally twice as tall as wide (1, 2); a step may make them
+ * a little wider than that (2, 3 = 1.5 times as tall), never squashed flat. */
+static const struct { uint8_t zx, zy2; } zoom_steps[] = {
+    { 1, 2 }, { 2, 3 }, { 2, 4 }, { 3, 5 }, { 3, 6 }, { 4, 6 }, { 4, 7 }, { 4, 8 },
+};
+
+int vtw_fit_zoom(int cols, int rows, int w, int h, int *zx, int *zy2)
+{
+    int bx = 1, by = 2;
+    if (cols > 0 && rows > 0)
+        for (size_t i = 1; i < sizeof zoom_steps / sizeof zoom_steps[0]; i++) {
+            int x = zoom_steps[i].zx, y = zoom_steps[i].zy2;
+            if (cols * CW * x > w || rows * (CH * y / 2) > h) continue;     /* too big for the screen */
+            if (x * y > bx * by) { bx = x; by = y; }                        /* the biggest that fits */
+        }
+    if (zx) *zx = bx;
+    if (zy2) *zy2 = by;
+    return bx != 1 || by != 2;
 }
