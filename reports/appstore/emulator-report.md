@@ -60,3 +60,18 @@ cache will cost more, so plan for roughly 3 to 8 hours.
   `missing-lib` and `install-failed`.
 - Stopping the script (Ctrl-C or kill) unmounts and deletes every test copy, and
   starting it again continues with the packages that have no result yet.
+
+### The sandbox
+
+Package install scripts run as root, so every step of the test runs in a sandbox
+(`tools/appstore/emulator_enter.py`): its own mount, process, IPC and network
+worlds (only the download step, where no package code runs, uses the network), no
+PC folders or real devices, only nine Linux capabilities, a system call filter
+(seccomp: no vsock, no new user namespaces, no io_uring, no kernel keyring, no
+module-loading socket types), covered parts of `/proc`, a 3 GB memory disk as the
+copy's writable layer, and cgroup limits (4 GiB and 1024 processes per worker,
+60% of the PC's memory for all workers together). `NZ_APPTEST_PROBE=1` tries the
+escapes and shows each one refused.
+
+Re-run of the dry run with the sandbox: **23 of 23 ok**, 33 s wall clock, 16 at a
+time.

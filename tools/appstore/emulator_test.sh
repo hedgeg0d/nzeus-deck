@@ -1,7 +1,7 @@
 #!/bin/bash
 # emulator_test.sh CATALOG ROOTFS RESULTS [JOBS] - the App Store "does it really run" test.
 #
-# Runs in WSL Ubuntu (or any Linux PC) as root; it asks sudo for itself.
+# Runs in WSL Ubuntu (or any Linux PC with systemd) as root; it asks sudo for itself.
 #   CATALOG   catalog.tsv from build_catalog.py (candidates, before results)
 #   ROOTFS    the kept NZEUS Debian build folder made by build-debian.sh
 #             (default place: ~/nzeus-rootfs-debian/rootfs). Never changed.
@@ -11,14 +11,16 @@
 #   JOBS      packages tested at the same time (default: number of CPUs / 2)
 #
 # For every package that still needs a test:
-#   1. an overlay mount on top of ROOTFS (the real folder is only READ; everything
-#      the test writes goes into a throw-away folder under /var/tmp)
-#   2. in that copy, under qemu-mipsel like build-debian.sh: apt-get install with
-#      the image's own apt settings and pins
+#   1. a throw-away copy of ROOTFS: an overlay mount whose writable layer is a 3 GB
+#      memory disk (the real folder is only READ)
+#   2. the download (image's own apt, PC network, no package code yet), then the
+#      install under qemu-mipsel with the image's own apt settings and pins, offline
 #   3. the start check. Programs: --version, then --help, then -h, 10 seconds each
 #      (a program that runs and exits, with any exit code, passes). Python
 #      libraries: python3 -c "import MODULE".
 #   4. the result is saved to RESULTS at once, the copy is unmounted and deleted
+# Every step runs in its own sandbox (emulator_enter.py): no PC folders, no real
+# devices, few Linux powers, a system call filter, memory and process limits.
 #
 # Result words: ok, install-failed, crash, hang, missing-lib.
 # A network problem is NOT recorded (the package is tried again next run).
@@ -31,6 +33,7 @@
 #   NZ_APPTEST_STRICT_HANG=1  a program still running at the time limit is a hang even if
 #                      it printed output (default: output means it started, e.g. a game)
 #   NZ_APPTEST_INSTALL_TIMEOUT seconds for apt-get install (default 1800)
+#   NZ_APPTEST_PROBE=1 do not test: try the sandbox escapes once and show the answers
 #
 # Safety: it never touches an SD card, a console or the real / of this PC.
 # Everything it mounts it unmounts again (also when stopped with Ctrl-C).
@@ -39,11 +42,19 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 QEMU=/usr/bin/qemu-mipsel-static
 TAB=$(printf '\t')
 
+# Limits (see the report for why these numbers):
+UPPER_SIZE=3g          # writable layer of one test copy (memory disk)
+BOX_MEMORY=4294967296  # memory of one worker's sandboxes (4 GiB, includes its memory disk)
+BOX_PIDS=1024          # processes + threads of one worker's sandboxes
+ALL_PIDS=8192          # processes + threads of all sandboxes together
+ALL_MEMORY_PERCENT=60  # all sandboxes together: at most this share of the PC's memory
+OUTPUT_LIMIT=20M       # output kept from one command
+
 die() { echo "emulator_test: ERROR: $*" >&2; exit 1; }
 say() { echo "emulator_test: $*"; }
 
 # ------------------------------------------------------------ arguments
-test $# -ge 3 || { sed -n '2,38p' "$0"; exit 2; }
+test $# -ge 3 || { sed -n '2,41p' "$0"; exit 2; }
 CATALOG=$(readlink -f "$1"); ROOTFS=$(readlink -f "$2"); RESULTS=$(readlink -m "$3")
 JOBS=${4:-$(( $(nproc) / 2 ))}
 test "$JOBS" -ge 1 2>/dev/null || JOBS=1
@@ -55,35 +66,66 @@ case "$ROOTFS" in /mnt/*) die "ROOTFS must be on the Linux disk, not $ROOTFS" ;;
 if test "$(id -u)" != 0; then
     exec sudo -E bash "$0" "$CATALOG" "$ROOTFS" "$RESULTS" "$JOBS"
 fi
+# A systemd "scope" of our own, so we may make cgroups (memory and process limits)
+# below it. It disappears again when this script ends.
+if test "${NZ_APPTEST_SCOPE:-0}" != 1; then
+    command -v systemd-run > /dev/null && test -d /run/systemd/system ||
+        die "needs systemd (systemd-run): the sandboxes' memory and process limits use it"
+    exec systemd-run --scope --quiet --collect -p Delegate=yes \
+        env NZ_APPTEST_SCOPE=1 bash "$0" "$CATALOG" "$ROOTFS" "$RESULTS" "$JOBS"
+fi
 # Run in a private mount namespace: the mounts below must
 # never leak into (or be unmounted from) the real system, even with many workers.
 if test "${NZ_APPTEST_NS:-0}" != 1; then
     command -v unshare > /dev/null || die "missing tool: unshare"
     exec unshare --mount --propagation private env NZ_APPTEST_NS=1 bash "$0" "$CATALOG" "$ROOTFS" "$RESULTS" "$JOBS"
 fi
-for t in chroot mount umount flock timeout python3 awk; do
+for t in mount umount flock timeout python3 awk head tac; do
     command -v "$t" > /dev/null || die "missing tool: $t"
 done
 test -f "$HERE/emulator_enter.py" || die "missing emulator_enter.py"
 test -x "$QEMU" || die "missing $QEMU (sudo apt install qemu-user-static binfmt-support)"
 test -e /proc/sys/fs/binfmt_misc/qemu-mipsel || die "binfmt for qemu-mipsel is not registered"
 grep -q overlay /proc/filesystems || die "this kernel has no overlay file system"
+test "$(uname -m)" = x86_64 || die "the sandbox is written for x86-64 Linux only"
 
 CACHE=$(readlink -m "${NZ_APPTEST_CACHE:-/var/tmp/nzeus-apptest-cache}")
 LOGS=${NZ_APPTEST_LOGS:-$(dirname "$RESULTS")/emulator-logs}
 START_TIMEOUT=${NZ_APPTEST_TIMEOUT:-10}
 INSTALL_TIMEOUT=${NZ_APPTEST_INSTALL_TIMEOUT:-1800}
 TOOL=$HERE/emulator_results.py
+ENTER=$HERE/emulator_enter.py
 case "$CACHE" in
     /var/tmp/nzeus-apptest-?*/*|*..*) die "NZ_APPTEST_CACHE must be directly under /var/tmp" ;;
     /var/tmp/nzeus-apptest-?*) ;;
     *) die "NZ_APPTEST_CACHE must be a folder named /var/tmp/nzeus-apptest-SOMETHING" ;;
 esac
 mkdir -p "$CACHE" "$LOGS" "$(dirname "$RESULTS")"
+chmod 700 "$CACHE"   # only root may even look inside the cache
+LISTS=$CACHE/lists-master   # the package lists: written only by "apt-get update"
 
 # Only one run at a time (two runs would fight over the cache and the results).
 exec 9> "$CACHE/run.lock"
 flock -n 9 || die "another emulator_test.sh is already running"
+
+# ------------------------------------------------------------ cgroups (limits)
+# The scope's cgroup gets two parts: "main" (this script and its helpers) and
+# "boxes" (every sandbox), and "boxes" one part per worker (w0, w1, ...).
+CG=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)
+case "$CG" in /sys/fs/cgroup/*.scope) ;; *) die "not in a systemd scope (cgroup $CG)" ;; esac
+mkdir -p "$CG/main" "$CG/boxes" || die "cannot make cgroups in $CG"
+for p in $(cat "$CG/cgroup.procs"); do echo "$p" > "$CG/main/cgroup.procs" 2>/dev/null; done
+echo "+memory +pids" > "$CG/cgroup.subtree_control" || die "cannot switch on memory/pids limits in $CG"
+echo "+memory +pids" > "$CG/boxes/cgroup.subtree_control" || die "cannot switch on memory/pids limits"
+MEM_TOTAL=$(( $(awk '/^MemTotal:/ { print $2 }' /proc/meminfo) * 1024 ))   # bytes
+echo $(( MEM_TOTAL / 100 * ALL_MEMORY_PERCENT )) > "$CG/boxes/memory.max" || die "cannot set memory.max"
+echo "$ALL_PIDS" > "$CG/boxes/pids.max" || die "cannot set pids.max"
+CGW=
+# make_cgroup N: the cgroup of worker N (sets CGW)
+make_cgroup() {
+    CGW=$CG/boxes/w$1
+    mkdir -p "$CGW" && echo "$BOX_MEMORY" > "$CGW/memory.max" && echo "$BOX_PIDS" > "$CGW/pids.max"
+}
 
 # ------------------------------------------------------------ safe removal
 # Work folders are only ever made by mktemp -d under /var/tmp/nzeus-apptest-*.
@@ -95,21 +137,23 @@ is_work_dir() {
 }
 # is anything still mounted at or below this folder?
 mounted_below() { awk -v r="$1" 'index($2, r "/") == 1 || $2 == r { f = 1 } END { exit !f }' /proc/mounts; }
-# stop every process whose root folder is this folder (a postinst can leave one behind)
+# stop every process of this worker's sandboxes (cgroup.kill), and, as a second net,
+# every process whose root folder is this folder
 kill_in_root() {
     local p
+    if test -n "$CGW" && test -e "$CGW/cgroup.kill"; then echo 1 > "$CGW/cgroup.kill" 2>/dev/null; fi
     pkill -KILL -f "emulator_enter.py.* $1( |$)" 2> /dev/null
     for p in /proc/[0-9]*; do
         if test "$(readlink "$p/root" 2>/dev/null)" = "$1"; then kill -9 "${p#/proc/}" 2>/dev/null; fi
     done
 }
-# unmount everything below a work folder (deepest first), then delete it
+# unmount everything below a work folder (newest mount first), then delete it
 cleanup_work_dir() {
     local d=$1 m
     is_work_dir "$d" || return 0
     kill_in_root "$d/merged"
     sleep 0.2
-    for m in $(awk -v r="$d" 'index($2, r "/") == 1 { print $2 }' /proc/mounts | sort -r); do
+    for m in $(awk -v r="$d" 'index($2, r "/") == 1 { print $2 }' /proc/mounts | tac); do
         umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true
     done
     if mounted_below "$d"; then
@@ -124,38 +168,58 @@ for d in /var/tmp/nzeus-apptest-*; do
     test "$(readlink -f "$d")" = "$CACHE" && continue
     if is_work_dir "$d"; then say "cleaning leftover $d"; cleanup_work_dir "$d" || true; fi
 done
+# The cache: old per-worker list copies are not used any more; then remove anything
+# unsafe (set-user-ID files, file capabilities, links, device files).
+rm -rf "$CACHE"/worker-[0-9]*/lists
+python3 -I "$ENTER" --scrub "$CACHE" > /dev/null || die "cannot check the cache $CACHE"
+
+# ------------------------------------------------------------ stopping
+WD=
+CHILD=
+rm -f "$CACHE/setup-failed"
+on_stop() {
+    trap "" INT TERM
+    say "stopping, cleaning up ..."
+    kill $(jobs -p) 2>/dev/null
+    wait
+    cleanup_work_dir "$WD"
+    rmdir "$CG"/boxes/w* 2>/dev/null
+    if test -e "$CACHE/setup-failed"; then echo "emulator_test: STOPPED: $(cat "$CACHE/setup-failed")" >&2; exit 3; fi
+    exit 130
+}
+trap on_stop INT TERM
+# The sandbox itself could not be set up: stop the WHOLE run.
+# This must never be mistaken for a package that failed to install.
+fatal_setup() {
+    echo "the sandbox could not be set up (see $1)" > "$CACHE/setup-failed"
+    tail -n 5 "$1" >> "$CACHE/setup-failed" 2>/dev/null
+    kill -TERM $$   # $$ is the main script, even inside a worker
+}
 
 # ------------------------------------------------------------ one test copy
-# new_copy WORKER: make the work folder, mount the overlay, proc, sys, dev and the
-# worker's apt cache. Sets WD (work folder) and M (the root folder to chroot into).
-WD=
+# new_copy: make the work folder, the memory disk, the overlay and a tiny /dev.
+# Sets WD (work folder) and M (the copy's root folder).
 M=
 new_copy() {
-    local w=$1
     WD=$(mktemp -d /var/tmp/nzeus-apptest-XXXXXX) || return 1
     is_work_dir "$WD" || { echo "emulator_test: unexpected work folder $WD" >&2; WD=; return 1; }
-    mkdir "$WD/upper" "$WD/work" "$WD/merged"
+    mkdir "$WD/rw" "$WD/merged"
     M=$WD/merged
-    mount -t overlay overlay -o "lowerdir=$ROOTFS,upperdir=$WD/upper,workdir=$WD/work" "$M" || return 1
-    # Every command runs through emulator_enter.py in its own new mount + PID world: it
-    # mounts its own (partly covered) /proc, pivots into the copy and detaches the PC's
-    # root (no /mnt/c, no real /dev), and drops mount/mknod/chroot/rawio/module/boot powers.
-    # NSCH_NET keeps the PC's network (only the apt download uses it); NSCH has its own
-    # empty network world with just the loopback: package scripts cannot reach any network.
-    NSCH_NET=(unshare --mount --pid --ipc --uts --fork --kill-child python3 "$HERE/emulator_enter.py" "$M")
-    NSCH=(unshare --mount --pid --ipc --uts --net --fork --kill-child python3 "$HERE/emulator_enter.py" --lo "$M")
+    # the copy's writable layer is a memory disk with a size limit: a package can never
+    # fill the PC's disk, and everything it wrote is gone when the disk is unmounted
+    mount -t tmpfs -o "size=$UPPER_SIZE,nr_inodes=1m,mode=700" tmpfs "$WD/rw" || return 1
+    mkdir "$WD/rw/upper" "$WD/rw/work"
+    mount -t overlay overlay -o "lowerdir=$ROOTFS,upperdir=$WD/rw/upper,workdir=$WD/rw/work" "$M" || return 1
     # No /sys at all (the empty folder stays), and a small private /dev with only the
     # six harmless device nodes plus its own devpts: a package script running as root
     # can then never reach the real devices or disks of this PC.
     mount -t tmpfs -o mode=755,size=4m,nosuid,noexec tmpfs "$M/dev" || return 1
-    mknod -m 666 "$M/dev/null" c 1 3 && mknod -m 666 "$M/dev/zero" c 1 5         && mknod -m 666 "$M/dev/full" c 1 7 && mknod -m 666 "$M/dev/random" c 1 8         && mknod -m 666 "$M/dev/urandom" c 1 9 && mknod -m 666 "$M/dev/tty" c 5 0 || return 1
+    mknod -m 666 "$M/dev/null" c 1 3 && mknod -m 666 "$M/dev/zero" c 1 5 && mknod -m 666 "$M/dev/full" c 1 7 &&
+        mknod -m 666 "$M/dev/random" c 1 8 && mknod -m 666 "$M/dev/urandom" c 1 9 && mknod -m 666 "$M/dev/tty" c 5 0 || return 1
     mkdir "$M/dev/pts"
     mount -t devpts -o newinstance,ptmxmode=0666,mode=0620 devpts "$M/dev/pts" || return 1
     ln -s pts/ptmx "$M/dev/ptmx"
     ln -s /proc/self/fd "$M/dev/fd"
-    mkdir -p "$CACHE/worker-$w/archives/partial" "$CACHE/worker-$w/lists"
-    mount --bind "$CACHE/worker-$w/archives" "$M/var/cache/apt/archives" || return 1
-    mount --bind "$CACHE/worker-$w/lists" "$M/var/lib/apt/lists" || return 1
     # qemu: only needed inside when the binfmt entry has no F (fixed) flag
     if ! grep -q '^flags:.*F' /proc/sys/fs/binfmt_misc/qemu-mipsel; then
         install -D -m 755 "$QEMU" "$M$QEMU"
@@ -166,52 +230,61 @@ new_copy() {
     rm -f "$M/etc/resolv.conf"; cp /etc/resolv.conf "$M/etc/resolv.conf"
     # like build-debian.sh: no services are started inside the copy
     printf '#!/bin/sh\nexit 101\n' > "$M/usr/sbin/policy-rc.d"; chmod 755 "$M/usr/sbin/policy-rc.d"
+    mkdir -p "$M/var/cache/apt/archives/partial"
 }
 
-# The sandbox itself could not be built (emulator_enter.py exit 213): stop the WHOLE run.
-# This must never be mistaken for a package that failed to install.
-fatal_setup() {
-    echo "the sandbox could not be set up (see $1)" > "$CACHE/setup-failed"
-    kill -TERM $$   # $$ is the main script even inside a worker
+# box NET|OFF OUTFILE SECONDS [emulator_enter OPTION...] ROOT COMMAND [ARG...]
+# Runs one command in the test copy, in a sandbox of its own, in the background (a stop
+# signal then acts at once), with a time limit. OFF = own empty network world.
+# Output (at most OUTPUT_LIMIT) goes through a pipe into OUTFILE, so the package code
+# never holds a file of the PC's disk. The sandbox writes "ok" into WD/status (file 3)
+# as its very last step before the command; anything else there means the sandbox
+# could not be set up, and the whole run stops. (The exit code is not trusted for
+# that: a package could exit with any number.)
+box() {
+    local net=$1 out=$2 secs=$3 rc; shift 3
+    local uns=(unshare --mount --pid --ipc --uts --fork --kill-child)
+    local opts=(--status-fd 3 --cgroup "$CGW")
+    if test "$net" = off; then uns+=(--net); opts+=(--lo); fi
+    : > "$WD/status"
+    # (unshare ignores the polite TERM signal, so the KILL 2 s later is what ends a hang)
+    ( timeout -k 2 "$secs" "${uns[@]}" python3 -I "$ENTER" "${opts[@]}" "$@" 3> "$WD/status" < /dev/null 2>&1 |
+        head -c "$OUTPUT_LIMIT" > "$out"; exit "${PIPESTATUS[0]}" ) & CHILD=$!
+    wait "$CHILD"; rc=$?
+    CHILD=
+    if test "$(cat "$WD/status" 2>/dev/null)" != ok; then fatal_setup "$out"; return 213; fi
+    return $rc
 }
+# in_copy COMMAND...: a short command in the copy, offline; prints its output
 in_copy() {
-    "${NSCH[@]}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/games HOME=/root LANG=C.UTF-8 \
-        TERM=xterm DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true "$@" < /dev/null
-    local r=$?
-    if test $r -eq 213; then fatal_setup in_copy; fi
+    box off "$WD/in.out" 300 "$M" "$@"; local r=$?
+    cat "$WD/in.out"
     return $r
 }
 APT_OPTS=(-y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold
           -o Dpkg::Options::=--force-unsafe-io -o Acquire::Retries=3)
 
 # ------------------------------------------------------------ one package
-# test_package WORKER NAME KIND COMMAND VERSION
-# Prints the result word on the last line of stdout ("ok", ..., or "retry").
-CHILD=
-# run_waiting OUTFILE COMMAND...: run in the background and wait (a stop signal then acts
-# at once). Output goes through a pipe into OUTFILE, so the package code never holds a
-# file of the PC's disk as its standard output.
-run_waiting() {
-    local out=$1; shift
-    ( "$@" < /dev/null 2>&1 | cat > "$out"; exit "${PIPESTATUS[0]}" ) & CHILD=$!
-    wait "$CHILD"; local rc=$?
-    CHILD=
-    if test $rc -eq 213; then fatal_setup "$out"; fi
-    return $rc
-}
+# test_package WORKER NAME KIND COMMAND VERSION   (sets RESULT: "ok", ..., or "retry")
 NETWORK_ERRORS='Could not resolve|Temporary failure|Failed to fetch|Connection (timed out|failed|refused)|Unable to connect|Hash Sum mismatch|Bad header|Err:[0-9]+ http|Undetermined Error|Reading from server'
 
 test_package() {
     local w=$1 name=$2 kind=$3 cmd=$4 ver=$5
-    local log=$LOGS/$name.log out rc flag verdict seen_lib seen_crash seen_hang
+    local log=$LOGS/$name.log rc flag verdict seen_lib seen_crash seen_hang f
+    local arch=$CACHE/worker-$w/archives
     : > "$log"
     echo "package $name $ver ($kind, command $cmd)" >> "$log"
-    new_copy "$w" >> "$log" 2>&1 || { echo "could not set up the test copy" >> "$log"; RESULT=retry; return; }
-    # a worker starts with a copy of the package lists made once in main
-    # 1. download only (no package code runs; this is the only step with the network)
-    run_waiting "$WD/dl.out" timeout -k 30 "$INSTALL_TIMEOUT" "${NSCH_NET[@]}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
-        LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true \
-        apt-get "${APT_OPTS[@]}" install --download-only "$name"
+    mkdir -p "$arch/partial"
+    new_copy >> "$log" 2>&1 || { echo "could not set up the test copy" >> "$log"; RESULT=retry; return; }
+    # 1. download only, with the PC's network. Only the image's own apt runs here (no
+    #    package code yet), so this is the only step that may write the shared download
+    #    cache. It also writes the list of .deb files the install needs to /tmp/nzeus-debs.
+    box net "$WD/dl.out" "$INSTALL_TIMEOUT" --rw-bind "$arch" /var/cache/apt/archives \
+        --ro-bind "$LISTS" /var/lib/apt/lists --env DEBCONF_NONINTERACTIVE_SEEN=true "$M" \
+        /bin/sh -c 'set -e
+            mkdir -p /tmp/nzeus-none/partial
+            apt-get -qq --print-uris -o Dir::Cache::Archives=/tmp/nzeus-none/ install "$0" > /tmp/nzeus-debs
+            apt-get "$@" install --download-only "$0"' "$name" "${APT_OPTS[@]}"
     rc=$?
     if test $rc -ne 0; then
         tail -n 30 "$WD/dl.out" >> "$log"
@@ -219,10 +292,19 @@ test_package() {
         echo "apt-get download failed (exit $rc)" >> "$log"
         RESULT=install-failed; return
     fi
-    # 2. the real install, offline: the package scripts run in a network world of their own
-    run_waiting "$WD/apt.out" timeout -k 30 "$INSTALL_TIMEOUT" "${NSCH[@]}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root \
-        LANG=C.UTF-8 DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true \
-        apt-get "${APT_OPTS[@]}" install "$name"
+    # 2. copy the needed .deb files from the cache into the copy itself (the package code
+    #    in the next steps never sees the cache). Lines: 'URI' FILE SIZE HASH
+    while read -r _ f _; do
+        case "$f" in
+            ''|.*|*[!A-Za-z0-9.+~%_-]*) echo "strange file name in the download list: $f" >> "$log"; RESULT=install-failed; return ;;
+            *.deb) cp -P "$arch/$f" "$M/var/cache/apt/archives/$f" ||
+                       { echo "downloaded file missing: $f" >> "$log"; RESULT=install-failed; return; } ;;
+        esac
+    done < "$M/tmp/nzeus-debs"
+    # 3. the real install, offline: the package scripts run in a network world of their
+    #    own; the package lists are read-only
+    box off "$WD/apt.out" "$INSTALL_TIMEOUT" --ro-bind "$LISTS" /var/lib/apt/lists \
+        --env DEBCONF_NONINTERACTIVE_SEEN=true "$M" apt-get "${APT_OPTS[@]}" install "$name"
     rc=$?
     tail -n 60 "$WD/apt.out" >> "$log"
     if test $rc -ne 0; then
@@ -230,15 +312,14 @@ test_package() {
         RESULT=install-failed; return
     fi
     for bad in systemd systemd-sysv udev dbus; do
-        if in_copy dpkg-query -W -f='${Status}' "$bad" 2>/dev/null | grep -q 'install ok installed'; then
+        if in_copy dpkg-query -W -f='${Status}' "$bad" | grep -q 'install ok installed'; then
             echo "$bad got installed (the Deck blocks it)" >> "$log"; RESULT=install-failed; return
         fi
     done
 
     if test "$kind" = lib; then
         # a Python library: it must import
-        run_waiting "$WD/run.out" timeout -k 2 $((START_TIMEOUT * 6)) "${NSCH[@]}" /usr/bin/env -i PATH=/usr/bin:/bin HOME=/root LANG=C.UTF-8 \
-            python3 -c "import $cmd"
+        box off "$WD/run.out" $((START_TIMEOUT * 6)) "$M" python3 -c "import $cmd"
         rc=$?
         tail -n 20 "$WD/run.out" >> "$log"
         echo "import $cmd: exit $rc" >> "$log"
@@ -255,8 +336,7 @@ test_package() {
     fi
     seen_lib=0; seen_crash=0; seen_hang=0; verdict=
     for flag in --version --help -h; do
-        run_waiting "$WD/run.out" timeout -k 2 "$START_TIMEOUT" "${NSCH[@]}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin:/usr/games \
-            HOME=/root LANG=C.UTF-8 TERM=xterm "$cmd" "$flag"
+        box off "$WD/run.out" "$START_TIMEOUT" --env TERM=xterm "$M" "$cmd" "$flag"
         rc=$?
         { echo "--- $cmd $flag: exit $rc"; head -c 600 "$WD/run.out" | tr -cd '[:print:][:space:]'; echo; } >> "$log"
         if grep -Eq 'error while loading shared libraries|cannot open shared object' "$WD/run.out"; then
@@ -285,10 +365,10 @@ test_package() {
 }
 
 # ------------------------------------------------------------ isolation self-check
-# NZ_APPTEST_PROBE=1: make one test copy, show what a package script could see in it, exit.
+# NZ_APPTEST_PROBE=1: make one test copy, try the escapes a package script could try, exit.
 if test "${NZ_APPTEST_PROBE:-0}" = 1; then
-    new_copy 1 || die "cannot make a test copy"
-    SELF=(unshare --mount --pid --ipc --uts --net --fork --kill-child python3 "$HERE/emulator_enter.py" --lo --selftest "$M")
+    make_cgroup 0 || die "cannot make the cgroup"
+    new_copy || die "cannot make a test copy"
     echo "== what is visible"
     echo "ls /:";         in_copy ls -A / | tr -s '[:space:]' ' '; echo
     echo "ls /mnt:";      in_copy ls -A /mnt
@@ -297,12 +377,18 @@ if test "${NZ_APPTEST_PROBE:-0}" = 1; then
     echo "ls /proc (process numbers):"; in_copy sh -c 'ls /proc | grep -E "^[0-9]+$" | tr -s "[:space:]" " "'; echo
     echo "/proc/1/root/mnt/c exists?"; in_copy sh -c 'test -e /proc/1/root/mnt/c && echo YES-LEAK || echo no'
     echo "block devices visible:"; in_copy sh -c 'ls /dev/sd* /dev/nvme* 2>&1 | head -2'
-    echo "capabilities of a package script (CapInh CapPrm CapEff CapBnd CapAmb):"
-    in_copy sh -c 'grep "^Cap" /proc/self/status'
+    echo "capabilities, no-new-privileges and filter of a package script:"
+    in_copy sh -c 'grep -E "^(Cap|NoNewPrivs|Seccomp)" /proc/self/status'
+    echo "environment of a package script (only the fixed variables):"
+    in_copy /usr/bin/env | sort | tr '\n' ' '; echo
     echo "open files of a package script (the listing itself shows one more):"
     in_copy sh -c 'ls /proc/self/fd | tr -s "[:space:]" " "'; echo
     echo "network of a package script (only lo; the route table has only its header line):"
     in_copy sh -c 'tail -n +3 /proc/net/dev | cut -d: -f1; wc -l < /proc/net/route'
+    echo "limits: core file size, file size (512-byte blocks = 2 GiB), size of the writable layer (df /):"
+    in_copy sh -c 'ulimit -c; ulimit -f; df -h / | tail -n 1'
+    echo "cgroup of a package script and its limits (memory.max, pids.max):"
+    in_copy cat /proc/self/cgroup; cat "$CGW/memory.max" "$CGW/pids.max" | tr '\n' ' '; echo
     echo "== escape attempts (each must fail)"
     echo "1. chroot break (needs CAP_SYS_CHROOT):"
     in_copy sh -c 'mkdir /tmp/x && chroot /tmp/x /bin/true; echo "exit $?"; ls -A / | tr -s "[:space:]" " "; echo'
@@ -322,38 +408,68 @@ import os
 open('/tmp/x.exe', 'wb').write(b'MZ' + bytes(200))
 os.chmod('/tmp/x.exe', 0o755)"
     in_copy sh -c '/tmp/x.exe; echo "x.exe exit $?"; /mnt/c/Windows/System32/cmd.exe /c ver; echo "cmd.exe exit $?"; ls /init /run/WSL 2>&1 | head -3'
-    echo "8. the same attacks natively (x86-64 helper inside the finished sandbox; the"
-    echo "   'control' line shows the inode-number attack WORKS before the powers are dropped):"
-    "${SELF[@]}" < /dev/null 2>&1 | cat
-    cleanup_work_dir "$WD"
+    echo "8. /proc/scsi (could detach the PC's disks or the card reader) and other covered /proc parts:"
+    echo "   control, the PC's own /proc/scsi has: $(ls /proc/scsi | tr '\n' ' ')"
+    in_copy sh -c 'echo "   in the copy: ls /proc/scsi: [$(ls -A /proc/scsi)]"
+        echo probe > /proc/scsi/scsi; echo "   write /proc/scsi/scsi: exit $?"
+        grep -E " /proc/(sys|irq|bus|fs|driver|scsi|acpi) " /proc/mounts | cut -d" " -f2,4 | sed "s/^/   mounted: /"
+        for f in keys interrupts timer_list sched_debug kcore; do printf "   /proc/%s bytes: %s\n" $f "$(head -c 100 /proc/$f 2>/dev/null | wc -c)"; done
+        ls -A /proc/acpi /proc/asound 2>&1 | tr "\n" " "; echo'
+    echo "9. under qemu (MIPS python3 / unshare of the image), the way a package's program would try:"
+    QPY='import socket, ctypes
+try:
+    socket.socket(40, socket.SOCK_STREAM).close(); print("   vsock socket to the Windows host: CREATED (reachable!)")
+except OSError as e:
+    print("   vsock socket refused:", e.strerror)
+libc = ctypes.CDLL(None, use_errno=True)
+r = libc.syscall(4303, 0x10000000)   # MIPS unshare(new user world)
+print("   unshare(new user world):", "SUCCEEDED" if r == 0 else "refused: " + __import__("os").strerror(ctypes.get_errno()))'
+    echo "   control, the same in a sandbox WITHOUT the filter:"
+    box off "$WD/q.out" 120 --probe-control-no-filter "$M" python3 -c "$QPY"; cat "$WD/q.out"
+    echo "   with the filter (a real run):"
+    in_copy python3 -c "$QPY"
+    in_copy sh -c 'unshare -U true; echo "   unshare -U (util-linux) exit $?"'
+    echo "10. the attacks natively (x86-64 python inside the finished sandbox; the control"
+    echo "    lines show each attack WORKS before the powers are dropped / before the filter):"
+    box off "$WD/self.out" 300 --selftest "$M"; cat "$WD/self.out"
+    echo "11. the download cache is cleaned of set-user-ID files and links after each package:"
+    mkdir -p "$CACHE/worker-probe"
+    touch "$CACHE/worker-probe/evil" && chmod 4755 "$CACHE/worker-probe/evil"
+    ln -sf /etc/shadow "$CACHE/worker-probe/link.deb"
+    python3 -I "$ENTER" --scrub "$CACHE/worker-probe"
+    ls -A "$CACHE/worker-probe" | sed 's/^/   left: /'; rmdir "$CACHE/worker-probe" && echo "   (folder empty)"
+    echo "12. a fake 'sandbox failed' exit code (213) from package code does not stop the run:"
+    box off "$WD/x.out" 60 "$M" sh -c 'exit 213'; echo "   exit $?, status file: $(cat "$WD/status")"
+    echo "13. standard output is a folder of the PC (fchdir into it would be a way out): no start"
+    ( timeout 30 unshare --mount --pid --ipc --uts --net --fork --kill-child python3 -I "$ENTER" --lo         --cgroup "$CGW" "$M" /bin/true 1< /var/tmp 2> "$WD/fd.err" ); echo "   exit $?: $(grep -m 1 -E "Error|FAILED" "$WD/fd.err")"
+    cleanup_work_dir "$WD"; WD=
+    rmdir "$CGW" 2>/dev/null
     exit 0
 fi
 
 # ------------------------------------------------------------ the package lists (once)
-# apt-get update once, in a throw-away copy; every worker starts from these lists.
-MASTER=$CACHE/lists-master
+# apt-get update once, in a throw-away copy. Only the image's own apt runs there.
 prepare_lists() {
     say "apt-get update (once) ..."
-    new_copy 0 || die "cannot make the first test copy"
-    local wd=$WD
-    # shares the lists folder of worker 0; workers copy it into their own
+    make_cgroup 0 || die "cannot make the cgroup"
+    new_copy || die "cannot make the first test copy"
     # preflight: both kinds of sandbox must start (a broken sandbox stops the run here)
-    "${NSCH[@]}" /bin/true < /dev/null || die "the offline sandbox does not start (unshare/python3/pivot_root problem)"
-    "${NSCH_NET[@]}" /bin/true < /dev/null || die "the sandbox does not start"
-    if ! timeout 600 "${NSCH_NET[@]}" /usr/bin/env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LANG=C.UTF-8 \
-            DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 update > "$LOGS/_apt-update.log" 2>&1; then
+    box off "$WD/pre.out" 60 "$M" /bin/true || die "the offline sandbox does not start: $(cat "$WD/pre.out")"
+    box net "$WD/pre.out" 60 "$M" /bin/true || die "the sandbox does not start: $(cat "$WD/pre.out")"
+    mkdir -p "$LISTS/partial"
+    if ! box net "$LOGS/_apt-update.log" 600 --rw-bind "$LISTS" /var/lib/apt/lists "$M" \
+            apt-get -o Acquire::Retries=3 update; then
         tail -n 20 "$LOGS/_apt-update.log"
-        cleanup_work_dir "$wd"
+        cleanup_work_dir "$WD"; WD=
         die "apt-get update failed (network?)"
     fi
-    cleanup_work_dir "$wd"
-    rm -rf "$MASTER"; mkdir -p "$MASTER"
-    cp -a "$CACHE/worker-0/lists/." "$MASTER/"
+    cleanup_work_dir "$WD"; WD=
+    python3 -I "$ENTER" --scrub "$LISTS" > /dev/null
 }
 
 # ------------------------------------------------------------ the queue and workers
 QUEUE=$CACHE/queue.txt
-python3 "$TOOL" todo "$CATALOG" "$RESULTS" > "$QUEUE" || die "cannot read the catalog or results"
+python3 -I "$TOOL" todo "$CATALOG" "$RESULTS" > "$QUEUE" || die "cannot read the catalog or results"
 if test -n "${NZ_APPTEST_ONLY:-}"; then
     # keep only the names listed in that file
     awk -F"$TAB" 'NR == FNR { want[$1] = 1; next } ($1 in want)' "$NZ_APPTEST_ONLY" "$QUEUE" > "$QUEUE.only"
@@ -377,13 +493,10 @@ next_line() {  # take the first line from the queue (locked, so workers never ta
 worker() {
     local w=$1 line name kind cmd ver t0 t1 secs
     WD=
-    trap 'cleanup_work_dir "$WD"' EXIT
+    make_cgroup "$w" || { echo "[w$w] cannot make its cgroup"; exit 1; }
+    trap 'cleanup_work_dir "$WD"; rmdir "$CGW" 2>/dev/null' EXIT
     # a stop signal: ignore further ones (Ctrl-C reaches every process) while cleaning up
     trap 'trap "" INT TERM; exit 143' INT TERM
-    # this worker's own copy of the package lists (apt only takes a lock in there)
-    rm -rf "$CACHE/worker-$w/lists"
-    mkdir -p "$CACHE/worker-$w/lists"
-    cp -a "$MASTER/." "$CACHE/worker-$w/lists/"
     while :; do
         line=$(next_line)
         test -n "$line" || break
@@ -394,10 +507,14 @@ worker() {
         t1=$(date +%s.%N)
         cleanup_work_dir "$WD" || true
         WD=
+        # the sandbox failed somewhere: record nothing, the main script stops the run
+        if test -e "$CACHE/setup-failed"; then exit 3; fi
+        # the download cache must stay plain files (see emulator_enter.py --scrub)
+        python3 -I "$ENTER" --scrub "$CACHE/worker-$w" > /dev/null
         secs=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.1f", b - a }')
         case "$RESULT" in
             ok|install-failed|crash|hang|missing-lib)
-                python3 "$TOOL" record "$RESULTS" "$name" "$ver" "$RESULT" "$secs"
+                python3 -I "$TOOL" record "$RESULTS" "$name" "$ver" "$RESULT" "$secs"
                 echo "[w$w] $name $ver: $RESULT (${secs}s)" ;;
             *)  echo "[w$w] $name $ver: not recorded (${RESULT:-no answer}), will be retried next run" ;;
         esac
@@ -405,11 +522,10 @@ worker() {
 }
 
 echo "$$" > "$CACHE/run.pid"
-rm -f "$CACHE/setup-failed"
-trap 'trap "" INT TERM; say "stopping, cleaning up ..."; kill $(jobs -p) 2>/dev/null; wait; if test -e "$CACHE/setup-failed"; then echo "emulator_test: STOPPED: $(cat "$CACHE/setup-failed")" >&2; exit 3; fi; exit 130' INT TERM
 for ((i = 1; i <= JOBS; i++)); do
     worker "$i" &
 done
 wait
+rmdir "$CG"/boxes/w* 2>/dev/null
 say "finished. Results so far:"
-python3 "$TOOL" summary "$RESULTS"
+python3 -I "$TOOL" summary "$RESULTS"

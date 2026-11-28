@@ -286,5 +286,41 @@ class ResultsCacheTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             er.load(self.path)
 
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "emulator_enter.py is Linux only")
+class SandboxHelperTests(unittest.TestCase):
+    """tools/appstore/emulator_enter.py: the parts that can be checked without root."""
+
+    def setUp(self):
+        import emulator_enter
+        self.ee = emulator_enter
+
+    def test_filter_jumps_land_inside_the_program(self):
+        prog = self.ee.seccomp_program()
+        for i, (code, jt, jf, k) in enumerate(prog):
+            if code & 0x07 == 0x05:  # a jump
+                self.assertLess(i + 1 + max(jt, jf), len(prog))
+        self.assertEqual(prog[-1], (0x06, 0, 0, self.ee.RET_KILL_PROCESS))
+
+    def test_filter_checks_the_cpu_first(self):
+        prog = self.ee.seccomp_program()
+        self.assertEqual(prog[0], (0x20, 0, 0, 4))          # load arch
+        self.assertEqual(prog[1][3], self.ee.AUDIT_ARCH_X86_64)
+
+    def test_scrub_removes_setuid_files_and_links(self):
+        d = tempfile.mkdtemp()
+        try:
+            for n in ("good.deb", "evil"):
+                open(os.path.join(d, n), "w").close()
+            os.chmod(os.path.join(d, "evil"), 0o4755)
+            os.symlink("/etc/passwd", os.path.join(d, "link.deb"))
+            self.assertEqual(self.ee.scrub(d), 2)
+            self.assertEqual(os.listdir(d), ["good.deb"])
+        finally:
+            for n in os.listdir(d):
+                os.remove(os.path.join(d, n))
+            os.rmdir(d)
+
+
 if __name__ == "__main__":
     unittest.main()
