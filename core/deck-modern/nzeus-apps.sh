@@ -158,38 +158,63 @@ mirror_url() {
     echo "http://deb.debian.org/debian"
 }
 
-# set the clock from a "Date:" header of Debian's mirror ("Sat, 28 Nov 2026 10:00:00 GMT")
-set_clock_from() {
-    hdr=$1
-    line=$(printf '%s\n' "$hdr" | tr -d '\r' | grep -i '^date:' | tail -n 1)
+# read the "Date:" header of Debian's mirror ("Sat, 28 Nov 2026 10:00:00 GMT")
+# into MY MM MD MT (2026 11 28 10:00:00). 1 = no usable Date line.
+parse_mirror_date() {
+    line=$(printf '%s\n' "$1" | tr -d '\r' | grep -i '^date:' | tail -n 1)
     set -- $line
-    day=$3; mon=$4; year=$5; hms=$6
-    case "$day" in [0-9]|[0-9][0-9]) ;; *) return 1 ;; esac
-    case "$year" in [0-9][0-9][0-9][0-9]) ;; *) return 1 ;; esac
-    case "$hms" in [0-9][0-9]:[0-9][0-9]:[0-9][0-9]) ;; *) return 1 ;; esac
-    case "$mon" in
-        Jan) m=01 ;; Feb) m=02 ;; Mar) m=03 ;; Apr) m=04 ;; May) m=05 ;; Jun) m=06 ;;
-        Jul) m=07 ;; Aug) m=08 ;; Sep) m=09 ;; Oct) m=10 ;; Nov) m=11 ;; Dec) m=12 ;;
+    MD=$3; MY=$5; MT=$6
+    case "$MD" in [0-9]|[0-9][0-9]) ;; *) return 1 ;; esac
+    case "$MY" in [0-9][0-9][0-9][0-9]) ;; *) return 1 ;; esac
+    case "$MT" in [0-9][0-9]:[0-9][0-9]:[0-9][0-9]) ;; *) return 1 ;; esac
+    case "$4" in
+        Jan) MM=01 ;; Feb) MM=02 ;; Mar) MM=03 ;; Apr) MM=04 ;; May) MM=05 ;; Jun) MM=06 ;;
+        Jul) MM=07 ;; Aug) MM=08 ;; Sep) MM=09 ;; Oct) MM=10 ;; Nov) MM=11 ;; Dec) MM=12 ;;
         *) return 1 ;;
     esac
-    case "$day" in ?) day=0$day ;; esac
-    date -u -s "$year-$m-$day $hms" > /dev/null 2>&1 || return 1
-    nzeus-clock save > /dev/null 2>&1                # keep it for the next start (not vital)
+    case "$MD" in ?) MD=0$MD ;; esac
     return 0
 }
 
-# Debian's server must answer. If the clock is older than the list (a fresh card
-# says 1970), apt refuses every download, so set it from the mirror's own answer.
+# seconds since 1970 (UTC) for YEAR MONTH DAY HH:MM:SS, worked out here (no "date -d" needed):
+# whole days since 1970 from the calendar date, then the time of day.
+epoch_of() {
+    awk -v y="$1" -v m="$2" -v d="$3" -v t="$4" 'BEGIN {
+        split(t, a, ":"); y += 0; m += 0; d += 0
+        if (m <= 2) { y -= 1; m += 12 }          # count the year from March
+        era = int(y / 400); yoe = y - era * 400
+        doy = int((153 * (m - 3) + 2) / 5) + d - 1
+        doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy
+        printf "%.0f\n", (era * 146097 + doe - 719468) * 86400 + a[1] * 3600 + a[2] * 60 + a[3]
+    }'
+}
+
+# Debian's server must answer. apt refuses Debian's lists when the clock is
+# behind them ("not valid yet"): a fresh card says 1970, and a console that was
+# off can be hours out. So the clock is set from the mirror's own answer
+# whenever it is more than 2 minutes off.
 check_net_and_clock() {
     hdr=$(curl -sIfL -m 20 "$(mirror_url)/" 2>/dev/null) ||
         fail "No internet. Connect to Wi-Fi in Settings, then try again."
+    if parse_mirror_date "$hdr"; then
+        mirror_s=$(epoch_of "$MY" "$MM" "$MD" "$MT")
+        now_s=$(date -u +%s 2>/dev/null)
+        case "$now_s" in ''|*[!0-9]*) now_s=0 ;; esac
+        off=$((mirror_s - now_s))
+        test "$off" -lt 0 && off=$((0 - off))
+        if test "$off" -gt 120; then
+            date -u -s "$MY-$MM-$MD $MT" > /dev/null 2>&1 || fail "The clock is wrong and could not be set."
+            nzeus-clock save > /dev/null 2>&1        # keep it for the next start (not vital)
+        fi
+        return 0
+    fi
+    # no usable Date from the mirror: only a clock older than the list is surely wrong
     built=$(sed -n '1s/.* built=\([0-9]*\)-\([0-9]*\)-\([0-9]*\).*/\1\2\3/p' "$CATALOG")
     now=$(date +%Y%m%d 2>/dev/null)
     case "$built" in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) return 0 ;; esac
     case "$now" in ''|*[!0-9]*) now=0 ;; esac
-    if test "$now" -lt "$built"; then
-        set_clock_from "$hdr" || fail "The clock is wrong and could not be set."
-    fi
+    test "$now" -lt "$built" && fail "The clock is wrong and could not be set."
+    return 0
 }
 
 # zram (compressed swap) on, so apt does not run out of memory

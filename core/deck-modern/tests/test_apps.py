@@ -125,6 +125,10 @@ fi
     "date": r'''#!/bin/sh
 case "$1" in
 +%Y%m%d) cat "$FAKE/today" 2>/dev/null || echo 20261129 ;;
+-u) case "$2" in
+    +%s) cat "$FAKE/now_s" 2>/dev/null || echo 1795942800 ;;   # = Sun, 29 Nov 2026 09:00:00 GMT
+    *) echo "date $*" >> "$FAKE/calls" ;;
+    esac ;;
 *) echo "date $*" >> "$FAKE/calls" ;;
 esac
 ''',
@@ -329,6 +333,37 @@ class Apps(unittest.TestCase):
         self.assertEqual(result.stdout.strip(),
                          "error No internet. Connect to Wi-Fi in Settings, then try again.")
         self.assertFalse([c for c in self.calls() if c.startswith("date ")])
+
+    def test_clock_hours_behind_on_the_right_day_is_fixed(self):
+        # found on the console: right date, 10 hours behind -> apt said
+        # "Release file ... is not valid yet" and the install failed
+        self.say_fake("now_s", "1795910400")          # 29 Nov 2026 00:00 UTC: 9 hours behind
+        self.say_fake("today", "20261129")            # the day check alone would say "fine"
+        result = self.run_apps("plan", "nethack-console")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        calls = self.calls()
+        self.assertIn("date -u -s 2026-11-29 09:00:00", calls)
+        self.assertLess(calls.index("nzeus-clock save"),
+                        min(i for i, c in enumerate(calls) if c.startswith("apt-get")))
+
+    def test_clock_a_little_off_is_left_alone(self):
+        self.say_fake("now_s", "1795942770")          # 30 s behind the mirror
+        result = self.run_apps("plan", "nethack-console")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse([c for c in self.calls() if c.startswith("date ")])
+
+    def test_clock_ahead_is_fixed_too(self):
+        self.say_fake("now_s", "1795950000")          # 2 hours ahead
+        result = self.run_apps("plan", "nethack-console")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("date -u -s 2026-11-29 09:00:00", self.calls())
+
+    def test_no_date_header_and_old_clock_says_so(self):
+        self.say_fake("today", "19700101")
+        self.say_fake("curl-headers.txt", "HTTP/1.1 200 OK\r\nServer: x\r\n\r\n")
+        result = self.run_apps("plan", "nethack-console")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.strip(), "error The clock is wrong and could not be set.")
 
     def test_clock_fixed_from_mirror(self):
         self.say_fake("today", "19700101")
