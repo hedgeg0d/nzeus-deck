@@ -1,16 +1,18 @@
 #!/bin/sh
-# nzeus-apps.sh status | plan NAME | install NAME | remove NAME | repair
+# nzeus-apps.sh status | plan NAME | install NAME | plan-remove NAME | remove NAME | repair
 # The App Store's helper. It runs as root, because the Deck does. The App Store
 # (apps/nzeus-gui/appstore.c) never builds an apt command line itself: it calls
 # this script with ONE program name, and reads the lines it prints:
 #
 #   status        INSTALLED name (one per program the store installed),
-#                 BROKEN (an install was interrupted)
+#                 BROKEN (an install was interrupted). When no job is running it
+#                 also forgets programs that were removed some other way (Terminal)
 #   plan NAME     DOWNLOAD kb, SPACE kb, EXTRA n   (no program is installed, but it is
 #                 not free of side effects: it takes the lock, may set the clock, may
 #                 download Debian's list of programs, and may print STEP lists)
 #   install NAME  STEP lists|download|install, PROGRESS percent, DONE
 #                 (a program, not a Python library, also gets a Home tile: home.txt)
+#   plan-remove NAME  EXTRA n, ALSO name ... (what else a removal takes with it)
 #   remove NAME   DONE (its Home tile goes too)
 #   repair        DONE
 #   any problem   one line "error <plain reason>", and exit status 1
@@ -20,7 +22,8 @@
 #     with "-"), or nothing is run;
 #   - an install may not remove anything (apt runs with --no-remove), and may not need systemd, udev or dbus;
 #   - only programs the store installed (installed.txt) can be removed, and never
-#     one that is part of the system image (image-packages.txt);
+#     one that is part of the system image (image-packages.txt); a repair never
+#     removes one either;
 #   - one job at a time (a lock), and never while the Update app is working;
 #   - Debian's own signatures are always checked: no other source, no
 #     "allow unauthenticated".
@@ -49,6 +52,10 @@ SOURCES=${NZ_APPS_SOURCES:-/etc/apt/sources.list}
 APTCONF=${NZ_APPS_APTCONF:-/etc/apt/apt.conf.d}
 SWAPS=${NZ_APPS_SWAPS:-/proc/swaps}
 ZRAM=${NZ_APPS_ZRAM:-/etc/init.d/nzeus-zram}
+DPKG_UPDATES=${NZ_APPS_DPKG_UPDATES:-/var/lib/dpkg/updates}  # dpkg's journal (files 0000, 0001 ...)
+ARCHIVES=${NZ_APPS_ARCHIVES:-/var/cache/apt/archives}         # the downloaded .deb files
+PLANNED=$APPDIR/planned.txt                       # "NAME DL SP EX" from the last plan
+GONE=$APPDIR/gone.txt                             # (status: programs removed some other way)
 
 SPARE_KB=51200                                    # always keep 50 MB free
 LISTS_KB=53248                                    # Debian's list: about 52 MB on the card
@@ -80,19 +87,30 @@ check_name() {
 # ---------------------------------------------------------------- lock
 
 # One job at a time. If the owner is gone (power cut, kill -9), take the lock over.
-lock_apps() {
-    test ! -e "$UPD_LOCK" || fail "Another install or update is running. Please wait until it is done."
+# take_lock: 0 = we have it now, 1 = another job (or the Update app) has it
+take_lock() {
+    test ! -e "$UPD_LOCK" || return 1
     if ! mkdir "$LOCK" 2>/dev/null; then
         pid=$(cat "$LOCK/pid" 2>/dev/null)
         if test -n "$pid" && ! kill -0 "$pid" 2>/dev/null; then
             rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null
         fi
-        mkdir "$LOCK" 2>/dev/null || fail "Another install or update is running. Please wait until it is done."
+        mkdir "$LOCK" 2>/dev/null || return 1
     fi
-    trap 'rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null' 0
+    trap 'drop_lock' 0
     trap 'exit 130' INT
     trap 'exit 143' TERM
     echo "$$" > "$LOCK/pid"
+    return 0
+}
+
+drop_lock() {
+    rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null
+}
+
+# the lock for a job, or stop with a plain message
+lock_apps() {
+    take_lock || fail "Another install or update is running. Please wait until it is done."
     mkdir -p "$APPDIR" || fail "Cannot write to the nzeus folder."
     : > "$LOG"                                    # a fresh log for this job
 }
@@ -175,7 +193,9 @@ check_net_and_clock() {
 }
 
 # zram (compressed swap) on, so apt does not run out of memory
+# (not when the owner switched it off: Settings > Compressed memory writes zram-off)
 zram_on() {
+    test -e "$D/zram-off" && return 0
     grep -q zram "$SWAPS" 2>/dev/null && return 0
     test -x "$ZRAM" && "$ZRAM" start > /dev/null 2>&1
     return 0
@@ -222,7 +242,11 @@ run_apt() {
 
 # one plain reason from what apt said
 reason() {
-    if grep -qi "No space left on device" "$LOG"; then
+    if grep -Eqi "Could not get lock|Unable to acquire the dpkg" "$LOG"; then
+        echo "Another program is using the package manager. Close it and try again."
+    elif grep -qi "dpkg was interrupted" "$LOG"; then
+        echo "An earlier install was interrupted. Press B, then A to repair it."
+    elif grep -qi "No space left on device" "$LOG"; then
         echo "Not enough space on the card."
     elif grep -Eqi "Hash Sum mismatch|File has unexpected size|MD5Sum mismatch|Bad header" "$LOG"; then
         echo "A download was damaged. Try again."
@@ -296,12 +320,15 @@ dry_run() {
     return $code
 }
 
-# do_plan NAME: get ready, dry-run the install, refuse anything unsafe, and
-# set DL (kB to download), SP (kB more on the card) and EX (extra packages)
+# do_plan NAME [again]: get ready, dry-run the install, refuse anything unsafe, and
+# set DL (kB to download), SP (kB more on the card) and EX (extra packages).
+# "again" (the install right after its plan): the sizes the plan found are used,
+# so apt's slow size question (about 20 seconds) is not asked twice.
 do_plan() {
     ALREADY=0
     zram_on
     check_net_and_clock
+    make_image_list
     refresh_lists
     dry_run install "$1"
     code=$?
@@ -317,7 +344,7 @@ do_plan() {
         elif grep -qi "Unable to locate package" "$DRY"; then
             fail "Debian's list does not have this program."
         fi
-        fail "Something went wrong. Details are in nzeus/appstore/last.log."
+        fail "$(reason)"
     fi
     n=$(grep -c '^Inst ' "$DRY")
     if test "$n" = 0; then
@@ -328,18 +355,58 @@ do_plan() {
         return 0
     fi
     EX=$(( n - 1 ))
+    if test "$2" = again && planned_sizes "$1"; then return 0; fi
     # "apt-get -s" stops before it prints sizes; a real run that answers "no" prints them
     nice -n 10 apt-get --assume-no --no-remove install "$1" > "$SIZES" 2>&1 < /dev/null
     cat "$SIZES" >> "$LOG"
+    # no size lines: apt stopped early (the package manager is busy, a broken install...)
+    grep -Eq '^(Need to get|After this operation)' "$SIZES" || fail "$(reason)"
     set -- $(sed -n 's/^Need to get \([0-9][0-9.,]*\) \([kMG]*B\).*/\1 \2/p' "$SIZES" | head -n 1)
     DL=0; test -n "$1" && DL=$(to_kb "$1" "$2")
     set -- $(sed -n 's/^After this operation, \([0-9][0-9.,]*\) \([kMG]*B\) of additional.*/\1 \2/p' "$SIZES" | head -n 1)
     SP=0; test -n "$1" && SP=$(to_kb "$1" "$2")
 }
 
+# planned_sizes NAME: DL and SP from the last plan, if it was for NAME (0 = found)
+planned_sizes() {
+    test -f "$PLANNED" || return 1
+    read -r pn pdl psp pex < "$PLANNED" || return 1
+    test "$pn" = "$1" || return 1
+    case "$pdl$psp" in ''|*[!0-9]*) return 1 ;; esac
+    DL=$pdl; SP=$psp
+    return 0
+}
+
+# An updated (not re-imaged) console has no image-packages.txt. Before the store
+# has installed anything, everything on the system came with the image, so the
+# list is written once from dpkg's own list (bare names, sorted). If it can't
+# be written, removing stays refused, as before.
+make_image_list() {
+    test -s "$IMAGE_PKGS" && return 0
+    test -e "$INSTALLED" && return 0              # too late: the store has installed things
+    dpkg-query -W -f='${Package} ${Status}\n' 2>/dev/null |
+        sed -n 's/^\([^ ]*\) .* ok installed$/\1/p' | sort -u > "$IMAGE_PKGS.tmp" 2>/dev/null &&
+        test -s "$IMAGE_PKGS.tmp" && mv -f "$IMAGE_PKGS.tmp" "$IMAGE_PKGS" ||
+        rm -f "$IMAGE_PKGS.tmp" 2>/dev/null
+    return 0
+}
+
+# dpkg's word for a package: "install ok installed", "deinstall ok config-files", ...
+# ("" = dpkg does not know it)
+pkg_status() {
+    dpkg-query -W -f='${Status}' "$1" 2>/dev/null
+}
+
 # is the package on the system? (dpkg's own word for it)
 is_installed() {
-    test "$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null)" = "install ok installed"
+    test "$(pkg_status "$1")" = "install ok installed"
+}
+
+# was an install or removal cut off? (dpkg --audit, or journal files that dpkg
+# leaves in its updates folder: then apt says "dpkg was interrupted")
+dpkg_broken() {
+    test -n "$(dpkg --audit 2>/dev/null)" && return 0
+    ls -A "$DPKG_UPDATES" 2>/dev/null | grep -q '^[0-9][0-9]*$'
 }
 
 # record NAME in installed.txt once (temp file + rename: never half-written)
@@ -352,7 +419,8 @@ record_installed() {
 forget_installed() {
     test -f "$INSTALLED" || return 0
     grep -Fxv -f "$1" "$INSTALLED" > "$INSTALLED.tmp"
-    mv -f "$INSTALLED.tmp" "$INSTALLED"
+    # (grep: 0 = some left, 1 = none left, 2 = it failed: then keep the old file)
+    if test $? -le 1; then mv -f "$INSTALLED.tmp" "$INSTALLED"; else rm -f "$INSTALLED.tmp"; fi
 }
 
 # is NAME a program (kind "prog" in the catalog), not a Python library?
@@ -379,6 +447,20 @@ home_forget() {
     if test $? -le 1; then mv -f "$HOME_TILES.tmp" "$HOME_TILES"; else rm -f "$HOME_TILES.tmp"; fi
 }
 
+# check_remove NAME: may the store remove NAME? Dry-runs the removal and writes
+# what apt would remove to removing.txt (never a part of the system image)
+check_remove() {
+    grep -Fxq -- "$1" "$INSTALLED" 2>/dev/null || fail "That program was not installed from the App Store."
+    test -s "$IMAGE_PKGS" || fail "The list of system programs is missing."
+    lock_apps
+    zram_on
+    dry_run remove "$1" || fail "$(reason)"
+    sed -n 's/^Remv \([^ ]*\).*/\1/p' "$DRY" > "$APPDIR/removing.txt"
+    if grep -Fxq -f "$IMAGE_PKGS" "$APPDIR/removing.txt"; then
+        fail "Removing this would break the system, so it was not done."
+    fi
+}
+
 # ---------------------------------------------------------------- commands
 
 case "$1" in
@@ -386,12 +468,29 @@ status)
     test -s "$CATALOG" || fail "The list of programs is missing."
     # only names that are in the catalog and look right go anywhere near dpkg
     if test -s "$INSTALLED"; then
+        # tidy up only when no job is running (a job may be installing one right now)
+        tidy=0
+        take_lock && tidy=1 && : > "$GONE"
         cut -f1 "$CATALOG" | grep -Fxf "$INSTALLED" | while read -r n; do
             valid_name "$n" || continue
-            is_installed "$n" && say "INSTALLED $n"
+            st=$(pkg_status "$n")
+            case "$st" in
+                "install ok installed") say "INSTALLED $n" ;;
+                # removed some other way (e.g. apt in the Terminal): forget it
+                ""|*" not-installed"|*" config-files") test "$tidy" = 1 && echo "$n" >> "$GONE" ;;
+            esac
         done
+        if test "$tidy" = 1; then
+            if test -s "$GONE"; then
+                forget_installed "$GONE"
+                home_forget "$GONE"
+            fi
+            rm -f "$GONE"
+            drop_lock
+            trap - 0 INT TERM
+        fi
     fi
-    if test -n "$(dpkg --audit 2>/dev/null)"; then say "BROKEN"; fi
+    if dpkg_broken; then say "BROKEN"; fi
     ;;
 plan)
     test $# = 2 || fail "Usage: nzeus-apps.sh plan NAME"
@@ -399,6 +498,7 @@ plan)
     lock_apps
     do_plan "$2"
     need_space $(( DL + SP + SPARE_KB ))
+    test "$ALREADY" = 1 || echo "$2 $DL $SP $EX" > "$PLANNED"     # (for the install that follows)
     say "DOWNLOAD $DL"
     say "SPACE $SP"
     say "EXTRA $EX"
@@ -407,29 +507,34 @@ install)
     test $# = 2 || fail "Usage: nzeus-apps.sh install NAME"
     check_name "$2"
     lock_apps
-    do_plan "$2"
+    do_plan "$2" again
+    rm -f "$PLANNED"
     need_space $(( DL + SP + SPARE_KB ))
     QUIET=
     # (also when it is already there: that marks it as installed on purpose)
     run_apt install --no-remove "$2" || fail "$(reason)"
     record_installed "$2"
     home_add "$2"
-    nice -n 10 apt-get clean >> "$LOG" 2>&1 < /dev/null     # the .deb files are not needed any more
+    # the .deb files are not needed any more ("apt-get clean" would also delete
+    # apt's own cache, and making that again takes long on this console)
+    find "$ARCHIVES" -maxdepth 1 -type f -name '*.deb' -exec rm -f {} \; 2>/dev/null
     say "DONE"
+    ;;
+plan-remove)
+    test $# = 2 || fail "Usage: nzeus-apps.sh plan-remove NAME"
+    check_name "$2"
+    check_remove "$2"
+    # the other packages that go with it (e.g. programs that use a library), for the question
+    also=$(grep -Fxv -- "$2" "$APPDIR/removing.txt" | tr '\n' ' ')
+    rm -f "$APPDIR/removing.txt"
+    set -- $also
+    say "EXTRA $#"
+    test $# = 0 || say "ALSO $*"
     ;;
 remove)
     test $# = 2 || fail "Usage: nzeus-apps.sh remove NAME"
     check_name "$2"
-    grep -Fxq -- "$2" "$INSTALLED" 2>/dev/null || fail "That program was not installed from the App Store."
-    test -s "$IMAGE_PKGS" || fail "The list of system programs is missing."
-    lock_apps
-    zram_on
-    dry_run remove "$2" || fail "Something went wrong. Details are in nzeus/appstore/last.log."
-    # what apt would remove: never a part of the system image
-    sed -n 's/^Remv \([^ ]*\).*/\1/p' "$DRY" > "$APPDIR/removing.txt"
-    if grep -Fxq -f "$IMAGE_PKGS" "$APPDIR/removing.txt"; then
-        fail "Removing this would break the system, so it was not done."
-    fi
+    check_remove "$2"
     QUIET=1
     run_apt remove "$2" || { QUIET=; fail "$(reason)"; }
     # tidy up what only this program needed, unless that would touch the system
@@ -448,12 +553,22 @@ remove)
 repair)
     lock_apps
     zram_on
-    nice -n 10 dpkg --configure -a >> "$LOG" 2>&1 < /dev/null ||
-        fail "Something went wrong. Details are in nzeus/appstore/last.log."
+    nice -n 10 dpkg --configure -a >> "$LOG" 2>&1 < /dev/null || fail "$(reason)"
+    # what apt would do to finish: it may undo a half-installed program, but it
+    # may never remove a part of the system image
+    dry_run -f install || fail "$(reason)"
+    sed -n 's/^Remv \([^ ]*\).*/\1/p' "$DRY" > "$APPDIR/removing.txt"
+    if test -s "$APPDIR/removing.txt"; then
+        test -s "$IMAGE_PKGS" && ! grep -Fxq -f "$IMAGE_PKGS" "$APPDIR/removing.txt" ||
+            fail "Repairing would remove a part of the system, so it was not done. Details are in nzeus/appstore/last.log."
+    fi
     QUIET=1
     run_apt -f install || { QUIET=; fail "$(reason)"; }
+    forget_installed "$APPDIR/removing.txt"       # (what the repair undid is not installed any more)
+    home_forget "$APPDIR/removing.txt"
+    rm -f "$APPDIR/removing.txt"
     say "DONE"
     ;;
 *)
-    echo "usage: nzeus-apps.sh status|plan NAME|install NAME|remove NAME|repair"; exit 2 ;;
+    echo "usage: nzeus-apps.sh status|plan NAME|install NAME|plan-remove NAME|remove NAME|repair"; exit 2 ;;
 esac
