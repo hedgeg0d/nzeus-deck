@@ -41,14 +41,20 @@ static const char *const names[APP_ALL_COUNT] = {
     "Probe", "Dev toolbox", "Health", "Bluetooth scanner", "Update NZEUS Deck", "App Store",
 };
 
-/* What the 12 tiles of page 1 open, in screen order. TILE_TOOLS = the Tools
- * list (the same as the Y button). Wi-Fi is not here: it lives in Settings > Wi-Fi. */
-#define TILE_TOOLS (-1)
+/* What the 12 tiles of page 1 open, in screen order. Wi-Fi is not here: it
+ * lives in Settings > Wi-Fi. The Tools list has no tile: the Y button opens it
+ * on every screen.
+ * TILE_RETRO = Retro Games (hedgeg0d's emulators app, from the App Store). The
+ * tile is always there: before Retro Games is installed it opens its page in
+ * the App Store (one A installs it), after that it opens the app. */
+#define TILE_RETRO (-2)
+#define RETRO_NAME "Retro Games"
+#define RETRO_APP  "nzeus-emulators"     /* its name in the App Store's list */
 #define TILE_COUNT 12
 static const int grid[TILE_COUNT] = {
     APP_TERMINAL, APP_FILES, APP_EDITOR, APP_PYTHON,
     APP_CAR, APP_WEB, APP_ELECTRONICS, APP_ARDUINO,
-    APP_CLAUDE, APP_MEDIA, TILE_TOOLS, APP_SETTINGS,
+    APP_CLAUDE, APP_MEDIA, TILE_RETRO, APP_SETTINGS,
 };
 #define PAGE2_PROGS 11  /* page 2 = the App Store tile + 11 programs */
 
@@ -154,10 +160,14 @@ static const Prog *prog_at(int pg, int i)
     return tile_prog(pg == 1 ? i - 1 : PAGE2_PROGS + (pg - 2) * TILE_COUNT + i);
 }
 
+/* page 1, tile i: its name and its icon */
+static const char *grid_name(int i) { return grid[i] == TILE_RETRO ? RETRO_NAME : names[grid[i]]; }
+static int grid_icon(int i) { return grid[i] == TILE_RETRO ? ICON_GAME : home_app_icon(grid[i]); }
+
 const char *home_tile_name(int i)
 {
     if (i < 0 || i >= tiles_on(page)) return NULL;
-    if (page == 0) return grid[i] == TILE_TOOLS ? "Tools" : names[grid[i]];
+    if (page == 0) return grid_name(i);
     if (page == 1 && i == 0) return names[APP_APPSTORE];
     const Prog *p = prog_at(page, i);
     return p ? p->name : NULL;
@@ -224,8 +234,7 @@ static void show_page(int pg, int sel)
     int n = tiles_on(pg);
     for (int i = 0; i < n; i++) {
         if (pg == 0)
-            tiles[i] = make_tile(i, grid[i] == TILE_TOOLS ? ICON_SYSTEM : home_app_icon(grid[i]),
-                                 grid[i] == TILE_TOOLS ? "Tools" : names[grid[i]]);
+            tiles[i] = make_tile(i, grid_icon(i), grid_name(i));
         else if (pg == 1 && i == 0)
             tiles[i] = make_tile(i, ICON_STORE, names[APP_APPSTORE]);
         else {
@@ -267,6 +276,7 @@ static void look_up(Prog *p, int n)
         /* no tile for a name the list doesn't know (or no longer has), a library,
          * or a command too long to keep */
         if (!e || e->old || e->is_lib || strlen(e->command) >= sizeof p[i].command) continue;
+        if (!strcmp(e->name, RETRO_APP)) continue;   /* Retro Games: its tile is on page 1 */
         snprintf(p[i].command, sizeof p[i].command, "%s", e->command);
         snprintf(p[i].keys, sizeof p[i].keys, "%s", e->keys);
         p[i].category = e->category;
@@ -381,11 +391,19 @@ const char *home_badge_text(void)                    /* the badge's text, "" whe
 
 static void open_tools(void);
 
+/* the Retro Games tile: the app once it is installed, else its App Store page */
+static void open_retro(void)
+{
+    NzAppInfo info;
+    if (nzapps_games_app(&info)) nzapps_open(info.name);
+    else app_appstore_open_program(RETRO_APP);
+}
+
 /* open what tile i of the page shown stands for */
 static void open_tile(int i)
 {
     if (page == 0) {
-        if (grid[i] == TILE_TOOLS) open_tools();
+        if (grid[i] == TILE_RETRO) open_retro();
         else ui_open_app(grid[i]);
         return;
     }
@@ -464,7 +482,7 @@ static void tools_chosen(int c, void *ctx)
     else if (c == APP_ALL_COUNT - APP_COUNT) ui_screenshot();
 }
 
-/* the extra tools (the Tools tile and the Y button) */
+/* the extra tools (the Y button) */
 static void open_tools(void)
 {
     static const char *const items[] = { "Task Manager", "Calculator", "Notes", "Clock", "Images", "WhatsApp", "Probe", "Dev toolbox", "Health", "Bluetooth scanner", "Update NZEUS Deck", "App Store", "Screenshot" };

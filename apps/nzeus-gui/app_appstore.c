@@ -886,6 +886,29 @@ static lv_obj_t *column(lv_obj_t *parent)
     return o;
 }
 
+/* the program to show first when the store opens (app_appstore_open_program); "" = none */
+static char wanted[64];
+
+/* Show program `name`'s page, if the list knows it and nothing else is on screen
+ * (an install or a repair in progress stays). wanted is used up either way. */
+static void show_wanted(void)
+{
+    int i = wanted[0] ? as_find(wanted) : -1;
+    wanted[0] = 0;
+    if (i < 0 || (S.state != ST_LIST && S.state != ST_DETAILS)) return;
+    S.prog = S.detail = i;
+    nzlist_select(S.parts, 0);
+    lv_obj_scroll_to_y(S.msg, 0, LV_ANIM_OFF);
+    S.state = ST_DETAILS;
+}
+
+void app_appstore_open_program(const char *name)
+{
+    snprintf(wanted, sizeof wanted, "%s", name ? name : "");
+    if (S.timer) { show_wanted(); show(); }          /* the store is open already: just go there */
+    ui_open_app(APP_APPSTORE);                       /* (create() shows it when it opens) */
+}
+
 static void create(NzApp *a, lv_obj_t *root)
 {
     (void)a;
@@ -961,6 +984,7 @@ static void create(NzApp *a, lv_obj_t *root)
         if (access(JOB_INFO, F_OK) == 0) finish_job();   /* a job ended while the store was closed */
         else start_status();
     }
+    show_wanted();                                   /* (Home's Retro Games tile: its page) */
     show();
 }
 
@@ -1065,6 +1089,7 @@ static void destroy(NzApp *a)
     free(S.idx);
     as_free();                                       /* the list's memory goes back */
     memset(&S, 0, sizeof S);
+    wanted[0] = 0;                                   /* (not used: the store had no list) */
 }
 
 /* for tests */

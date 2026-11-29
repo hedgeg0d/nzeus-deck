@@ -2278,12 +2278,15 @@ int main(int argc, char **argv)
             tap(14); frames(2);                            /* B: the sections */
         }
         tap(14); frames(3);
-        /* home: no Wi-Fi tile any more; its place is "Tools" (the same list as Y) */
+        /* home: no Wi-Fi or Tools tile; the Y button opens the Tools list (tile 10 is Retro Games) */
         int home_was = home_selected();               /* (put back at the end: later tests count from it) */
         for (int i = 0; i < 3; i++) { home_key(NZ_KEY_UP); home_key(NZ_KEY_LEFT); }
         home_key(NZ_KEY_DOWN); home_key(NZ_KEY_DOWN); home_key(NZ_KEY_RIGHT); home_key(NZ_KEY_RIGHT);
-        home_key(NZ_KEY_A); frames(3);
-        check(home_selected() == 10 && nzui_active() && !apps_focused(), "Home: the tile where Wi-Fi was opens the Tools list");
+        check(home_selected() == 10 && !strcmp(home_tile_name(10), "Retro Games"), "Home: tile 10 (where Wi-Fi was) is Retro Games");
+        ui_toast(""); frames(3);                      /* (drawn, without an earlier test's toast) */
+        save("core_home_retro_tile");
+        home_key(NZ_KEY_Y); frames(3);
+        check(nzui_active() && !apps_focused(), "Home: Y opens the Tools list");
         save("core_home_tools_menu");
         tap(14); frames(3);
         home_key(NZ_KEY_START); frames(3);
@@ -3363,6 +3366,40 @@ int main(int argc, char **argv)
                       "NZEUS apps: without the Games app, Settings has no Emulators page (the last section is Power)");
                 tap(14); frames(3);
 
+                /* the Retro Games tile (page 1, tile 10) without the Games app: the App Store.
+                 * Its program (nzeus-emulators) isn't in this test list: the store opens as usual */
+                if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                int retro_page = home_page(), retro_sel = home_selected();   /* (put back at the end: later tests count from it) */
+                for (int k = 0; k < 3 && home_page() > 1; k++) tap(10);    /* L1: page 1 */
+                for (int k = 0; k < 3; k++) { home_key(NZ_KEY_UP); home_key(NZ_KEY_LEFT); }
+                home_key(NZ_KEY_DOWN); home_key(NZ_KEY_DOWN); home_key(NZ_KEY_RIGHT); home_key(NZ_KEY_RIGHT);
+                check(home_selected() == 10 && !strcmp(home_tile_name(10), "Retro Games"),
+                      "Retro Games: its tile is on page 1, where the Tools tile was");
+                home_key(NZ_KEY_A); frames(3);
+                WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(5);
+                check(apps_focused() && apps_focused()->id == APP_APPSTORE && app_appstore_state() == S_LIST,
+                      "Retro Games: not installed -> the tile opens the App Store (a list without it: the store as usual)");
+                tap(14); frames(3);                           /* B: the store closes */
+                /* ... and on a program the list has, the store opens on that program's page */
+                if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                app_appstore_open_program("nzeus-games"); frames(3);
+                WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(5);
+                check(apps_focused() && apps_focused()->id == APP_APPSTORE && app_appstore_state() == S_DETAILS &&
+                      !strcmp(app_appstore_title(), "nzeus-games"),
+                      "Retro Games: the store opens straight on the program's page (one A installs it)");
+                save("core_retro_tile_store_page");
+                app_appstore_open_program("nzeus-thing"); frames(3);
+                check(app_appstore_state() == S_DETAILS && !strcmp(app_appstore_title(), "nzeus-thing"),
+                      "Retro Games: asked again while the store is open, it goes to that page");
+                tap(14); frames(3);                           /* B: the list */
+                tap(14); frames(3);                           /* B: the store closes */
+                check(!apps_focused(), "Retro Games: B, B leaves the store as usual");
+                for (int k = 0; k < 3; k++) { home_key(NZ_KEY_UP); home_key(NZ_KEY_LEFT); }   /* back to where it was */
+                for (int k = 1; k < retro_page; k++) tap(11);                                 /* (R1 keeps the place) */
+                for (int k = 0; k < retro_sel / 4; k++) home_key(NZ_KEY_DOWN);
+                for (int k = 0; k < retro_sel % 4; k++) home_key(NZ_KEY_RIGHT);
+                check(home_page() == retro_page && home_selected() == retro_sel, "Retro Games: (test set-up) the selection is back where it was");
+
                 /* the store: the shelf after Tested, marked as community apps */
                 if (system("rm -f /tmp/fake_apps/calls") != 0) {}
                 ui_open_app(APP_APPSTORE); frames(3);
@@ -3510,8 +3547,18 @@ int main(int argc, char **argv)
                       "NZEUS apps: the Games app has a tile on the extra Home pages (an emulator has none)");
                 tap(13); frames(3);                           /* A */
                 check(fullscreen_runs == 1, "NZEUS apps: A on the Games tile starts the Games app");
-                hw_fullscreen_run = NULL;
                 for (int k = 0; k < 3 && home_page() > 1; k++) tap(10);   /* L1: back to page 1 */
+                /* the Retro Games tile on page 1 opens the installed Games app too */
+                int games_sel = home_selected();                          /* (put back afterwards) */
+                for (int k = 0; k < 3; k++) { home_key(NZ_KEY_UP); home_key(NZ_KEY_LEFT); }
+                home_key(NZ_KEY_DOWN); home_key(NZ_KEY_DOWN); home_key(NZ_KEY_RIGHT); home_key(NZ_KEY_RIGHT);
+                home_key(NZ_KEY_A); frames(3);
+                check(home_selected() == 10 && fullscreen_runs == 2 && !(apps_focused() && apps_focused()->id == APP_APPSTORE),
+                      "Retro Games: installed -> its page 1 tile starts the Games app (not the store)");
+                hw_fullscreen_run = NULL;
+                for (int k = 0; k < 3; k++) { home_key(NZ_KEY_UP); home_key(NZ_KEY_LEFT); }
+                for (int k = 0; k < games_sel / 4; k++) home_key(NZ_KEY_DOWN);
+                for (int k = 0; k < games_sel % 4; k++) home_key(NZ_KEY_RIGHT);
 
                 /* remove the Games app: the user's games are kept; tile and Settings page go */
                 if (system("rm -f /tmp/fake_apps/calls") != 0) {}
@@ -3953,7 +4000,7 @@ int main(int argc, char **argv)
                     home_refresh();
                     home_dots(&dots, &lit);
                     check(home_page_count() == 2 && home_page() == 1 && home_tile_name(0) && !strcmp(home_tile_name(0), "Terminal") &&
-                          !strcmp(home_tile_name(10), "Tools") && !strcmp(home_tile_name(11), "Settings") && dots == 2 && lit == 0,
+                          !strcmp(home_tile_name(10), "Retro Games") && !strcmp(home_tile_name(11), "Settings") && dots == 2 && lit == 0,
                           "Home pages: a new Deck has 2 pages; page 1 = the 12 apps as before; 2 dots, the first lit");
                     tap(11);                                      /* R1 */
                     home_dots(&dots, &lit);

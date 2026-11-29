@@ -61,4 +61,9 @@ void as_home_add(const char *name);       /* appends, saves; libraries are ignor
 void as_home_remove(const char *name);    /* saves */
 int  as_home_has(const char *name);
 
+/* The App Store app (app_appstore.c): open it on one program's page (a program
+ * the list doesn't know: the store opens as usual). Home's Retro Games tile uses
+ * it while Retro Games isn't installed yet. */
+void app_appstore_open_program(const char *name);
+
 #endif
