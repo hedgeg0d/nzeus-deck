@@ -598,8 +598,8 @@ static void show(void)
             NzAppInfo ai;
             if (e && e->is_lib) nz_button_text_fmt(S.body, "Use it in Python:  import %s\n\nPress {accept} to open Python.", e->command);
             else if (e && e->nzapp && nzapps_read(e->name, &ai) == 0 && !strcmp(ai.type, "hub"))
-                nz_button_text(S.body, "Press {accept} to open it. The Games tile is on the Home screen's extra pages, "
-                                          "and Settings has a Games page.");
+                nz_button_text(S.body, "Press {accept} to open it. Its tile is on the Home screen's extra pages, "
+                                          "and Settings has an Emulators page.");
             else if (e && e->nzapp && nzapps_read(e->name, &ai) == 0 && ai.system[0])
                 nz_button_text_fmt(S.body, "Copy your own games to the SD card, folder nzeus/games/roms/%s "
                                            "(USB or the Files app).\n\nPress {accept} to open it.", ai.system);

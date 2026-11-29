@@ -3,7 +3,7 @@
 This is for developers of programs the App Store installs from a GitHub release:
 the Games app, emulators ("players"), cores, and other apps that Debian 12
 doesn't have. It says what a release must contain, where its files go, what
-install and remove do, and how the Games tile and the Settings "Games" page
+install and remove do, and how the Games tile and the Settings "Emulators" page
 appear. The design behind it is section 13 of
 `docs/specs/2026-11-28-app-store-design.md`.
 
@@ -149,8 +149,8 @@ It is started as
 - `NZ_GAMES_ROMS`, `NZ_GAMES_BIOS`, `NZ_GAMES_SAVES` and `NZ_GAMES_CORES` are
   the folders in section 3. Use them, not fixed paths, so the layout can move.
 - **The Games app** (`hub`) is started with the options in `run=`, from its
-  Home tile (the Games tile) or from the store. Settings > Games >
-  "Games app settings" starts it with the options in `settings=` instead.
+  Home tile (the Games tile) or from the store. Settings > Emulators >
+  "Emulators app settings" starts it with the options in `settings=` instead.
 - **A player** opened from the store (without the Games app) first gets a
   list of the user's games in `roms/SYSTEM` that end in one of its `files`
   endings (one folder level down, at most 32, A to Z). The chosen one goes into
@@ -158,7 +158,7 @@ It is started as
 - **A core** isn't started by the Deck. The Games app loads it from
   `NZ_GAMES_CORES/NAME/`.
 
-## 6. The Games tile and the Settings "Games" page
+## 6. The Games tile and the Settings "Emulators" page
 
 Both exist **only while the Games app (`type=hub`) is installed**. A Deck
 without it shows no games anywhere.
@@ -167,8 +167,8 @@ without it shows no games anywhere.
   Home pages (page 2 onward), never on the first page of 12 apps. Installing
   the Games app adds it; removing it takes it away. It shows `title=` (keep it
   short: about 12 letters fit, so `Games` is good).
-- **The Settings "Games" page** shows the Games app's name and version, where
-  games, BIOS files and saves go, and a **"Games app settings"** button that
+- **The Settings "Emulators" page** shows the Games app's name and version, where
+  games, BIOS files and saves go, and a **"Emulators app settings"** button that
   starts the Games app with its `settings=` options.
 - **One check** decides both: `nzapps_games_app()` in `apps/nzeus-gui/nzapps.c`
   is 1 while a `type=hub` app is installed in `games/NAME/`. Deck code that
@@ -180,4 +180,4 @@ without it shows no games anywhere.
 shape. Its program only fills the screen for 3 seconds. `make_release.py` packs
 it into a release file and prints the row for `nzeus-apps.tsv`. Installing it
 proves the hook: the Games tile appears on the extra Home pages and Settings
-gets its Games page. Removing it takes both away.
+gets its Emulators page. Removing it takes both away.

@@ -37,11 +37,11 @@ int nzapps_read(const char *name, NzAppInfo *info);
 void nzapps_open(const char *name);
 
 /* The Games app: 1 while it is installed (with its description in *info, if
- * given). The Games tile (its Home tile) and the Settings "Games" page are
+ * given). The Games tile (its Home tile) and the Settings "Emulators" page are
  * there only then, so a Deck without games stays clean. */
 int nzapps_games_app(NzAppInfo *info);
 
-/* Settings > Games > "Games app settings": the Games app full screen with its
+/* Settings > Emulators > "Emulators app settings": the Games app full screen with its
  * own settings= options */
 void nzapps_open_games_settings(void);
 

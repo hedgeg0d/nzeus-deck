@@ -3252,7 +3252,7 @@ int main(int argc, char **argv)
             /* NZEUS apps (spec section 13, docs/GAMES-APPS.md): community apps from
              * nzeus-apps.tsv, not from Debian. The Games app (type hub) first, then a
              * player (an emulator). Installing the Games app brings the Games tile and the
-             * Settings "Games" page; removing it takes them away. A player lists the user's
+             * Settings "Emulators" page; removing it takes them away. A player lists the user's
              * own games (ROMS/SYSTEM on the SD card) and starts full screen with HOME = its
              * saves folder */
             {
@@ -3315,11 +3315,11 @@ int main(int argc, char **argv)
                 as_free();
                 setenv("NZ_APPSTORE_NZAPPS", nzl, 1);
 
-                /* no Games app yet: no Games page in Settings */
+                /* no Games app yet: no Emulators page in Settings */
                 ui_open_app(APP_SETTINGS); frames(3);
                 for (int k = 0; k < 16; k++) tap(3);          /* DOWN to the last section */
                 check(app_settings_section() == 12 && !nzapps_games_app(NULL),
-                      "NZEUS apps: without the Games app, Settings has no Games page (the last section is Power)");
+                      "NZEUS apps: without the Games app, Settings has no Emulators page (the last section is Power)");
                 tap(14); frames(3);
 
                 /* the store: the shelf after Tested, marked as community apps */
@@ -3373,7 +3373,7 @@ int main(int argc, char **argv)
                 WAIT_FOR(app_appstore_state() != S_INSTALLING);
                 WAIT_FOR(file_contains("/tmp/fake_apps/calls", "install nzeus-games")); frames(10);
                 file_put(home, "nzeus-games\n");
-                check(app_appstore_state() == S_DONE && strstr(app_appstore_text(), "The Games tile is on the Home screen's extra pages") &&
+                check(app_appstore_state() == S_DONE && strstr(app_appstore_text(), "Its tile is on the Home screen's extra pages") &&
                       nzapps_games_app(NULL) == 1,
                       "NZEUS apps: the Games app installs through the helper; its tile and Settings page come with it");
                 hw_fullscreen_run = fake_fullscreen;
@@ -3389,17 +3389,17 @@ int main(int argc, char **argv)
                 tap(14); frames(10);                          /* B: the list */
                 tap(14); frames(3);                           /* (the store closes) */
 
-                /* the Settings "Games" page, and its button: the Games app's own settings */
+                /* the Settings "Emulators" page, and its button: the Games app's own settings */
                 ui_open_app(APP_SETTINGS); frames(3);
                 for (int k = 0; k < 16; k++) tap(3);          /* DOWN to the last section */
                 check(app_settings_section() == 13 && strstr(app_settings_row_value(0), "Games 0.1") &&
                       strstr(app_settings_row_value(2), "nzeus/games/roms"),
-                      "NZEUS apps: with the Games app, Settings has a Games page (its name, where the games go)");
+                      "NZEUS apps: with the Games app, Settings has an Emulators page (its name, where the games go)");
                 save("core_settings_games");
                 unlink("/tmp/fake_nzapps/ran.txt");
-                tap(5); tap(3); tap(13); frames(3);           /* RIGHT, DOWN, A: Games app settings */
+                tap(5); tap(3); tap(13); frames(3);           /* RIGHT, DOWN, A: Emulators app settings */
                 check(fullscreen_runs == 2 && file_contains("/tmp/fake_nzapps/ran.txt", "ARGS=--settings"),
-                      "NZEUS apps: Settings > Games > Games app settings starts the Games app with its settings options");
+                      "NZEUS apps: Settings > Emulators > Emulators app settings starts the Games app with its settings options");
                 tap(14); tap(14); frames(3);
 
                 /* a player (an emulator): no games yet, then the user's games, then full screen */
@@ -3498,7 +3498,7 @@ int main(int argc, char **argv)
                 for (int k = 0; k < 16; k++) tap(3);
                 check(nzapps_games_app(NULL) == 0 && app_settings_section() == 12 &&
                       access("/tmp/fake_sd/nzeus/games/roms/psx/Game One.cue", F_OK) == 0,
-                      "NZEUS apps: the Games app removed -> no Games page in Settings; the user's games are still there");
+                      "NZEUS apps: the Games app removed -> no Emulators page in Settings; the user's games are still there");
                 tap(14); frames(3);
                 unsetenv("NZ_APPSTORE_NZAPPS");
                 unsetenv("NZ_GAMES_HOME");

@@ -41,7 +41,7 @@ enum { SEC_APPEARANCE, SEC_SOUND, SEC_DISPLAY, SEC_TIME, SEC_CONTROLS, SEC_STORA
        SEC_STARTUP, SEC_WIFI, SEC_BLUETOOTH, SEC_USB, SEC_CLAUDE, SEC_ABOUT, SEC_POWER, SEC_GAMES, SEC_COUNT };
 static const char *const sec_names[SEC_COUNT] = {
     "Appearance", "Sound", "Display", "Date & time", "Controls", "Storage",
-    "Startup", "Wi-Fi", "Bluetooth", "USB", "Remote access", "About", "Power", "Games",
+    "Startup", "Wi-Fi", "Bluetooth", "USB", "Remote access", "About", "Power", "Emulators",
 };
 static const int sec_icons[SEC_COUNT] = {           /* -1, -2: the Bluetooth / USB signs (font symbols) */
     ICON_THEME, ICON_MUSIC, ICON_DESKTOP, ICON_CLOCK, ICON_KEYBOARD, ICON_FOLDER,
@@ -532,8 +532,8 @@ static void games_bios_value(char *buf, size_t n) { snprintf(buf, n, "SD card: n
 static void games_saves_value(char *buf, size_t n) { snprintf(buf, n, "nzeus/games/saves"); }
 static void games_settings_press(void) { nzapps_open_games_settings(); }
 static const Row rows_games[] = {
-    { ROW_TEXT,   "Games app", NULL, games_app_value, NULL },
-    { ROW_BUTTON, "Games app settings", NULL, NULL, games_settings_press },
+    { ROW_TEXT,   "Emulators app", NULL, games_app_value, NULL },
+    { ROW_BUTTON, "Emulators app settings", NULL, NULL, games_settings_press },
     { ROW_TEXT,   "Your games", NULL, games_roms_value, NULL },
     { ROW_TEXT,   "BIOS files", NULL, games_bios_value, NULL },
     { ROW_TEXT,   "Saves", NULL, games_saves_value, NULL },

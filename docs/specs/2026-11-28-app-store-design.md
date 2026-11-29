@@ -704,16 +704,16 @@ NZEUS app. Steps in `docs/GAMES-APPS.md` section 4.
   are not included. Add your own."; then A = Install / Open / Update, Y =
   Remove, B = Back.
 
-### 13.7 The Games tile and the Settings "Games" page
+### 13.7 The Games tile and the Settings "Emulators" page
 
 Both exist only while the Games app (`type=hub`) is installed. The check is
 `nzapps_games_app()` in `apps/nzeus-gui/nzapps.c`.
 
 - **The Games tile** is the Games app's own Home tile on the extra Home pages
   (never the first page of 12 apps). Installing adds it, removing takes it away.
-- **Settings > Games** (the last section, hidden without the Games app): the
+- **Settings > Emulators** (the last section, hidden without the Games app): the
   Games app's name and version, where games, BIOS files and saves go, and a
-  **Games app settings** button that starts the Games app with its `settings=`
+  **Emulators app settings** button that starts the Games app with its `settings=`
   options.
 - **Who builds what (agreed 2026-11-28):** NZEUS Deck builds the store side
   (this section), the hook, and a **placeholder Games app**
