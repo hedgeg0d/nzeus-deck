@@ -13,6 +13,7 @@
 #   NZ_STOCK_CUBEGM        folder with a stock card's cubegm/ files (proves none is shipped)
 #   NZ_ROOTFS_WORK         the Debian work folder (default /home/nzeus/nzeus-rootfs-public)
 #   NZ_KERNEL_TREE         linux-hichip clone holding the pinned commit (see kernel-public/build.sh)
+# Tools: dtc (device tree compiler, for the rescue board file) on top of the build's own.
 # Result: dist/NZEUS-Deck-<version>.zip + dist/SHA256SUMS (not in git).
 set -euo pipefail
 R=$(cd "$(dirname "$0")" && pwd)
@@ -32,6 +33,13 @@ python3 "$R/ports/r36s-hichip/kernel-public/package.py" --elf "$WORK/kernel/nzeu
     --bootloader "$NZ_BOOTLOADER" --out "$WORK/package" > "$WORK/package.log"
 echo "3/5 NZEUS Deck program"
 (cd "$R" && bash build_nzeus_modern.sh > "$WORK/deck.log" 2>&1) || { tail -20 "$WORK/deck.log"; exit 1; }
+echo "3b/5 rescue board file (for \"I don't have the original card\")"
+# Our own 410-byte board file, built from its source; its SHA-256 must be the one the
+# installer checks (NzeusCard.psm1), so the tested file is exactly the one that ships.
+dtc -q -I dts -O dtb -o "$WORK/rescue-board.scr" "$R/ports/r36s-hichip/rescue-board.dts"
+WANT=$(grep -o 'RescueBoardSha = "[0-9a-f]*"' "$R/installer/NzeusCard.psm1" | cut -d'"' -f2)
+GOT=$(sha256sum "$WORK/rescue-board.scr" | cut -d' ' -f1)
+[ -n "$WANT" ] && [ "$GOT" = "$WANT" ] || { echo "STOP: rescue-board.scr is $GOT, the installer expects $WANT"; exit 1; }
 echo "4/5 Debian images (public, no owner key)"
 REUSE=$(test -d "$ROOTFS/rootfs" && echo --reuse || true)
 NZ_NO_AUTHORIZED_KEYS=1 NZ_MODERN_BIN="$R/apps/frontend-modern/mips/nzeus-modern" \
@@ -56,6 +64,7 @@ files = {   # in the zip            <- from
     'more/installer/NzeusCard.psm1': repo / 'installer/NzeusCard.psm1',
     'more/installer/install.ps1': repo / 'installer/install.ps1', 'more/installer/uninstall.ps1': repo / 'installer/uninstall.ps1',
     'more/installer/collect-logs.ps1': repo / 'installer/collect-logs.ps1', 'more/installer/new-card.ps1': repo / 'installer/new-card.ps1',
+    'more/installer/rescue-board.scr': work / 'rescue-board.scr',     # NZEUS's own board file (no original card)
     'more/r36s_card.py': repo / 'tools/r36s_card.py', 'more/INSTALL.md': repo / 'INSTALL.md',
     'more/SOURCE.txt': repo / 'release-files/SOURCE.txt', 'more/LICENSE': repo / 'LICENSE',
     'card/cubegm/advapi32.dll': work / 'package/advapi32.dll',

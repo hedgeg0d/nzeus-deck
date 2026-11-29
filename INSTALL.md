@@ -40,6 +40,27 @@ Keep the original card: it still has the console's own system. Later releases
 update the new card with install.bat as usual; uninstall.bat has nothing to put
 back on it.
 
+### Lost your original card?
+
+The console won't start from a card without its board file. If the original card
+is gone, NZEUS can use its own small board file instead (`rescue-board.scr`: only
+the console's RAM layout, none of the maker's files):
+
+1. Double-click **install-new-card.bat**.
+2. Step 1: type **2** ("I don't have the original card"), read the warnings, type Y.
+3. Step 2: put the **new** card in and type ERASE, as above.
+
+Before you do:
+
+- **R36S V2.7 with the HiChip E3100 chip only** (board marked HC16E3100V20). Check the
+  marking on the board first. Older V2.6 boards start differently and are not supported.
+- **A rescued console can't go back to stock.** The console's own system (its games menu)
+  isn't on the card and NZEUS can't give it back: those files belong to the maker. The card
+  is NZEUS only; `uninstall.bat` says so and changes nothing.
+
+Nothing inside the console is changed. If it doesn't start, take the card out:
+the console is as it was.
+
 If the screen shows a message starting "NZEUS could not start", do what it
 says. If the screen stays black for 2 minutes, run **uninstall.bat**: your
 console goes back to its own system.
