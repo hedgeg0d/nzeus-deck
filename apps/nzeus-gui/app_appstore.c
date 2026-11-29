@@ -624,6 +624,14 @@ static void show(void)
         break;
     }
     if (S.state != ST_DETAILS) lv_obj_add_flag(nzlist_obj(S.parts), LV_OBJ_FLAG_HIDDEN);
+    if (S.state == ST_DETAILS && nzlist_selected(S.parts) > 0 &&
+        !lv_obj_has_flag(nzlist_obj(S.parts), LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_update_layout(S.msg);
+        lv_obj_t *title = nzlist_title_obj(S.parts, nzlist_selected(S.parts));
+        if (title) lv_obj_scroll_to_view_recursive(lv_obj_get_parent(lv_obj_get_parent(title)), LV_ANIM_OFF);
+    } else {
+        lv_obj_scroll_to_y(S.msg, 0, LV_ANIM_OFF);
+    }
     set_hint();
 }
 
@@ -911,7 +919,9 @@ static void create(NzApp *a, lv_obj_t *root)
     lv_label_set_long_mode(S.body, LV_LABEL_LONG_WRAP);
     S.parts = nzlist_create(S.msg, 0);               /* (a page with parts: the program and its parts) */
     lv_obj_set_width(nzlist_obj(S.parts), LV_PCT(100));
-    lv_obj_set_flex_grow(nzlist_obj(S.parts), 1);
+    lv_obj_set_height(nzlist_obj(S.parts), LV_SIZE_CONTENT);
+    lv_obj_clear_flag(nzlist_obj(S.parts), LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(S.msg, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(nzlist_obj(S.parts), LV_OBJ_FLAG_HIDDEN);
     S.bar = lv_bar_create(S.msg);
     lv_bar_set_range(S.bar, 0, 100);
@@ -967,6 +977,7 @@ static int key_list(int k)
         if (!S.on_progs) { if (nzlist_count(S.right)) { S.on_progs = 1; mark_focus(); set_hint(); } return 1; }
         S.detail = S.prog = selected_program();
         nzlist_select(S.parts, 0);
+        lv_obj_scroll_to_y(S.msg, 0, LV_ANIM_OFF);
         if (S.prog >= 0) { S.state = ST_DETAILS; show(); }
         return 1;
     case NZ_KEY_X:
@@ -1002,9 +1013,12 @@ static int key(NzApp *a, int k)
             if (as_home_has(e->name)) as_home_remove(e->name); else as_home_add(e->name);
             home_refresh();
             show();
-        } else if ((k == NZ_KEY_UP || k == NZ_KEY_DOWN) && nzlist_count(S.parts) > 1) {   /* another row: the program or a part */
+        } else if ((k == NZ_KEY_UP || k == NZ_KEY_DOWN) &&
+                   !lv_obj_has_flag(nzlist_obj(S.parts), LV_OBJ_FLAG_HIDDEN) && nzlist_count(S.parts) > 1) {
             nzlist_key(S.parts, k);
             show();
+        } else if (k == NZ_KEY_UP || k == NZ_KEY_DOWN) {
+            lv_obj_scroll_by(S.msg, 0, k == NZ_KEY_UP ? 60 : -60, LV_ANIM_OFF);
         } else if (k == NZ_KEY_B) { S.detail = -1; to_list(); }
         return 1;
     case ST_CHECKING:
