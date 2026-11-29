@@ -13,8 +13,8 @@ coloured picture, and let the owner choose the look.
 
 | Value | Look |
 |---|---|
-| `glossy` (default) | Glossy rounded-square app icons, each its own colour (like a phone). Home tiles have no box behind them; the selected tile is highlighted. |
-| `flat` | Flat icons in the Papirus style (a Linux desktop look), on Home's usual tiles. |
+| `flat` (default) | Flat icons in the Papirus style (a Linux desktop look), on Home's usual tiles. |
+| `glossy` | Glossy rounded-square app icons, each its own colour (like a phone). Home tiles have no box behind them; the selected tile is highlighted. |
 | `classic` | Today's line icons in the theme's colour (nothing changes). |
 
 ## Where the pictures are used (version 1)

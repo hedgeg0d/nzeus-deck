@@ -6,8 +6,8 @@
  * and programs (docs/specs/2026-11-29-icon-packs-design.md).
  *
  * Settings > Appearance > Icons picks one (settings.ini icons=):
- *   Glossy (the default) - glossy app icons, each its own colour
- *   Flat                 - flat icons in the Papirus style
+ *   Flat (the default)   - flat icons in the Papirus style
+ *   Glossy               - glossy app icons, each its own colour
  *   Classic              - the line icons in the theme's colour (icons.c), no pictures
  *
  * The pictures are PNG files made on the PC (tools/make_icon_packs.py):

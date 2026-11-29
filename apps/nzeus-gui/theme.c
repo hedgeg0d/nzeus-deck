@@ -379,20 +379,35 @@ static void apply(void)
     lv_obj_invalidate(lv_layer_top());
 }
 
+static int desk_mode;                    /* 1 = the desktop's theme is the one in use */
+
+int theme_saved_for(int desktop)
+{
+    const char *id = desktop ? settings_get("desk_theme", "retro_blue") : settings_get("theme", "original");
+    for (int i = 0; i < TH_COUNT; i++) if (!strcmp(themes[i].id, id)) return i;
+    return desktop ? TH_RETRO_BLUE : TH_ORIGINAL;
+}
+
 void theme_init(void)
 {
-    const char *id = settings_get("theme", "original");
-    current = TH_ORIGINAL;
-    for (int i = 0; i < TH_COUNT; i++) if (!strcmp(themes[i].id, id)) current = i;
+    current = theme_saved_for(0);            /* NZEUS starts on Home (the desktop: theme_use_mode) */
+    desk_mode = 0;
     for (int i = 0; i < TS_COUNT; i++) lv_style_init(&styles[i]);
     apply();
+}
+
+void theme_use_mode(int desktop)
+{
+    int want = theme_saved_for(desktop);
+    desk_mode = desktop;
+    if (want != current) { current = want; apply(); }
 }
 
 void theme_set(int index)
 {
     if (index < 0 || index >= TH_COUNT) return;
     current = index;
-    settings_set("theme", themes[index].id);
+    settings_set(desk_mode ? "desk_theme" : "theme", themes[index].id);
     apply();
 }
 

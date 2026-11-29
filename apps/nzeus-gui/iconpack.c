@@ -28,9 +28,9 @@ static int kept_pack = -1;      /* the pack they belong to */
 
 int iconpack_current(void)
 {
-    const char *v = settings_get("icons", "glossy");
+    const char *v = settings_get("icons", "flat");
     for (int i = 0; i < ICONPACK_COUNT; i++) if (!strcmp(v, pack_key[i])) return i;
-    return ICONPACK_GLOSSY;
+    return ICONPACK_FLAT;
 }
 
 const char *iconpack_label(int pack)

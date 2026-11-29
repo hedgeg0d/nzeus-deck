@@ -334,6 +334,11 @@ static void power_choice(int choice, void *ctx)
     else if (choice == 2 && hw_sleep() != 0) ui_toast("Sleep is not available here");
 }
 
+/* Sleep is offered only with settings.ini power_sleep=on: on BLACK (2026-11-29) the
+ * USB host did not come back after waking (no Wi-Fi dongle until USB was reset),
+ * so it stays hidden until waking brings everything back. */
+static int sleep_offered(void) { return !strcmp(settings_get("power_sleep", "off"), "on"); }
+
 void nz_power_menu(void)
 {
     static const char *const names[] = { "Shutdown", "Reboot", "Sleep" };
@@ -360,7 +365,7 @@ void nz_power_menu(void)
     lv_obj_set_flex_flow(line, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(line, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(line, 10, 0);
-    row_count = 3;
+    row_count = sleep_offered() ? 3 : 2;
     for (int i = 0; i < row_count; i++) {
         rows[i] = th_box(line, TS_TILE);
         th_add_to(rows[i], TS_TILE_SEL, LV_STATE_CHECKED);
@@ -374,7 +379,7 @@ void nz_power_menu(void)
         lv_obj_t *label = th_label(rows[i], names[i], TS_TEXT);
         lv_obj_align(label, LV_ALIGN_CENTER, 0, 30);
     }
-    selected = 2;
+    selected = row_count - 1;                   /* Sleep, or else Reboot (the gentler one) */
     show_selection();
     lv_obj_t *hint = nz_hints(box, hints, 2);
     lv_obj_set_width(hint, LV_PCT(100));
@@ -465,7 +470,7 @@ int nzui_key(int key)
     switch (kind) {
     case POWER_MENU:
         if (key == NZ_KEY_LEFT && selected > 0) { selected--; show_selection(); }
-        else if (key == NZ_KEY_RIGHT && selected < 2) { selected++; show_selection(); }
+        else if (key == NZ_KEY_RIGHT && selected < row_count - 1) { selected++; show_selection(); }   /* (2 or 3 tiles) */
         else if (key == NZ_KEY_A) finish_menu(selected);
         else if (key == NZ_KEY_B) finish_menu(-1);
         return 1;

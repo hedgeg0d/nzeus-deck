@@ -1306,6 +1306,11 @@ int main(int argc, char **argv)
     retro_load_game(NULL);
     frames(5);
     {
+        nz_power_menu(); frames(2);
+        check(nzui_active() && nzui_selected() == 1, "Power: Sleep is hidden by default (Shutdown, Reboot; Reboot selected)");
+        tap(5); check(nzui_selected() == 1, "Power: RIGHT stays on Reboot (no Sleep tile)");
+        tap(14); frames(2);
+        settings_set("power_sleep", "on");                /* (the checks below: with Sleep offered) */
         fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
         check(!nzui_active(), "Power: a single press does not open the menu");
         fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
@@ -1338,6 +1343,7 @@ int main(int argc, char **argv)
         nz_power_menu(); tap(13);
         check(!nzui_active(), "Power: A cancels when B is the accept button");
         settings_set("accept_button", "a");
+        settings_set("power_sleep", "off");
         if (getenv("NZ_POWER_MENU_ONLY")) {
             void retro_deinit(void);
             retro_deinit();
@@ -2289,13 +2295,17 @@ int main(int argc, char **argv)
         ui_toast_hide(); frames(3);                   /* (drawn, without an earlier test's toast) */
         save("core_home_retro_tile");
 
-        /* ---- the icon packs (iconpack.h): Glossy by default, Flat, Classic ---- */
+        /* ---- the icon packs (iconpack.h): Flat by default, Glossy, Classic ---- */
         {
+            check(iconpack_current() == ICONPACK_FLAT && home_tile_icon_src(0) == iconpack_get("terminal", 72) &&
+                  iconpack_get("terminal", 72), "Icon packs: a new Deck starts with the Flat pack (Home drawn with it)");
+            iconpack_set(ICONPACK_GLOSSY);
+            ui_open_app(APP_SETTINGS); frames(3); tap(14); frames(3);    /* (Home shows again) */
             const lv_img_dsc_t *g = iconpack_get("terminal", 72);
             check(iconpack_current() == ICONPACK_GLOSSY && g && g->header.w == 72 && g->header.h == 72 &&
                   g->header.cf == LV_IMG_CF_TRUE_COLOR_ALPHA && g->data_size == 72 * 72 * 3 &&
                   iconpack_get("terminal", 72) == g,
-                  "Icon packs: Glossy by default; a picture is read once (72 x 72, colour + see-through) and kept");
+                  "Icon packs: Glossy; a picture is read once (72 x 72, colour + see-through) and kept");
             check(home_tile_icon_src(0) == g && home_tile_icon_src(10) == iconpack_get("retro-games", 72),
                   "Icon packs: Home's tiles show the pack's pictures (Terminal, Retro Games)");
             check(!iconpack_get("no-such-picture", 72) && !iconpack_get("../settings", 72) && !iconpack_get("Terminal", 72) &&
@@ -2346,6 +2356,8 @@ int main(int argc, char **argv)
             ui_toast_hide(); frames(3);
             check(home_tile_icon_src(0) == iconpack_get("terminal", 72), "Icon packs: (test set-up) Glossy again");
             save("core_home_icons_glossy");
+            iconpack_set(ICONPACK_FLAT);                       /* (the default again for the tests after this) */
+            ui_open_app(APP_SETTINGS); frames(3); tap(14); frames(3);
         }
         home_key(NZ_KEY_Y); frames(3);
         check(nzui_active() && !apps_focused(), "Home: Y opens the Tools list");
@@ -3480,22 +3492,22 @@ int main(int argc, char **argv)
                 save("core_appstore_7_nzeus_apps");
                 tap(5); tap(13); frames(2);                   /* RIGHT, A: the Games app's page */
                 check(app_appstore_state() == S_DETAILS &&
-                      strstr(app_appstore_text(), "From a community developer: hedge. Not part of Debian or NZEUS Deck.") &&
-                      strstr(app_appstore_text(), "License: GPL-3.0") &&
-                      strstr(app_appstore_text(), "Tested on the console: version 0.1") &&
-                      strstr(app_appstore_text(), "Games: /tmp/fake_sd/nzeus/games/roms/") &&
-                      strstr(app_appstore_text(), "BIOS (optional): /tmp/fake_sd/nzeus/games/bios") &&
-                      strstr(app_appstore_text(), "Saves: /tmp/fake_nzgames/saves/"),
-                      "NZEUS apps: its page names the developer, license and game paths");
+                      strstr(app_appstore_text(), "By hedge, a community developer (not part of Debian or NZEUS Deck)") &&
+                      strstr(app_appstore_text(), "License GPL-3.0") &&
+                      strstr(app_appstore_text(), "Version 0.1 (tested on the console)") &&
+                      strstr(app_appstore_text(), "Your games go in:  /tmp/fake_sd/nzeus/games/roms/<system>") &&
+                      strstr(app_appstore_text(), "BIOS files (if needed):  /tmp/fake_sd/nzeus/games/bios") &&
+                      !strstr(app_appstore_text(), "Saves:"),
+                      "NZEUS apps: its page names the developer, license and where games go, in short labelled lines");
                 save("core_appstore_8_nzeus_app_details");
                 /* its parts on its page: the app first, then the parts the list has (not nzeus-missing),
                  * each with its state; the D-pad picks the row the buttons act on */
                 { const char *app_appstore_part_row(int i); const char *app_appstore_target(void);
-                  check(strstr(app_appstore_text(), "Parts: 0 of 1 installed.") &&
-                        strstr(app_appstore_part_row(0), "nzeus-games") && strstr(app_appstore_part_row(0), "not installed") &&
-                        strstr(app_appstore_part_row(1), "nzeus-thing") && strstr(app_appstore_part_row(1), "not installed") &&
+                  check(strstr(app_appstore_text(), "Emulators: 0 of 1 installed") &&
+                        strstr(app_appstore_part_row(0), "The Games app") && strstr(app_appstore_part_row(0), "not installed") &&
+                        strstr(app_appstore_part_row(1), "A test emulator for the console") && strstr(app_appstore_part_row(1), "not installed") &&
                         !app_appstore_part_row(2)[0] && !strcmp(app_appstore_target(), "nzeus-games"),
-                        "NZEUS apps: a page with parts lists the app and its parts, each installed or not");
+                        "NZEUS apps: a page with parts lists the app (by its short name), then its emulators, each installed or not");
                   save("core_appstore_8b_nzeus_parts");
                   tap(3); frames(2);                          /* DOWN: nzeus-thing */
                   check(!strcmp(app_appstore_target(), "nzeus-thing") && !strcmp(app_appstore_title(), "nzeus-games") &&
@@ -3519,7 +3531,7 @@ int main(int argc, char **argv)
                 WAIT_FOR(app_appstore_state() != S_INSTALLING);
                 WAIT_FOR(file_contains("/tmp/fake_apps/calls", "install nzeus-games")); frames(10);
                 file_put(home, "nzeus-games\n");
-                check(app_appstore_state() == S_DONE && strstr(app_appstore_text(), "Its tile is on the Home screen's extra pages") &&
+                check(app_appstore_state() == S_DONE && strstr(app_appstore_text(), "Its tile is on the Home screen") &&
                       nzapps_games_app(NULL) == 1,
                       "NZEUS apps: the Games app installs through the helper; its tile and Settings page come with it");
                 hw_fullscreen_run = fake_fullscreen;
@@ -3657,6 +3669,50 @@ int main(int argc, char **argv)
                       access("/tmp/fake_sd/nzeus/games/roms/psx/Game One.cue", F_OK) == 0,
                       "NZEUS apps: the Games app removed -> no Emulators page in Settings; the user's games are still there");
                 tap(14); frames(3);
+
+                /* "Install all": an installed app with two emulators missing gets an
+                 * "Install all" row (chosen first); one question, then both install one
+                 * after the other; the page then says 2 of 2 */
+                {
+                    const char *app_appstore_part_row(int i); const char *app_appstore_target(void);
+                    const char *nz2 = "/tmp/fake_nzeus_apps2.tsv";
+                    char rows2[1600];
+                    snprintf(rows2, sizeof rows2, "#nzeus-apps 1\n"
+                             "nzeus-hub2\tgames\t1.0\t40\thttps://github.com/dev/g/releases/download/v1/nzeus-hub2-1.tar.gz\t%s\thedge\tGPL-3.0\tHub Two: a test games app\tnzeus-p1 nzeus-p2\n"
+                             "nzeus-p1\tgames\t1.0\t300\thttps://github.com/dev/g/releases/download/v1/nzeus-p1-1.tar.gz\t%s\thedge\tGPL-2.0\tFirst test emulator\n"
+                             "nzeus-p2\tgames\t1.0\t700\thttps://github.com/dev/g/releases/download/v1/nzeus-p2-1.tar.gz\t%s\thedge\tGPL-2.0\tSecond test emulator\n",
+                             sha, sha, sha);
+                    file_put(nz2, rows2);
+                    setenv("NZ_APPSTORE_NZAPPS", nz2, 1);
+                    file_put(inst, "nzeus-hub2\n");
+                    if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                    app_appstore_open_program("nzeus-hub2"); frames(3);
+                    WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(10);
+                    check(app_appstore_state() == S_DETAILS && strstr(app_appstore_text(), "Emulators: 0 of 2 installed") &&
+                          strstr(app_appstore_part_row(0), "Hub Two") && strstr(app_appstore_part_row(0), "installed") &&
+                          strstr(app_appstore_part_row(1), "Install all") && strstr(app_appstore_part_row(2), "First test emulator") &&
+                          strstr(app_appstore_part_row(3), "Second test emulator") && popup_label(apps_focused()->root, "Install all", 8),
+                          "Install all: the app's row, then \"Install all\" (chosen first), then each emulator");
+                    save("core_appstore_install_all");
+                    /* A: Install all (once the store's own "what is installed" check is back) */
+                    for (int k = 0; k < 40 && !nzui_active(); k++) { ui_toast_hide(); tap(13); frames(5); }
+                    check(nzui_active() && popup_label(lv_layer_top(), "Install all 2 emulators?", 8),
+                          "Install all: one question for all of them");
+                    tap(13); frames(2);                       /* yes */
+                    WAIT_FOR(file_contains("/tmp/fake_apps/calls", "install nzeus-p2"));
+                    WAIT_FOR(app_appstore_state() == S_DONE); frames(5);
+                    check(file_contains("/tmp/fake_apps/calls", "install nzeus-p1") && file_contains("/tmp/fake_apps/calls", "install nzeus-p2") &&
+                          !strcmp(app_appstore_title(), "Installed: 2 emulators") && strstr(app_appstore_text(), "open Hub Two"),
+                          "Install all: both install one after the other, then A opens the app");
+                    tap(14); frames(10);                      /* B: back to the page */
+                    WAIT_FOR(strstr(app_appstore_text(), "Emulators: 2 of 2 installed")); frames(2);
+                    check(app_appstore_state() == S_DETAILS && strstr(app_appstore_text(), "Emulators: 2 of 2 installed") &&
+                          !strstr(app_appstore_part_row(1), "Install all"),
+                          "Install all: the page then says 2 of 2, and \"Install all\" is gone");
+                    tap(14); frames(5); tap(14); frames(3);   /* B, B: the store closes */
+                    setenv("NZ_APPSTORE_NZAPPS", nzl, 1);
+                    file_put(inst, "");
+                }
                 unsetenv("NZ_APPSTORE_NZAPPS");
                 unsetenv("NZ_GAMES_HOME");
                 unsetenv("NZ_SD_GAMES");
@@ -5403,8 +5459,20 @@ int main(int argc, char **argv)
         char wall_before[16];
         snprintf(wall_before, sizeof wall_before, "%s", settings_get("desk_wall", "glow"));
         theme_set(TH_RETRO_BLUE); frames(3);
-        check(TH_COUNT == 6 && theme()->retro && !strcmp(theme()->name, "Retro Blue") && !strcmp(settings_get("theme", ""), "retro_blue"),
-              "Retro Blue: theme 6 exists, is chosen and saved");
+        check(TH_COUNT == 6 && theme()->retro && !strcmp(theme()->name, "Retro Blue") && !strcmp(settings_get("desk_theme", ""), "retro_blue"),
+              "Retro Blue: theme 6 exists, is chosen and saved (as the desktop's theme: desk_theme)");
+        {   /* each mode keeps its own theme: Home has its own, the desktop Retro Blue */
+            const char *home_theme = settings_get("theme", "original");
+            char keep[24];
+            snprintf(keep, sizeof keep, "%s", home_theme);
+            settings_set("theme", "midnight");
+            ui_set_mode(UI_HANDHELD); frames(3);
+            int home_is_midnight = theme_index() == TH_MIDNIGHT;
+            ui_set_mode(UI_DESKTOP); frames(3);
+            check(home_is_midnight && theme_index() == TH_RETRO_BLUE && !strcmp(settings_get("desk_theme", ""), "retro_blue"),
+                  "Themes: Home and the desktop each keep their own (Midnight on Home, Retro Blue on the desktop)");
+            settings_set("theme", keep);
+        }
         check(!strcmp(desktop_wallpaper_shown(), "hills") && desktop_wallpaper_has_image(),
               "Retro Blue (no wallpaper.jpg): the desktop gets the Hills wallpaper");
         uint16_t sky = frame[20 * NZ_W + 600], hill = frame[420 * NZ_W + 630], bar = frame[470 * NZ_W + 320], go = frame[452 * NZ_W + 8];

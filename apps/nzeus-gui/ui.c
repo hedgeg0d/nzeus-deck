@@ -104,6 +104,7 @@ void ui_set_mode(int m)
     if (m == mode) return;
     mode = m;
     desktop_close_menus();
+    theme_use_mode(mode == UI_DESKTOP);            /* (each mode has its own theme) */
     if (mode == UI_DESKTOP) {
         lv_scr_load(desk_scr);
         lv_obj_clear_flag(cursor, LV_OBJ_FLAG_HIDDEN);

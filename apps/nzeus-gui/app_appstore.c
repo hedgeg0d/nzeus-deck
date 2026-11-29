@@ -68,6 +68,8 @@ enum { STEP_NONE, STEP_LISTS, STEP_DOWNLOAD, STEP_INSTALL };
 /* install / remove / repair: keeps running when the app is closed */
 static BgJob job;
 
+#define PARTS_MAX 16
+
 static struct {
     int state;
     int on_progs;                        /* 1 = the programs list has the D-pad, 0 = the categories */
@@ -89,9 +91,14 @@ static struct {
     lv_timer_t *timer;
     lv_obj_t *head_bar, *head, *page_lbl, *panes, *msg, *title, *body, *bar, *spinner, *hint_bar, *hint;
     NzList *left, *right, *parts;        /* parts: on a details page, the program and its parts */
+    int parts_for;                       /* the program the parts rows were made for (-1 = none yet) */
+    int all_row;                         /* the "Install all" row (-1 = none), part_row0: the first part's row */
+    int part_row0;
+    int queue[PARTS_MAX], queue_total, queue_done;   /* "Install all": the parts, how many, how many done */
 } S;
 
 static void show(void);
+static int all_row_chosen(void);
 
 /* ---------------------------------------------------------------- small helpers */
 
@@ -273,6 +280,7 @@ static void finish_job(void)
     else if (!done || S.error[0]) {
         if (!S.error[0]) set_error("It stopped without an answer. Details are in nzeus/appstore/last.log.");
         S.state = ST_ERROR;
+        S.queue_total = S.queue_done = 0;            /* ("Install all" stops at the first one that fails) */
     } else if (S.kind == JOB_INSTALL) {
         /* (the helper has added its tile to home.txt already; read it again first,
          *  then add it here too, in case an older helper didn't. Not for an NZEUS
@@ -282,6 +290,12 @@ static void finish_job(void)
         as_home_load();
         if (done_e && !done_e->nzapp) as_home_add(S.name);   /* its tile on the Home pages */
         home_refresh();
+        if (S.queue_total > 1 && S.queue_done + 1 < S.queue_total) {   /* "Install all": the next one */
+            remove(JOB_INFO);
+            S.queue_done++;
+            start_job(JOB_INSTALL, as_get(S.queue[S.queue_done])->name);
+            return;
+        }
         S.state = ST_DONE;
     } else if (S.kind == JOB_REMOVE) {
         as_home_load();
@@ -416,7 +430,6 @@ static int selected_program(void)
 
 /* the NZEUS apps that go with E (its parts: the Games app's emulators), as
  * catalog numbers; names the list doesn't have are left out. Returns how many */
-#define PARTS_MAX 16
 static int parts_of(const AsEntry *e, int *out)
 {
     char names[300], *save = NULL;
@@ -444,6 +457,7 @@ static void set_hint(void)
     static const char *const h_back[] = { "B", "Back" };
     static const char *const h_old[] = { "Y", "Remove", "B", "Back" };
     static const char *const h_update[] = { "A", "Update", "Y", "Remove", "B", "Back" };
+    static const char *const h_all[] = { "A", "Install all", "B", "Back" };
     const char *const *h = h_back;
     int n = 1;
     const AsEntry *e = as_get(S.prog);
@@ -452,7 +466,8 @@ static void set_hint(void)
         if (S.on_progs) { h = h_progs; n = 5; } else { h = h_cats; n = 4; }
         break;
     case ST_DETAILS:                                 /* (for the row chosen: the program or one of its parts) */
-        if (!e || !e->installed) { h = h_get; n = 2; }
+        if (all_row_chosen()) { h = h_all; n = 2; }
+        else if (!e || !e->installed) { h = h_get; n = 2; }
         else if (e->old) { h = h_old; n = 2; }
         else if (e->newer) { h = h_update; n = 3; }
         else if (e->is_lib) { h = h_lib; n = 3; }
@@ -472,22 +487,76 @@ static void set_hint(void)
     lv_obj_center(S.hint);
 }
 
-/* A page with parts: its program first, then the parts, each saying whether
- * it is installed. The chosen row is what the buttons act on (S.prog). */
+/* an app's short name for people: its summary up to ":" ("Retro Games: your own
+ * console games ..." -> "Retro Games"), else its name */
+static void app_label(const AsEntry *e, char *out, size_t n)
+{
+    const char *c = e && e->summary ? strchr(e->summary, ':') : NULL;
+    if (c && c > e->summary && c - e->summary < 40) snprintf(out, n, "%.*s", (int)(c - e->summary), e->summary);
+    else snprintf(out, n, "%s", e ? e->name : "");
+}
+
+/* the parts of pg not installed yet (into out); returns how many, their size in *kb */
+static int missing_parts(const AsEntry *pg, int *out, long *kb)
+{
+    int parts[PARTS_MAX], n = parts_of(pg, parts), m = 0;
+    if (kb) *kb = 0;
+    for (int i = 0; i < n; i++)
+        if (!as_get(parts[i])->installed) { out[m++] = parts[i]; if (kb) *kb += as_get(parts[i])->size_kb; }
+    return m;
+}
+
+/* the word for a page's parts: "emulators" for games, else "parts" */
+static const char *parts_word(const AsEntry *pg) { return pg && pg->category == AS_CAT_GAMES ? "emulators" : "parts"; }
+
+static int all_row_chosen(void)
+{
+    return S.state == ST_DETAILS && S.all_row >= 0 && !lv_obj_has_flag(nzlist_obj(S.parts), LV_OBJ_FLAG_HIDDEN) &&
+           nzlist_selected(S.parts) == S.all_row;
+}
+
+/* A page with parts: the app itself first, then (once the app is in, with two or
+ * more parts still missing) "Install all", then the parts, each saying whether it
+ * is installed. The chosen row is what the buttons act on (S.prog; "Install all":
+ * the app's own page stays S.prog). A page opened anew starts on the useful row:
+ * the app until it is installed, then "Install all" (or the one missing part). */
 static void show_parts(const AsEntry *pg)
 {
     int parts[PARTS_MAX], n = parts_of(pg, parts), sel = nzlist_selected(S.parts);
+    int miss[PARTS_MAX];
+    long kb = 0;
     lv_obj_t *o = nzlist_obj(S.parts);
-    if (!n) { lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); S.prog = S.detail >= 0 ? S.detail : S.prog; return; }
-    if (sel < 0 || sel > n) sel = 0;
+    S.all_row = -1;
+    if (!n) { lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); S.prog = S.detail >= 0 ? S.detail : S.prog; S.parts_for = -1; return; }
+    int m = missing_parts(pg, miss, &kb);
+    int fresh = S.parts_for != as_find(pg->name);
+    char label[64], sub[80], size[24];
     nzlist_clear(S.parts);
-    for (int i = 0; i <= n; i++) {
-        const AsEntry *p = i ? as_get(parts[i - 1]) : pg;
-        nzlist_add(S.parts, -1, p->name, i ? p->summary : "This app",
+    app_label(pg, label, sizeof label);
+    nzlist_add(S.parts, -1, label, "The app itself",
+               pg->installed ? (pg->newer ? "update" : "installed") : "not installed");
+    if (pg->installed && m >= 2) {
+        size_text(kb, size, sizeof size);
+        snprintf(sub, sizeof sub, "The %d %s not installed yet, %s", m, parts_word(pg), size);
+        S.all_row = nzlist_add(S.parts, -1, "Install all", sub, "");
+    }
+    S.part_row0 = nzlist_count(S.parts);
+    for (int i = 0; i < n; i++) {
+        const AsEntry *p = as_get(parts[i]);
+        nzlist_add(S.parts, -1, p->summary && p->summary[0] ? p->summary : p->name, p->name,
                    p->installed ? (p->newer ? "update" : "installed") : "not installed");
     }
+    int rows = nzlist_count(S.parts);
+    if (fresh) {
+        sel = 0;
+        if (pg->installed && S.all_row >= 0) sel = S.all_row;
+        else if (pg->installed && m == 1)
+            for (int i = 0; i < n; i++) if (parts[i] == miss[0]) sel = S.part_row0 + i;
+    }
+    if (sel < 0 || sel >= rows) sel = 0;
     nzlist_select(S.parts, sel);
-    S.prog = sel ? parts[sel - 1] : as_find(pg->name);
+    S.parts_for = as_find(pg->name);
+    S.prog = sel >= S.part_row0 ? parts[sel - S.part_row0] : as_find(pg->name);
     lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -502,25 +571,24 @@ static void details_text(const AsEntry *e, char *s, size_t n)
     }
     size_text(e->size_kb, size, sizeof size);
     if (e->nzapp) {                                  /* not from Debian: say whose it is, and its license */
-        int k = snprintf(s, n, "%s\n\nFrom a community developer: %s. Not part of Debian or NZEUS Deck.\n"
-                               "License: %s (the full text is installed with it).\n"
-                               "Tested on the console: version %s.     Size %s",
+        int k = snprintf(s, n, "%s\n\nBy %s, a community developer (not part of Debian or NZEUS Deck)\n"
+                               "License %s   Version %s (tested on the console)   %s",
                          e->summary, e->author, e->license, e->version, size);
         if (k < 0 || (size_t)k >= n) return;
         if (e->category == AS_CAT_GAMES) {
             NzAppInfo ai;
             if (e->installed && nzapps_read(e->name, &ai) == 0 && ai.system[0])
-                k += snprintf(s + k, n - k, "\n\nGames: %s/%s\nBIOS (optional): %s\nSaves: %s/%s",
-                              nzapps_roms_dir(), ai.system, nzapps_bios_dir(), nzapps_saves_dir(), ai.system);
+                k += snprintf(s + k, n - k, "\n\nYour games go in:  %s/%s\nBIOS files (if needed):  %s",
+                              nzapps_roms_dir(), ai.system, nzapps_bios_dir());
             else
-                k += snprintf(s + k, n - k, "\n\nGames: %s/ (see the app's instructions for folders)\n"
-                              "BIOS (optional): %s\nSaves: %s/",
-                              nzapps_roms_dir(), nzapps_bios_dir(), nzapps_saves_dir());
+                k += snprintf(s + k, n - k, "\n\nYour games go in:  %s/<system>\nBIOS files (if needed):  %s",
+                              nzapps_roms_dir(), nzapps_bios_dir());
         }
         if (k < 0 || (size_t)k >= n) return;
         int parts[PARTS_MAX], np = parts_of(e, parts), have = 0;
         for (int i = 0; i < np; i++) have += as_get(parts[i])->installed;
-        if (np) k += snprintf(s + k, n - k, "\n\nParts: %d of %d installed. Choose one below to add it.", have, np);
+        if (np) k += snprintf(s + k, n - k, "\n\n%s: %d of %d installed",
+                              e->category == AS_CAT_GAMES ? "Emulators" : "Parts", have, np);
         if (k < 0 || (size_t)k >= n) return;
         if (e->installed && e->newer)
             snprintf(s + k, n - k, "\n\nA newer version was tested. Press {accept} to update.");
@@ -590,7 +658,9 @@ static void show(void)
             lv_label_set_text(S.body, "Another install or removal is running. Please wait until it is done.");
             break;
         }
-        lv_label_set_text_fmt(S.title, "Installing %s...", S.name);
+        if (S.queue_total > 1)
+            lv_label_set_text_fmt(S.title, "Installing %d of %d: %s...", S.queue_done + 1, S.queue_total, S.name);
+        else lv_label_set_text_fmt(S.title, "Installing %s...", S.name);
         progress_text(p, sizeof p);
         snprintf(s, sizeof s, "%s\n\nKeep the charger in. Closing the App Store doesn't stop it.", p);
         lv_label_set_text(S.body, s);
@@ -607,13 +677,26 @@ static void show(void)
         if (S.kind == JOB_REMOVE) {
             lv_label_set_text_fmt(S.title, "Removed: %s", S.name);
             lv_label_set_text(S.body, "Its Home screen tile is gone too.");
+        } else if (S.queue_total > 1 && as_get(S.detail)) {
+            char label[64];
+            app_label(as_get(S.detail), label, sizeof label);
+            lv_label_set_text_fmt(S.title, "Installed: %d %s", S.queue_total, parts_word(as_get(S.detail)));
+            nz_button_text_fmt(S.body, "Press {accept} to open %s.", label);
         } else {
             lv_label_set_text_fmt(S.title, "Installed: %s", S.name);
             NzAppInfo ai;
+            const AsEntry *parent = as_get(S.detail);
+            char label[64];
+            app_label(parent, label, sizeof label);
             if (e && e->is_lib) nz_button_text_fmt(S.body, "Use it in Python:  import %s\n\nPress {accept} to open Python.", e->command);
             else if (e && e->nzapp && nzapps_read(e->name, &ai) == 0 && !strcmp(ai.type, "hub"))
-                nz_button_text(S.body, "Press {accept} to open it. Its tile is on the Home screen's extra pages, "
+                nz_button_text(S.body, "Next: press {back} and add its emulators on its page (Install all).\n\n"
+                                          "Press {accept} to open it. Its tile is on the Home screen, "
                                           "and Settings has an Emulators page.");
+            else if (e && e->nzapp && parent && parent != e && parent->installed && nzapps_read(e->name, &ai) == 0)
+                nz_button_text_fmt(S.body, "%s%s%s%sPress {accept} to open %s.",
+                                   ai.system[0] ? "Your games for it go in nzeus/games/roms/" : "", ai.system,
+                                   ai.system[0] ? " on the SD card." : "", ai.system[0] ? "\n\n" : "", label);
             else if (e && e->nzapp && nzapps_read(e->name, &ai) == 0 && ai.system[0])
                 nz_button_text_fmt(S.body, "Copy your own games to the SD card, folder nzeus/games/roms/%s "
                                            "(USB or the Files app).\n\nPress {accept} to open it.", ai.system);
@@ -654,6 +737,7 @@ static void show(void)
 static void to_list(void)
 {
     int parts[PARTS_MAX];
+    S.queue_total = S.queue_done = 0;
     if (S.broken && !job_running()) S.state = ST_BROKEN;   /* repair first */
     else if (S.detail >= 0 && parts_of(as_get(S.detail), parts)) S.state = ST_DETAILS;
     else { S.state = ST_LIST; S.detail = -1; }
@@ -807,6 +891,30 @@ static void ask_install(void)
     else start_check(JOB_INSTALL);
 }
 
+/* "Install all": every part of the page's app that is not installed, one after the other */
+static void install_all_answer(int yes, void *ctx)
+{
+    if (!yes || !S.timer || S.state != ST_DETAILS || S.detail != (int)(intptr_t)ctx) return;
+    S.queue_total = missing_parts(as_get(S.detail), S.queue, NULL);
+    S.queue_done = 0;
+    if (S.queue_total > 0) start_job(JOB_INSTALL, as_get(S.queue[0])->name);
+}
+
+static void ask_install_all(void)
+{
+    static char q[300];
+    int miss[PARTS_MAX];
+    long kb = 0;
+    const AsEntry *pg = as_get(S.detail);
+    int m = pg ? missing_parts(pg, miss, &kb) : 0;
+    char size[24];
+    if (!m || !status_known()) return;
+    size_text(kb, size, sizeof size);
+    snprintf(q, sizeof q, "Install all %d %s?\nFrom a community developer (%s). About %s. Keep the charger in.",
+             m, parts_word(pg), pg->author, size);
+    nz_confirm(q, install_all_answer, (void *)(intptr_t)S.detail);
+}
+
 static void remove_answer(int yes, void *ctx)
 {
     const AsEntry *e = as_get(S.prog);
@@ -921,6 +1029,8 @@ static void create(NzApp *a, lv_obj_t *root)
     memset(&S, 0, sizeof S);
     S.prog = -1;
     S.detail = -1;
+    S.parts_for = -1;
+    S.all_row = -1;
     S.cat = -1;
     th_add(root, TS_SCREEN);
     lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
@@ -1045,7 +1155,8 @@ static int key(NzApp *a, int k)
         return key_list(k);
     case ST_DETAILS:
         if (!e) { S.state = ST_LIST; show(); return 1; }
-        if (k == NZ_KEY_A) { if (e->installed && !e->newer) open_program(e); else ask_install(); }
+        if (k == NZ_KEY_A && all_row_chosen()) ask_install_all();
+        else if (k == NZ_KEY_A) { if (e->installed && !e->newer) open_program(e); else ask_install(); }
         else if (k == NZ_KEY_Y) ask_remove();
         else if (k == NZ_KEY_X && e->installed && !e->is_lib && !e->old) {   /* Hide from Home / Show on Home */
             if (as_home_has(e->name)) as_home_remove(e->name); else as_home_add(e->name);
@@ -1069,7 +1180,12 @@ static int key(NzApp *a, int k)
                                                "Installing - please wait until it is done");
         return 1;
     case ST_DONE:
-        if (k == NZ_KEY_A && S.kind == JOB_INSTALL && e) open_program(e);
+        if (k == NZ_KEY_A && S.kind == JOB_INSTALL && e) {
+            /* a part of an app (an emulator): A opens the app it belongs to */
+            const AsEntry *parent = as_get(S.detail);
+            if (parent && parent != e && parent->installed && parent->nzapp) open_program(parent);
+            else open_program(e);
+        }
         else if (k == NZ_KEY_A || k == NZ_KEY_B) to_list();
         return 1;
     case ST_ERROR:
