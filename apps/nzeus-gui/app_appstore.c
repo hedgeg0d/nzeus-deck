@@ -274,9 +274,12 @@ static void finish_job(void)
         S.state = ST_ERROR;
     } else if (S.kind == JOB_INSTALL) {
         /* (the helper has added its tile to home.txt already; read it again first,
-         *  then add it here too, in case an older helper didn't) */
+         *  then add it here too, in case an older helper didn't. Not for an NZEUS
+         *  app: the helper gives a tile only to the Games app and other apps,
+         *  never to a player or a core, which the Games app opens) */
+        const AsEntry *done_e = as_get(as_find(S.name));
         as_home_load();
-        as_home_add(S.name);                         /* its tile on the Home pages */
+        if (done_e && !done_e->nzapp) as_home_add(S.name);   /* its tile on the Home pages */
         home_refresh();
         S.state = ST_DONE;
     } else if (S.kind == JOB_REMOVE) {
