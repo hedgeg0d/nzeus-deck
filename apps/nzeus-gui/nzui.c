@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "lvgl.h"
+#include "iconpack.h"
 #include "nzui.h"
 #include "apps.h"
 #include "home.h"
@@ -300,6 +301,28 @@ void nz_menu(const char *title, const char *const items[], int count, nz_menu_cb
     }
     selected = 0;
     show_selection();
+}
+
+void nz_menu_pics(const char *title, const char *const items[], const char *const keys[], int count,
+                  nz_menu_cb cb, void *ctx)
+{
+    nz_menu(title, items, count, cb, ctx);
+    if (iconpack_current() == ICONPACK_CLASSIC) return;
+    for (int i = 0; i < row_count; i++) {
+        lv_obj_t *label = lv_obj_get_child(rows[i], 0);
+        const lv_img_dsc_t *pic = keys && keys[i] ? iconpack_get(keys[i], 24) : NULL;
+        if (pic) {
+            lv_obj_t *img = lv_img_create(rows[i]);
+            lv_img_set_src(img, pic);
+            lv_obj_align(img, LV_ALIGN_LEFT_MID, 6, 0);
+        }
+        lv_obj_align(label, LV_ALIGN_LEFT_MID, 6 + 24 + 10, 0);   /* (every row: the names stay in line) */
+    }
+}
+
+int nz_menu_row_has_pic(int i)
+{
+    return kind == MENU && i >= 0 && i < row_count && lv_obj_get_child_cnt(rows[i]) > 1;
 }
 
 /* ---------- power menu ---------- */

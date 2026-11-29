@@ -50,7 +50,8 @@ int  home_page(void);                            /* the page shown, 1 = the firs
 int  home_page_count(void);                      /* how many pages there are (tests) */
 const char *home_category_key(int category);    /* an App Store category's picture ("cat-games"), iconpack.h */
 const char *home_app_pack_key(int app);          /* the app's picture in the icon packs (iconpack.h), NULL = none */
-const void *home_tile_icon_src(int i);           /* tile i's icon picture (tests) */
+const void *home_tile_icon_src(int i);
+int home_tile_badge(int i);                      /* 1 = tile i shows "not installed yet" (tests) */           /* tile i's icon picture (tests) */
 const char *home_tile_name(int i);               /* tile i's name on the page shown, NULL = none (tests) */
 void home_dots(int *count, int *lit);            /* the page dots: how many, which one is lit (tests) */
 

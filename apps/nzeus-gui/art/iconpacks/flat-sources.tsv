@@ -5,7 +5,7 @@ editor	papirus-svg/accessories-text-editor.svg
 python	papirus-svg/python.svg
 car	flat-own/car.svg
 web	papirus-svg/internet-web-browser.svg
-electronics	papirus-svg/applications-electronics.svg
+electronics	flat-own/electronics.svg
 arduino	papirus-svg/arduino.svg
 claude	flat-own/claude.svg
 media	papirus-svg/multimedia-video-player.svg
@@ -33,12 +33,12 @@ cat-tools	papirus-svg/applications-utilities.svg
 cat-internet	papirus-svg/applications-internet.svg
 cat-programming	papirus-svg/applications-development.svg
 cat-python	papirus-svg/python.svg
-cat-electronics	papirus-svg/applications-electronics.svg
+cat-electronics	flat-own/electronics.svg
 cat-science	papirus-svg/applications-science.svg
 cat-sound	papirus-svg/applications-multimedia.svg
 prog-2048	papirus-svg/gnome-2048.svg
 prog-bastet	papirus-svg/quadrapassel.svg
-prog-ninvaders	papirus-svg/kspaceduel.svg
+prog-ninvaders	flat-own/prog-ninvaders.svg
 prog-nsnake	papirus-svg/gnome-nibbles.svg
 prog-moon-buggy	flat-own/prog-moon-buggy.svg
 prog-greed	flat-own/prog-greed.svg
@@ -47,3 +47,8 @@ prog-mc	papirus-svg/mc.svg
 prog-tmux	flat-own/prog-tmux.svg
 prog-cmatrix	flat-own/prog-cmatrix.svg
 prog-serial	papirus-svg/cutecom.svg
+whatsapp	flat-own/whatsapp.svg
+probe	flat-own/probe.svg
+devtools	flat-own/devtools.svg
+health	flat-own/health.svg
+update	flat-own/update.svg

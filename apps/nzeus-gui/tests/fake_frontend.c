@@ -2309,7 +2309,9 @@ int main(int argc, char **argv)
                                    "claude", "media", "settings", "appstore", "retro-games", "cat-installed", "cat-tested",
                                    "cat-nzeus", "cat-games", "cat-tools", "cat-internet", "cat-programming", "cat-python",
                                    "cat-electronics", "cat-science", "cat-sound", "prog-2048", "prog-bastet", "prog-ninvaders",
-                                   "prog-nsnake", "prog-moon-buggy", "prog-greed", "prog-btop", "prog-mc", "prog-tmux", "prog-cmatrix" };
+                                   "prog-nsnake", "prog-moon-buggy", "prog-greed", "prog-btop", "prog-mc", "prog-tmux", "prog-cmatrix",
+                                   "taskmanager", "calculator", "notes", "clock", "images", "whatsapp", "probe", "devtools",
+                                   "health", "bluetooth", "update", "screenshot" };
             for (int pk = ICONPACK_FLAT; pk >= ICONPACK_GLOSSY; pk--) {
                 iconpack_set(pk);
                 for (unsigned k = 0; k < sizeof keys / sizeof *keys; k++)
@@ -2347,6 +2349,8 @@ int main(int argc, char **argv)
         }
         home_key(NZ_KEY_Y); frames(3);
         check(nzui_active() && !apps_focused(), "Home: Y opens the Tools list");
+        check(nz_menu_row_has_pic(0) && nz_menu_row_has_pic(1) && nz_menu_row_has_pic(12),
+              "Tools list: its rows have the icon pack's pictures (Task Manager, Calculator, Screenshot)");
         save("core_home_tools_menu");
         tap(14); frames(3);
         home_key(NZ_KEY_START); frames(3);
@@ -3435,6 +3439,8 @@ int main(int argc, char **argv)
                 home_key(NZ_KEY_DOWN); home_key(NZ_KEY_DOWN); home_key(NZ_KEY_RIGHT); home_key(NZ_KEY_RIGHT);
                 check(home_selected() == 10 && !strcmp(home_tile_name(10), "Retro Games"),
                       "Retro Games: its tile is on page 1, where the Tools tile was");
+                check(home_tile_badge(10) && !home_tile_badge(9) && !home_tile_badge(11),
+                      "Retro Games: not installed -> a download sign on its tile (and on no other tile)");
                 home_key(NZ_KEY_A); frames(3);
                 WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(5);
                 check(apps_focused() && apps_focused()->id == APP_APPSTORE && app_appstore_state() == S_LIST,
@@ -3612,6 +3618,7 @@ int main(int argc, char **argv)
                 int games_sel = home_selected();                          /* (put back afterwards) */
                 for (int k = 0; k < 3; k++) { home_key(NZ_KEY_UP); home_key(NZ_KEY_LEFT); }
                 home_key(NZ_KEY_DOWN); home_key(NZ_KEY_DOWN); home_key(NZ_KEY_RIGHT); home_key(NZ_KEY_RIGHT);
+                check(!home_tile_badge(10), "Retro Games: installed -> no download sign any more");
                 home_key(NZ_KEY_A); frames(3);
                 check(home_selected() == 10 && fullscreen_runs == 2 && !(apps_focused() && apps_focused()->id == APP_APPSTORE),
                       "Retro Games: installed -> its page 1 tile starts the Games app (not the store)");

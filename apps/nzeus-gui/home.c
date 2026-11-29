@@ -67,6 +67,7 @@ static lv_obj_t *badge;             /* e.g. "CLAUDE" while Claude can reach the 
 static int page;                    /* the page shown: 0 = page 1 */
 static int selected;                /* index of the selected tile on that page */
 static int drawn_pack = -1;         /* the icon pack the tiles were drawn with */
+static int drawn_retro = -1;        /* 1 = Retro Games was installed when page 1 was drawn */
 
 /* ---- the program tiles (pages 2, 3 ...) ----
  * home.txt only has the programs' names. A tile also needs the category (for
@@ -95,8 +96,8 @@ static int tile_n;       /* how many of them get a tile */
 static const char *const pack_keys[APP_ALL_COUNT] = {
     "terminal", "files", "editor", "python", "car", "web",
     "electronics", "arduino", "claude", "media", "wifi", "settings",
-    "taskmanager", "calculator", "notes", "clock", "images", NULL,
-    NULL, NULL, NULL, "bluetooth", NULL, "appstore",
+    "taskmanager", "calculator", "notes", "clock", "images", "whatsapp",
+    "probe", "devtools", "health", "bluetooth", "update", "appstore",
 };
 const char *home_app_pack_key(int app)
 {
@@ -239,7 +240,27 @@ static lv_obj_t *make_tile(int i, int icon_id, const char *key, const char *fall
         lv_obj_set_style_text_align(nm, LV_TEXT_ALIGN_CENTER, 0);
     }
     lv_obj_align(nm, LV_ALIGN_CENTER, 0, pic ? 40 : 30);
+    /* Retro Games not installed yet: a small download sign on its icon, so A
+     * opening the App Store (to install it) is no surprise */
+    if (page == 0 && grid[i] == TILE_RETRO && !nzapps_games_app(NULL)) {
+        lv_obj_t *b = th_box(t, TS_BTN_ACCENT);
+        lv_obj_set_size(b, 26, 26);
+        lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_border_width(b, 2, 0);
+        lv_obj_set_style_border_color(b, lv_obj_get_style_bg_color(t, 0), 0);   /* (a ring in the tile's colour) */
+        lv_obj_t *s = lv_label_create(b);
+        lv_label_set_text(s, LV_SYMBOL_DOWNLOAD);
+        lv_obj_set_style_text_font(s, &lv_font_montserrat_12, 0);
+        lv_obj_center(s);
+        lv_obj_align_to(b, icon, LV_ALIGN_TOP_RIGHT, 9, -7);
+    }
     return t;
+}
+
+/* 1 = tile i on the page shown has the "not installed yet" sign (tests) */
+int home_tile_badge(int i)
+{
+    return i >= 0 && i < TILE_COUNT && tiles[i] && lv_obj_get_child_cnt(tiles[i]) > 2;
 }
 
 /* the dots: one per page in the accent colour; the page shown is lit, the
@@ -288,6 +309,7 @@ static void show_page(int pg, int sel)
     selected = sel < 0 ? 0 : sel >= n ? n - 1 : sel;
     lv_obj_add_state(tiles[selected], LV_STATE_CHECKED);
     drawn_pack = iconpack_current();
+    if (pg == 0) drawn_retro = nzapps_games_app(NULL);
     show_dots();
 }
 
@@ -388,7 +410,8 @@ static void home_shown(lv_event_t *e)
     (void)e;
     if (!home_scr) return;
     int changed = read_tiles();
-    if (drawn_pack != iconpack_current()) {                /* another icon pack: page 1 too */
+    if (drawn_pack != iconpack_current() ||                /* another icon pack: page 1 too */
+        (page == 0 && drawn_retro != nzapps_games_app(NULL))) {   /* (Retro Games installed / removed) */
         int last = home_page_count() - 1;
         show_page(page > last ? last : page, selected);
     } else if (changed || page > 0) redraw();
@@ -535,7 +558,8 @@ static void tools_chosen(int c, void *ctx)
 static void open_tools(void)
 {
     static const char *const items[] = { "Task Manager", "Calculator", "Notes", "Clock", "Images", "WhatsApp", "Probe", "Dev toolbox", "Health", "Bluetooth scanner", "Update NZEUS Deck", "App Store", "Screenshot" };
-    nz_menu("Tools", items, 13, tools_chosen, NULL);
+    static const char *const keys[] = { "taskmanager", "calculator", "notes", "clock", "images", "whatsapp", "probe", "devtools", "health", "bluetooth", "update", "appstore", "screenshot" };
+    nz_menu_pics("Tools", items, keys, 13, tools_chosen, NULL);
 }
 
 /* The buttons held in the last frame (core.c -> ui_buttons, every frame).

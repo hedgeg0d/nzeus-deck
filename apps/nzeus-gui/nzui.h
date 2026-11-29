@@ -12,6 +12,11 @@ void nz_power_menu(void);
 /* A list of choices.  D-pad up/down, A choose, B cancel (choice -1). */
 typedef void (*nz_menu_cb)(int choice, void *ctx);
 void nz_menu(const char *title, const char *const items[], int count, nz_menu_cb cb, void *ctx);
+/* nz_menu with a picture from the icon pack in front of each row (keys[i]: iconpack.h;
+ * NULL = none). The Classic pack (no pictures): the plain menu. */
+void nz_menu_pics(const char *title, const char *const items[], const char *const keys[], int count,
+                  nz_menu_cb cb, void *ctx);
+int nz_menu_row_has_pic(int i);                  /* tests: row i of the open menu shows a picture */
 
 /* Ask for a line of text (with the on-screen keyboard).
  * START or the keyboard's OK = done; B = cancel (text NULL). */
