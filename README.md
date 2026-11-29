@@ -47,14 +47,41 @@ Mac and Linux steps, and what to do if the screen stays black:
 
 <p align="center"><img src="docs/images/console-photos.jpg" alt="Three photos of the green console running NZEUS Deck: the home screen, the resistor colour code helper and the tools menu"></p>
 
-| | |
-|:-:|:-:|
-| <img src="docs/images/shot-appstore-list.png" width="400" alt="App Store: categories on the left and the Games list on the right"><br>App Store (new in 1.0 beta 4) | <img src="docs/images/shot-appstore-install.png" width="400" alt="App Store asking: Install vim? It downloads 8.4 MB and uses 40 MB of the card"><br>Install with one button |
-| <img src="docs/images/shot-home-programs.png" width="400" alt="Home page 2 with a tile for each installed program: App Store, 2048, bastet, ninvaders, nsnake, moon-buggy, greed, btop, mc, tmux, cmatrix"><br>Each program gets its own Home tile; pages are added as needed | <img src="docs/images/shot-bastet.png" width="400" alt="bastet, a Tetris game from the App Store, running full screen"><br>Games from the App Store (bastet) |
-| <img src="docs/images/shot-retro-blue.png" width="400" alt="Desktop mode in the Retro Blue theme: a green hill wallpaper, glossy app icons and a blue taskbar"><br>Retro Blue desktop (new in 1.0 beta 2) | <img src="docs/images/shot-terminal.png" width="400" alt="Terminal app: a Linux shell prompt with its help text"><br>Real Linux terminal |
-| <img src="docs/images/shot-car.png" width="400" alt="Car app: live gauges for engine speed, road speed, coolant temperature and engine load from an OBD-II adapter"><br>Live car data (OBD-II) | <img src="docs/images/shot-car-report.png" width="400" alt="Car health report: no active faults, vehicle details and check-engine self-tests"><br>Car health report |
-| <img src="docs/images/shot-scope.png" width="400" alt="Probe app: oscilloscope showing a triangle wave from 0.3 to 3.0 volts"><br>Oscilloscope (NZEUS Probe) | <img src="docs/images/shot-green-crt.png" width="400" alt="Home screen in the Green CRT theme"><br>Green CRT theme |
-| <img src="docs/images/shot-bluetooth-id.png" width="400" alt="Bluetooth ID card: name, address, maker, signal and distance of a nearby device"><br>Bluetooth "ID card" | |
+<p align="center">
+  <img src="docs/images/shot-appstore-list.png" width="400" alt="App Store: categories on the left and the Games list on the right">
+  <img src="docs/images/shot-appstore-install.png" width="400" alt="App Store asking: Install vim? It downloads 8.4 MB and uses 40 MB of the card">
+</p>
+<p align="center"><b>Add programs with the buttons:</b> the App Store (9,900+ free programs) and one-button install</p>
+
+<p align="center">
+  <img src="docs/images/shot-car.png" width="400" alt="Car app: live gauges for engine speed, road speed, coolant temperature and engine load from an OBD-II adapter">
+  <img src="docs/images/shot-scope.png" width="400" alt="Probe app: oscilloscope showing a triangle wave from 0.3 to 3.0 volts">
+</p>
+<p align="center"><b>Bench and car tools:</b> live engine data from an OBD-II car adapter, and an oscilloscope with the NZEUS Probe board (PC preview, test data)</p>
+
+<p align="center">
+  <img src="docs/images/shot-retro-blue.png" width="400" alt="Desktop mode in the Retro Blue theme: a green hill wallpaper, glossy app icons and a blue taskbar">
+  <img src="docs/images/shot-terminal.png" width="400" alt="Terminal app: a Linux shell prompt with its help text">
+</p>
+<p align="center"><b>A real computer:</b> desktop mode (Retro Blue theme) and a Linux terminal (PC preview)</p>
+
+<details>
+<summary>More screenshots (4)</summary>
+<br>
+
+<p align="center">
+  <img src="docs/images/shot-home-programs.png" width="400" alt="Home page 2 with a tile for each installed program: App Store, 2048, bastet, ninvaders, nsnake, moon-buggy, greed, btop, mc, tmux, cmatrix">
+  <img src="docs/images/shot-bastet.png" width="400" alt="bastet, a Tetris game from the App Store, running full screen">
+</p>
+<p align="center">Each installed program gets its own Home tile; terminal games such as bastet come from the App Store</p>
+
+<p align="center">
+  <img src="docs/images/shot-car-report.png" width="400" alt="Car health report: no active faults, vehicle details and check-engine self-tests">
+  <img src="docs/images/shot-bluetooth-id.png" width="400" alt="Bluetooth ID card: name, address, maker, signal and distance of a nearby device">
+</p>
+<p align="center">Car health report, saved as a PDF (PC preview, test data), and the Bluetooth scanner's ID card for a nearby device</p>
+
+</details>
 
 ## Features
 
@@ -89,8 +116,8 @@ store on a phone. Open it from **Home page 2** (it is the first tile there). Pic
 category, pick a program, press **A**, confirm the question, and when it is done press **A** again to open it.
 You never need to type a Linux command.
 
-- **When it arrives:** in the next release. A release needs at least 10 programs
-  tried on a real console (the image build refuses fewer); the first 10 are done.
+- **Since 1.0 beta 4.** A release needs at least 10 programs tried on a real
+  console (the image build refuses fewer).
 - **Tested or Should run:** programs on the **Tested** shelf (shown first) were
   tried on a real console: 2048, bastet, ninvaders, nsnake, moon-buggy, greed,
   btop, mc, tmux and cmatrix (see the [test report](docs/TEST-REPORT-2026-11.md)).
