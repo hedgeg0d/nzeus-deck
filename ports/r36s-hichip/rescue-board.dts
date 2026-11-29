@@ -1,0 +1,51 @@
+// rescue-board.dts - NZEUS's own board file for a console that lost its original SD card.
+//
+// The HiChip R36S V2.7 bootloader stops with "TF card is damaged" unless the card has
+// cubegm/Bubbles.scr (a device tree file, disguised by its name). It then copies a short
+// list of values from that file into the full device tree it keeps in its internal flash.
+// Only 7 of those values matter: the RAM layout for this board's working 128 MB.
+// (Each is the internal-flash value minus 0x08000000 = 128 MB.)
+//
+// This file holds ONLY those 7 numbers. No maker content. NZEUS's own kernel brings its own
+// board description (kernel-public/board.dts), so this file only has to satisfy the bootloader.
+//
+// make-release.sh turns it into installer/rescue-board.scr:
+//     dtc -q -I dts -O dtb -o rescue-board.scr rescue-board.dts
+// and checks the result's sha256. The node and property order below matches the PC proof
+// (cardless-rescue research), so dtc gives exactly that tested 410-byte file.
+//
+// install-new-card.bat uses it only when the user picks "I don't have the original card".
+// It is written to the card as cubegm/Bubbles.scr, never as dtb.bin (that name is only read
+// on 256 MB boards, where these 128 MB values would be wrong).
+
+/dts-v1/;
+
+/ {
+	hcrtos {
+		boot-fb0 {
+			buffer-phy-static = <0x02f91e50 0x00e11000>;	// screen buffer
+		};
+		memory-mapping {
+			bootmem {
+				reg = <0x01da0000 0x02000000>;
+			};
+			mmz0 {
+				reg = <0x04da2e50 0x0325d1b0>;
+			};
+			mmz1 {
+				reg = <0x048f6450 0x004aca00>;
+			};
+			sysmem {
+				reg = <0x03da2e50 0x00b53600>;
+			};
+		};
+	};
+	memory {
+		reg = <0x00000000 0x02f91e50>;			// 128 MB layout: the RAM Linux may use
+	};
+	soc {
+		fb0@18808000 {
+			buffer-phy-static = <0x02f91e50 0x00e11000>;	// screen buffer (same as boot-fb0)
+		};
+	};
+};

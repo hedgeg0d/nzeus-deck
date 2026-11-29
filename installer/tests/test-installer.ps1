@@ -447,6 +447,90 @@ Check "test_save_board_file_refuses_non_board_file" (($msg -like "Could not read
 $list = @(Get-NewCardDisks -DiskImages @($oimg, $simg))
 Check "test_new_card_disks_mark_r36s_cards" ($list.Count -eq 2 -and $list[0].IsR36s -and -not $list[1].IsR36s) ($list | Out-String)
 
+# ---- no original card: NZEUS's own board file (rescue-board.scr) ----
+# The release ships it next to the installer. In the repo it is built here from
+# ports\r36s-hichip\rescue-board.dts with dtc in WSL, the same command make-release.sh runs.
+function ConvertTo-WslPath([string]$p) { return "/mnt/" + $p.Substring(0, 1).ToLower() + ($p.Substring(2) -replace '\\', '/') }
+$rescueFile = Join-Path $tmp "rescue-board.scr"
+$shipped = Join-Path $here "..\rescue-board.scr"
+if (Test-Path $shipped) {
+    Copy-Item $shipped $rescueFile
+} else {
+    $dts = (Resolve-Path (Join-Path $here "..\..\ports\r36s-hichip\rescue-board.dts")).Path
+    try { & wsl.exe -e dtc -q -I dts -O dtb -o (ConvertTo-WslPath $rescueFile) (ConvertTo-WslPath $dts) } catch { }
+}
+$rescueSha = "39c32ffb787b16b76f9a76b99e8c6aecdcc6df85ceb5117221595c7133615c49"   # the PC-proven 410-byte file
+$haveRescue = Test-Path $rescueFile
+# RB1. the built file is exactly the proven one and the installer accepts it; anything else is refused
+$changed = Join-Path $tmp "rescue-changed.scr"
+if ($haveRescue) { $cb = [IO.File]::ReadAllBytes($rescueFile); $cb[200] = $cb[200] -bxor 1; [IO.File]::WriteAllBytes($changed, $cb) }
+Check "test_rescue_board_file_is_ours" ($haveRescue -and (Hash $rescueFile) -eq $rescueSha -and (Get-Item $rescueFile).Length -eq 410 -and
+    (Test-RescueBoardFile $rescueFile) -eq "" -and (Test-RescueBoardFile $changed) -ne "" -and (Test-RescueBoardFile $boardFile) -ne "") `
+    $(if ($haveRescue) { "sha256 $(Hash $rescueFile)" } else { "no rescue-board.scr: put dtc in WSL (sudo apt install device-tree-compiler) or copy the release's file to installer\" })
+
+# RB2. dry run of "I don't have the original card" on a card IMAGE: flagged + scrambled sector 0,
+# Bubbles.scr = our file, no dtb.bin, no maker file, the rescue marker, card closed
+$rimg = New-BlankImage (Join-Path $tmp "rescuecard.img") 1536MB
+$rroot = Join-Path $tmp "rescueroot"; New-Item -ItemType Directory $rroot | Out-Null
+$msg = Invoke-NzeusNewCard -DiskImage $rimg -Release $rel -BoardFile $rescueFile -Root $rroot -FreeBytes $big -Rescue
+$rs0 = Sector0 $rimg
+$onCard = @(Get-ChildItem $rroot -Recurse -File | ForEach-Object { $_.FullName.Substring($rroot.Length + 1) } | Sort-Object)
+$wantOnCard = @("cubegm\advapi32.dll", "cubegm\ApplicationFrame.dll", "cubegm\Bubbles.scr", "cubegm\xgame-logo.bmp",
+    "nzeus\install-log.txt", "nzeus\new-card", "nzeus\nzdata.img", "nzeus\nzroot.img", "nzeus\rescue-card", "nzeus\VERSION" | Sort-Object)
+# maker files: the stock fixture's files, plus a real stock card's cubegm\ when NZ_STOCK_CUBEGM names one
+$makerDir = New-StockFolder (Join-Path $tmp "makerfiles")
+$maker = @(Get-ChildItem $makerDir -Recurse -File | ForEach-Object { Hash $_.FullName })
+if ($env:NZ_STOCK_CUBEGM -and (Test-Path $env:NZ_STOCK_CUBEGM)) { $maker += @(Get-ChildItem $env:NZ_STOCK_CUBEGM -File | ForEach-Object { Hash $_.FullName }) }
+$makerHits = @(Get-ChildItem $rroot -Recurse -File | Where-Object { $maker -contains (Hash $_.FullName) })
+Check "test_rescue_new_card_dry_run" (($msg -like "Done*NZEUS only*") -and $rs0[444] -eq 0x69 -and $rs0[445] -eq 0x96 -and
+    ((Get-R36sCards -DiskImages @($rimg))[0].State -eq "closed") -and (Hash "$rroot\cubegm\Bubbles.scr") -eq $rescueSha -and
+    ($onCard -join ",") -eq ($wantOnCard -join ",") -and $makerHits.Count -eq 0 -and
+    @(Get-ChildItem $rroot -Recurse -Filter "dtb.bin").Count -eq 0) "$msg | $($onCard -join ',') | maker: $($makerHits.Count)"
+
+# RB3. later updates work; uninstall explains there is no stock system and changes nothing
+$v = try { Install-NzeusFiles -Root $rroot -Release $rel2 -FreeBytes $big } catch { $_.Exception.Message }
+$beforeUn = @(Get-ChildItem $rroot -Recurse -File | ForEach-Object { Hash $_.FullName })
+$un = try { Uninstall-NzeusFiles -Root $rroot; "" } catch { $_.Exception.Message }
+$afterUn = @(Get-ChildItem $rroot -Recurse -File | ForEach-Object { Hash $_.FullName })
+Check "test_rescue_card_update_and_uninstall" ($v -eq "v2" -and -not (Test-Path "$rroot\nzeus\backup") -and
+    $un -like "*without the console's original card*no stock system to go back to*Nothing was changed*" -and
+    ($beforeUn -join ",") -eq ($afterUn -join ",")) "$v | $un"
+
+# RB4. uninstall.bat looks first and stops before asking anything: the card is only opened and closed
+$beforeImg = Hash $rimg
+$why = Get-NzeusNoStockReason -DiskImage $rimg -Root $rroot
+$whyNew = Get-NzeusNoStockReason -DiskImage $nimg -Root $nroot                     # N2's card (with the original)
+$simg2 = New-FakeCardImage (Join-Path $tmp "stockcheck.img"); $sroot2 = New-StockFolder (Join-Path $tmp "stockcheck")
+$whyStock = Get-NzeusNoStockReason -DiskImage $simg2 -Root $sroot2
+Check "test_uninstall_stops_on_rescue_card" ($why -like "*no stock system to go back to*" -and $whyNew -like "*install-new-card.bat*" -and
+    $whyStock -eq "" -and (Hash $rimg) -eq $beforeImg -and ((Get-R36sCards -DiskImages @($rimg, $simg2)) | Where-Object { $_.State -ne "closed" }).Count -eq 0) "$why | $whyNew | $whyStock"
+$up = Get-Content (Join-Path (Join-Path $here "..") "uninstall.ps1") -Raw
+Check "test_uninstall_script_checks_before_asking" ($up.IndexOf("Get-NzeusNoStockReason") -gt 0 -and
+    $up.IndexOf("Get-NzeusNoStockReason") -lt $up.IndexOf("Type Y and press Enter to start"))
+
+# RB5. -Rescue with any other board file (even a real device tree) is refused before the card is touched
+$oimg2 = New-BlankImage (Join-Path $tmp "rescuewrong.img") 1536MB
+$oroot2 = Join-Path $tmp "rescuewrongroot"; New-Item -ItemType Directory $oroot2 | Out-Null
+$msg = Invoke-NzeusNewCard -DiskImage $oimg2 -Release $rel -BoardFile $boardFile -Root $oroot2 -FreeBytes $big -Rescue
+Check "test_rescue_refuses_other_board_file" ($msg -like "*Nothing was changed*" -and ((Sector0 $oimg2) | Measure-Object -Sum).Sum -eq 0 -and
+    @(Get-ChildItem $oroot2).Count -eq 0) $msg
+
+# RB6. our file saved as "the console's board file" (the 2026-11-29 test kit did this) still makes a rescue card
+$kimg = New-BlankImage (Join-Path $tmp "rescuekit.img") 1536MB
+$kroot = Join-Path $tmp "rescuekitroot"; New-Item -ItemType Directory $kroot | Out-Null
+$msg = Invoke-NzeusNewCard -DiskImage $kimg -Release $rel -BoardFile $rescueFile -Root $kroot -FreeBytes $big
+Check "test_rescue_file_as_saved_board_marks_rescue_card" (($msg -like "Done*NZEUS only*") -and (Test-Path "$kroot\nzeus\rescue-card")) $msg
+
+# RB7. install-new-card.bat offers the choice and warns; the release ships the file, built and checked
+$np = Get-Content (Join-Path (Join-Path $here "..") "new-card.ps1") -Raw
+$mr = Get-Content (Join-Path $here "..\..\make-release.sh") -Raw
+$cr = Get-Content (Join-Path $here "..\..\tools\check-release.py") -Raw
+Check "test_new_card_script_offers_rescue" ($np -match "I don't have the original card" -and $np -match 'rescue-board\.scr' -and
+    $np -match 'Test-RescueBoardFile' -and $np -match '-Rescue:\$rescue' -and $np -match 'HC16E3100V20' -and $np -notmatch 'dtb\.bin')
+Check "test_release_ships_rescue_board_file" ($mr -match 'dtc -q -I dts -O dtb -o "\$WORK/rescue-board\.scr" "\$R/ports/r36s-hichip/rescue-board\.dts"' -and
+    $mr -match "'more/installer/rescue-board\.scr': work / 'rescue-board\.scr'" -and $mr -match 'RescueBoardSha' -and
+    $cr -match "'more/installer/rescue-board\.scr'")
+
 # 12. the scripts people double-click parse cleanly
 $errs = @()
 foreach ($f in @("install.ps1", "uninstall.ps1", "collect-logs.ps1", "new-card.ps1")) {

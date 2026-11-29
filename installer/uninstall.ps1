@@ -30,6 +30,10 @@ if ($cards.Count -eq 1) {
     if (-not ($pick -match '^[0-9]+$') -or [int]$pick -lt 1 -or [int]$pick -gt $cards.Count) { Finish "No card chosen. Nothing was changed." }
     $card = $cards[[int]$pick - 1]
 }
+# A card made by install-new-card.bat (above all one made without the original card) never had
+# the console's own system on it: say so and stop, before asking anything.
+$why = Get-NzeusNoStockReason -Number $card.Number
+if ($why) { Finish $why }
 Write-Host ""
 Write-Host ("The console's own system will come back on: {0}, {1:N1} GB" -f $card.FriendlyName, ($card.SizeBytes / 1GB))
 $ok = Read-Host "Type Y and press Enter to start"

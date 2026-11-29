@@ -194,9 +194,18 @@ function Close-R36sCard([int]$Number = -1, [string]$DiskImage) {
 # It also loads cubegm\Bubbles.scr (the console's own board file) and stops with "TF card is
 # damaged" if it is missing. That file is the console maker's, so NZEUS never ships it: it is
 # copied from the user's own original card (Save-BoardFile). Nothing else from the stock card is needed.
+#
+# No original card? Then NZEUS's own board file is used instead ("rescue" card): rescue-board.scr,
+# built by make-release.sh from ports/r36s-hichip/rescue-board.dts. It holds only the 7 RAM values
+# the bootloader copies (the 128 MB layout), none of the maker's content. It goes on the card as
+# cubegm\Bubbles.scr (the name the bootloader looks for), never as dtb.bin (only read on 256 MB
+# boards, where these values would be wrong). A rescue card can't go back to the stock system.
 
 $Script:BoardFileMagic = [byte[]](0xD0, 0x0D, 0xFE, 0xED)   # a device tree file starts with this
 $Script:NewCardMarker = "nzeus\new-card"                     # on cards set up by install-new-card.bat
+$Script:RescueCardMarker = "nzeus\rescue-card"               # ... and made without the original card
+# SHA-256 of rescue-board.scr (make-release.sh checks dtc's output against the same number)
+$Script:RescueBoardSha = "39c32ffb787b16b76f9a76b99e8c6aecdcc6df85ceb5117221595c7133615c49"
 
 # FAT32 layout for a new card of SizeBytes: partition at 1 MB (as the stock 64 GB card),
 # 16 KB clusters (as the stock cards), data area starting on a cluster boundary.
@@ -297,6 +306,26 @@ function Test-BoardFile([string]$path) {
     return ""
 }
 
+# Is this NZEUS's own rescue board file, byte for byte? "" or the reason it isn't.
+function Test-RescueBoardFile([string]$path) {
+    $why = Test-BoardFile $path
+    if ($why) { return $why }
+    if ((Get-Sha $path) -ne $Script:RescueBoardSha) { return "it is not the rescue-board.scr that came with this release (download it again)" }
+    return ""
+}
+
+# Why this card can't go back to the console's own system, or "" when it can (has a stock system).
+function Get-NoStockReason([string]$Root) {
+    if (Test-Path (Join-Path $Root $Script:RescueCardMarker)) {
+        return "This card was made without the console's original card, so the console's own system was never on it. " +
+            "NZEUS can't give it back: its files belong to the console maker. There is no stock system to go back to: this card is NZEUS only. Nothing was changed."
+    }
+    if (Test-Path (Join-Path $Root $Script:NewCardMarker)) {
+        return "This card was set up by install-new-card.bat, so the console's own system was never on it. Use your original card for that. Nothing was changed."
+    }
+    return ""
+}
+
 # Removable disks a new card could be (any card reader disk that isn't Windows' own).
 function Get-NewCardDisks([string[]]$DiskImages) {
     $out = @()
@@ -338,12 +367,20 @@ function Invoke-NzeusSaveBoardFile([int]$Number = -1, [string]$DiskImage, [strin
 
 # install-new-card.bat, step 2: ERASES the disk, writes a fresh R36S card layout, puts the board
 # file and NZEUS on it, reads everything back from a fresh mount and ALWAYS closes the card.
-function Invoke-NzeusNewCard([int]$Number = -1, [string]$DiskImage, [string]$Release, [string]$BoardFile, [string]$Root, [long]$FreeBytes = -1) {
+# -Rescue: no original card; BoardFile must be NZEUS's own rescue-board.scr (checked byte for byte).
+# (Our rescue file given as an ordinary board file also makes a rescue card.)
+function Invoke-NzeusNewCard([int]$Number = -1, [string]$DiskImage, [string]$Release, [string]$BoardFile, [string]$Root, [long]$FreeBytes = -1, [switch]$Rescue) {
     Set-StayAwake $true
     $msg = ""
     try {
-        $why = Test-BoardFile $BoardFile
-        if ($why) { throw "The saved board file can't be used ($why). Delete $BoardFile and run install-new-card.bat again. Nothing was changed." }
+        if ($Rescue) {
+            $why = Test-RescueBoardFile $BoardFile
+            if ($why) { throw "NZEUS's own board file can't be used ($why). Nothing was changed." }
+        } else {
+            $why = Test-BoardFile $BoardFile
+            if ($why) { throw "The saved board file can't be used ($why). Delete $BoardFile and run install-new-card.bat again. Nothing was changed." }
+            $Rescue = -not (Test-RescueBoardFile $BoardFile)
+        }
         if ($DiskImage) {
             $size = (Get-Item $DiskImage).Length
         } else {
@@ -362,9 +399,17 @@ function Invoke-NzeusNewCard([int]$Number = -1, [string]$DiskImage, [string]$Rel
         if (-not $Root) { $Root = $drive }
         New-Item -ItemType Directory -Force (Join-Path $Root "nzeus") | Out-Null
         Set-Content -LiteralPath (Join-Path $Root $Script:NewCardMarker) -Value "Set up by install-new-card.bat: this card has NZEUS only, not the console's own system."
+        if ($Rescue) {
+            Set-Content -LiteralPath (Join-Path $Root $Script:RescueCardMarker) -Value "Made without the console's original card (NZEUS's own board file): there is no stock system to go back to."
+        }
+        # the board file goes on as cubegm\Bubbles.scr only (never dtb.bin)
         Copy-ToPart $BoardFile (Join-Path $Root "cubegm\Bubbles.scr")
         Commit-Parts $Root @("cubegm\Bubbles.scr")
-        Write-Log $Root "new card: wrote a fresh R36S card layout and the console's board file"
+        if ($Rescue) {
+            Write-Log $Root "new card (no original card): wrote a fresh R36S card layout and NZEUS's own board file (rescue-board.scr)"
+        } else {
+            Write-Log $Root "new card: wrote a fresh R36S card layout and the console's board file"
+        }
         Install-NzeusFiles -Root $Root -Release $Release -FreeBytes $FreeBytes -NewCard | Out-Null
         if (-not $DiskImage) {                       # fresh mount: the read-back really reads the card
             Close-R36sCard -Number $Number
@@ -372,7 +417,11 @@ function Invoke-NzeusNewCard([int]$Number = -1, [string]$DiskImage, [string]$Rel
         }
         Test-NzeusFiles -Root $Root -Release $Release
         if ((Get-Sha (Join-Path $Root "cubegm\Bubbles.scr")) -ne (Get-Sha $BoardFile)) { throw "Bubbles.scr did not read back correctly from the card. The card may be failing or fake: try another card." }
-        $msg = "Done. Eject the new card, put it in the console and switch it on. NZEUS starts in about 30 seconds. Keep your original card: it still has the console's own system."
+        if ($Rescue) {
+            $msg = "Done. Eject the new card, put it in the console and switch it on. NZEUS starts in about 30 seconds. This card is NZEUS only: there is no console system on it to go back to."
+        } else {
+            $msg = "Done. Eject the new card, put it in the console and switch it on. NZEUS starts in about 30 seconds. Keep your original card: it still has the console's own system."
+        }
     } catch {
         $msg = $_.Exception.Message
         if ($msg -notlike "*Nothing was changed*") { $msg += " Run install-new-card.bat again: it starts the new card over." }
@@ -562,9 +611,8 @@ function Test-NzeusFiles([string]$Root, [string]$Release) {
 
 function Uninstall-NzeusFiles([string]$Root, [switch]$DeleteData) {
     $backup = Join-Path $Root "nzeus\backup"
-    if (Test-Path (Join-Path $Root $Script:NewCardMarker)) {
-        throw "This card was set up by install-new-card.bat, so the console's own system was never on it. Use your original card for that. Nothing was changed."
-    }
+    $why = Get-NoStockReason $Root                     # a new card or a rescue card: nothing to put back
+    if ($why) { throw $why }
     if (-not (Test-Path (Join-Path $backup "SHA256SUMS"))) { throw "No NZEUS backup on this card (nzeus\backup), so there is nothing to put back." }
     foreach ($line in (Get-Content -LiteralPath (Join-Path $backup "SHA256SUMS"))) {
         $sha, $n = $line -split "\s+", 2
@@ -627,6 +675,23 @@ function Invoke-NzeusInstall([int]$Number = -1, [string]$DiskImage, [string]$Rel
         Set-StayAwake $false
     }
     return $msg
+}
+
+# uninstall.bat, before it asks anything: "" when the card can go back to the console's own system,
+# else why not (a card made by install-new-card.bat, with or without the original card).
+# The card is only opened, looked at and closed again; nothing on it is changed.
+function Get-NzeusNoStockReason([int]$Number = -1, [string]$DiskImage, [string]$Root) {
+    $why = ""
+    try {
+        $drive = Open-R36sCard -Number $Number -DiskImage $DiskImage
+        if (-not $Root) { $Root = $drive }
+        $why = Get-NoStockReason $Root
+    } catch {
+        $why = ""                                    # can't tell here: the uninstall itself reports problems
+    } finally {
+        $why += Close-IfOpen $Number $DiskImage "uninstall.bat"
+    }
+    return $why
 }
 
 function Invoke-NzeusUninstall([int]$Number = -1, [string]$DiskImage, [string]$Root, [switch]$DeleteData) {
@@ -730,4 +795,5 @@ function Invoke-NzeusAddGames([int]$Number = -1, [string]$DiskImage, [string]$Ro
 
 Export-ModuleMember -Function Initialize-NzeusGamesFolder, Invoke-NzeusAddGames, Switch-R36sScramble, Get-R36sCards, Open-R36sCard, Close-R36sCard, Install-NzeusFiles,
     Test-NzeusFiles, Uninstall-NzeusFiles, Invoke-NzeusInstall, Invoke-NzeusUninstall, Remove-NzeusGames, Set-NzeusTestHook, Invoke-NzeusCollectLogs,
-    Get-NewCardLayout, Get-NewCardDisks, Test-BoardFile, Invoke-NzeusSaveBoardFile, Invoke-NzeusNewCard
+    Get-NewCardLayout, Get-NewCardDisks, Test-BoardFile, Invoke-NzeusSaveBoardFile, Invoke-NzeusNewCard,
+    Test-RescueBoardFile, Get-NzeusNoStockReason
