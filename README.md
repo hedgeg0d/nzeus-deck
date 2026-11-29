@@ -9,7 +9,7 @@
 
 # NZEUS Deck
 
-**Turn the $40 R36S clone into a real Linux computer.** Linux 7.2 and Debian 12,
+**Turn the cheap R36S clone into a real Linux computer.** Linux 7.2 and Debian 12,
 with a small desktop made for the console's screen and buttons: a real terminal
 and Python, Wi-Fi and Bluetooth, and car and electronics tools.
 
