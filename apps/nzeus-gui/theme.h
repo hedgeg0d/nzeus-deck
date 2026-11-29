@@ -88,6 +88,7 @@ enum {
 lv_style_t *th_style(int s);
 void th_add(lv_obj_t *o, int s);                           /* to the main part */
 void th_add_to(lv_obj_t *o, int s, lv_style_selector_t sel); /* e.g. LV_STATE_CHECKED */
+void th_remove(lv_obj_t *o, int s);                        /* takes th_add's style off again */
 lv_obj_t *th_label(lv_obj_t *parent, const char *text, int s);
 lv_obj_t *th_box(lv_obj_t *parent, int s);                 /* a plain object with one style */
 

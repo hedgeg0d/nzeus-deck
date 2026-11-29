@@ -21,6 +21,7 @@ void nzlist_set_sub(NzList *l, int i, const char *sub);
 lv_obj_t *nzlist_title_obj(NzList *l, int i);           /* row i's title label, NULL = no row */
 lv_obj_t *nzlist_sub_obj(NzList *l, int i);             /* row i's line under the title, NULL = no row */
 lv_obj_t *nzlist_right_obj(NzList *l, int i);           /* row i's text on the right, NULL = no row */
+lv_obj_t *nzlist_icon_obj(NzList *l, int i);     /* row i's icon (an image; hidden when the row has none) */
 void nzlist_on_activate(NzList *l, nzlist_cb cb, void *ctx);
 int  nzlist_count(NzList *l);
 int  nzlist_selected(NzList *l);

@@ -399,6 +399,7 @@ void theme_set(int index)
 /* ---------- helpers ---------- */
 void th_add(lv_obj_t *o, int s) { lv_obj_add_style(o, &styles[s], 0); }
 void th_add_to(lv_obj_t *o, int s, lv_style_selector_t sel) { lv_obj_add_style(o, &styles[s], sel); }
+void th_remove(lv_obj_t *o, int s) { lv_obj_remove_style(o, &styles[s], 0); }
 
 lv_obj_t *th_label(lv_obj_t *parent, const char *text, int s)
 {

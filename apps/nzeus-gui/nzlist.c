@@ -128,6 +128,7 @@ lv_obj_t *nzlist_title_obj(NzList *l, int i)
 }
 
 lv_obj_t *nzlist_right_obj(NzList *l, int i) { return row_part(l, i, 2); }
+lv_obj_t *nzlist_icon_obj(NzList *l, int i) { return row_part(l, i, 0); }
 
 lv_obj_t *nzlist_sub_obj(NzList *l, int i)
 {

@@ -23,6 +23,7 @@
 #include "app_runprog.h"
 #include "nzapps.h"
 #include "icons.h"
+#include "iconpack.h"
 #include "nzui.h"
 #include "theme.h"
 #include "ui.h"
@@ -65,6 +66,7 @@ static lv_obj_t *status_right;      /* Wi-Fi, battery, clock */
 static lv_obj_t *badge;             /* e.g. "CLAUDE" while Claude can reach the console */
 static int page;                    /* the page shown: 0 = page 1 */
 static int selected;                /* index of the selected tile on that page */
+static int drawn_pack = -1;         /* the icon pack the tiles were drawn with */
 
 /* ---- the program tiles (pages 2, 3 ...) ----
  * home.txt only has the programs' names. A tile also needs the category (for
@@ -88,6 +90,27 @@ typedef struct {
 static Prog *progs;      /* every name in home.txt, in order */
 static int prog_n;       /* how many */
 static int tile_n;       /* how many of them get a tile */
+
+/* each app's picture in the icon packs (iconpack.h); NULL = none (the line icon) */
+static const char *const pack_keys[APP_ALL_COUNT] = {
+    "terminal", "files", "editor", "python", "car", "web",
+    "electronics", "arduino", "claude", "media", "wifi", "settings",
+    "taskmanager", "calculator", "notes", "clock", "images", NULL,
+    NULL, NULL, NULL, "bluetooth", NULL, "appstore",
+};
+const char *home_app_pack_key(int app)
+{
+    return app >= 0 && app < APP_ALL_COUNT ? pack_keys[app] : NULL;
+}
+
+/* a store category's picture: "cat-games", ... (also the App Store's) */
+const char *home_category_key(int category)
+{
+    static const char *const k[AS_CAT_COUNT] = {
+        "cat-installed", "cat-tested", "cat-nzeus", "cat-games", "cat-tools", "cat-internet",
+        "cat-programming", "cat-python", "cat-electronics", "cat-science", "cat-sound" };
+    return category >= 0 && category < AS_CAT_COUNT ? k[category] : "cat-tools";
+}
 
 const char *home_app_name(int app)
 {
@@ -163,6 +186,14 @@ static const Prog *prog_at(int pg, int i)
 /* page 1, tile i: its name and its icon */
 static const char *grid_name(int i) { return grid[i] == TILE_RETRO ? RETRO_NAME : names[grid[i]]; }
 static int grid_icon(int i) { return grid[i] == TILE_RETRO ? ICON_GAME : home_app_icon(grid[i]); }
+static const char *grid_key(int i) { return grid[i] == TILE_RETRO ? "retro-games" : home_app_pack_key(grid[i]); }
+
+/* tile i's icon picture on the page shown (tests): the image's source, NULL = none */
+const void *home_tile_icon_src(int i)
+{
+    if (i < 0 || i >= TILE_COUNT || !tiles[i]) return NULL;
+    return lv_img_get_src(lv_obj_get_child(tiles[i], 0));
+}
 
 const char *home_tile_name(int i)
 {
@@ -175,30 +206,39 @@ const char *home_tile_name(int i)
 
 static void tile_clicked(lv_event_t *e);
 
-/* one tile at place i of the grid: an icon with a name under it */
-static lv_obj_t *make_tile(int i, int icon_id, const char *text)
+/* one tile at place i of the grid: an icon with a name under it. The icon is the
+ * pack's picture for key (then bigger: 72 px), or else the line icon icon_id. With
+ * the Glossy pack the tile has no box of its own (the pictures are boxes already):
+ * only the selected one is drawn. */
+static lv_obj_t *make_tile(int i, int icon_id, const char *key, const char *fallback_key, const char *text)
 {
     int top = BAR_H + GAP, bottom = 480 - HINT_H - GAP;
     int tw = (640 - GAP * (COLS + 1)) / COLS;
     int th = (bottom - top - GAP * (ROWS - 1)) / ROWS;
     int col = i % COLS, row = i / COLS;
+    const lv_img_dsc_t *pic = iconpack_get2(key, fallback_key, 72);
     lv_obj_t *t = th_box(home_scr, TS_TILE);
     th_add_to(t, TS_TILE_SEL, LV_STATE_CHECKED);
+    if (pic && iconpack_current() == ICONPACK_GLOSSY) {
+        lv_obj_set_style_bg_opa(t, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_opa(t, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_bg_opa(t, LV_OPA_COVER, LV_STATE_CHECKED);
+        lv_obj_set_style_border_opa(t, LV_OPA_COVER, LV_STATE_CHECKED);
+    }
     lv_obj_set_pos(t, GAP + col * (tw + GAP), top + row * (th + GAP));
     lv_obj_set_size(t, tw, th);
     lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(t, tile_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     lv_obj_t *icon = lv_img_create(t);
-    lv_img_set_src(icon, icon_get((NzIcon)icon_id, 48));
-    th_add(icon, TS_ICON);
-    lv_obj_align(icon, LV_ALIGN_CENTER, 0, -14);
+    iconpack_show(icon, pic, icon_id, 48);
+    lv_obj_align(icon, LV_ALIGN_CENTER, 0, pic ? -12 : -14);
     lv_obj_t *nm = th_label(t, text, TS_TEXT);
     if (page > 0) {                       /* a program's name can be long: one line, "..." at the end */
         lv_label_set_long_mode(nm, LV_LABEL_LONG_DOT);
         lv_obj_set_size(nm, tw - 8, lv_font_get_line_height(lv_obj_get_style_text_font(nm, 0)));
         lv_obj_set_style_text_align(nm, LV_TEXT_ALIGN_CENTER, 0);
     }
-    lv_obj_align(nm, LV_ALIGN_CENTER, 0, 30);
+    lv_obj_align(nm, LV_ALIGN_CENTER, 0, pic ? 40 : 30);
     return t;
 }
 
@@ -234,16 +274,20 @@ static void show_page(int pg, int sel)
     int n = tiles_on(pg);
     for (int i = 0; i < n; i++) {
         if (pg == 0)
-            tiles[i] = make_tile(i, grid_icon(i), grid_name(i));
+            tiles[i] = make_tile(i, grid_icon(i), grid_key(i), NULL, grid_name(i));
         else if (pg == 1 && i == 0)
-            tiles[i] = make_tile(i, ICON_STORE, names[APP_APPSTORE]);
+            tiles[i] = make_tile(i, ICON_STORE, "appstore", NULL, names[APP_APPSTORE]);
         else {
             const Prog *p = prog_at(pg, i);
-            tiles[i] = make_tile(i, p ? category_icon(p->category) : ICON_FILE, !p ? "?" : p->label[0] ? p->label : p->name);
+            char key[112];
+            snprintf(key, sizeof key, "prog-%s", p ? p->name : "");
+            tiles[i] = make_tile(i, p ? category_icon(p->category) : ICON_FILE, p ? key : NULL,
+                                 p ? home_category_key(p->category) : NULL, !p ? "?" : p->label[0] ? p->label : p->name);
         }
     }
     selected = sel < 0 ? 0 : sel >= n ? n - 1 : sel;
     lv_obj_add_state(tiles[selected], LV_STATE_CHECKED);
+    drawn_pack = iconpack_current();
     show_dots();
 }
 
@@ -342,7 +386,12 @@ void home_refresh(void)
 static void home_shown(lv_event_t *e)
 {
     (void)e;
-    if (home_scr && (read_tiles() || page > 0)) redraw();
+    if (!home_scr) return;
+    int changed = read_tiles();
+    if (drawn_pack != iconpack_current()) {                /* another icon pack: page 1 too */
+        int last = home_page_count() - 1;
+        show_page(page > last ? last : page, selected);
+    } else if (changed || page > 0) redraw();
 }
 
 /* ------------------------------------------------------------- status bar */

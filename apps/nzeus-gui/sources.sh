@@ -26,6 +26,8 @@ UI_FILES="$UI_FILES usbmode.c"
 UI_FILES="$UI_FILES artext.c app_whatsapp.c"
 # emoji pictures inside text (artext.c puts them in the font chain)
 UI_FILES="$UI_FILES emoji.c"
+# the icon packs (Glossy / Flat pictures; Settings > Appearance > Icons)
+UI_FILES="$UI_FILES iconpack.c"
 # the NZEUS Probe: a Pico/STM32 measuring board on USB (probe.c reads its answers, app_probe.c is the screen)
 UI_FILES="$UI_FILES probe.c app_probe.c"
 # the Dev toolbox (Tools list): devtools.c does the work, app_devtools.c is the screen

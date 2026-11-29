@@ -34,6 +34,7 @@
 #include "ui.h"
 #include "usbmode.h"
 #include "nzapps.h"
+#include "iconpack.h"
 
 /* SEC_GAMES is there only while the Games app (an NZEUS app, nzapps.c) is
  * installed: the list hides it otherwise, and UP / DOWN pass over it */
@@ -92,6 +93,9 @@ static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v;
 /* Appearance */
 static void theme_change(int dir) { theme_set(wrap(theme_index() + dir, TH_COUNT)); }
 static void theme_value(char *b, size_t n) { snprintf(b, n, "%s", theme()->name); }
+/* the icon pack (iconpack.h): Home and the App Store are drawn with it when they show again */
+static void icons_change(int dir) { iconpack_set(wrap(iconpack_current() + dir, ICONPACK_COUNT)); }
+static void icons_value(char *b, size_t n) { snprintf(b, n, "%s", iconpack_label(iconpack_current())); }
 
 /* Sound */
 static void volume_change(int dir)
@@ -453,6 +457,7 @@ static void zram_note(char *b, size_t n)
 
 static const Row rows_appearance[] = {
     { ROW_VALUE, "Theme", theme_change, theme_value, NULL },
+    { ROW_VALUE, "Icons", icons_change, icons_value, NULL },
 };
 static const Row rows_sound[] = {
     { ROW_VALUE, "Volume", volume_change, volume_value, NULL },

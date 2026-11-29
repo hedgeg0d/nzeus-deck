@@ -257,6 +257,23 @@ if test "$FLAVOUR" = debian; then
     echo "apply-overlay: App Store: $(($(wc -l < "$CAT") - 1)) programs listed, $(wc -l < "$AS/image-packages.txt") packages in the image"
 fi
 
+# The icon packs (Settings > Appearance > Icons): PNG pictures made on the PC by
+# apps/nzeus-gui/tools/make_icon_packs.py -> /usr/local/lib/nzeus/icons/<pack>/<size>/.
+# Without them the Deck shows its line icons (nothing breaks).
+ICONS=$REPO/core/deck-modern/icons
+if test -d "$ICONS"; then
+    n=0
+    for f in "$ICONS"/*/*/*.png; do              # (not put(): a PNG's header has a CR byte)
+        to=$ROOT/usr/local/lib/nzeus/icons/${f#"$ICONS"/}
+        mkdir -p "$(dirname "$to")"
+        rm -f "$to"
+        cp "$f" "$to"
+        chmod 644 "$to"
+        n=$((n + 1))
+    done
+    echo "apply-overlay: icon packs: $n pictures"
+fi
+
 # identity file checked by the RAM system before switch_root (PLAN.md "Boot flow")
 {
     echo "NZEUS_ROOTFS=1"

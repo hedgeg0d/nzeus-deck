@@ -64,6 +64,8 @@ const char *app_files_selected_name(void);
 const char *app_editor_path(void);       /* app_editor.c: the file open in the Editor */
 #include "nzui.h"
 #include "appstore.h"
+#include "iconpack.h"
+#include "icons.h"
 #include "settings.h"
 #include "theme.h"
 #include "wifi.h"
@@ -1263,6 +1265,7 @@ int main(int argc, char **argv)
     char cmd[600];
     snprintf(cmd, sizeof cmd, "cp %s/* /tmp/fake_sdcard/pictures/", pics);
     if (system(cmd) != 0) printf("FAIL  could not copy the test pictures from %s\n", pics);
+    setenv("NZ_ICON_DIR", NZ_REPO "/core/deck-modern/icons", 1);   /* the icon packs (iconpack.h) */
 
 
     /* the clock keeper: the console has no clock battery and starts in 1970;
@@ -2285,6 +2288,63 @@ int main(int argc, char **argv)
         check(home_selected() == 10 && !strcmp(home_tile_name(10), "Retro Games"), "Home: tile 10 (where Wi-Fi was) is Retro Games");
         ui_toast(""); frames(3);                      /* (drawn, without an earlier test's toast) */
         save("core_home_retro_tile");
+
+        /* ---- the icon packs (iconpack.h): Glossy by default, Flat, Classic ---- */
+        {
+            const lv_img_dsc_t *g = iconpack_get("terminal", 72);
+            check(iconpack_current() == ICONPACK_GLOSSY && g && g->header.w == 72 && g->header.h == 72 &&
+                  g->header.cf == LV_IMG_CF_TRUE_COLOR_ALPHA && g->data_size == 72 * 72 * 3 &&
+                  iconpack_get("terminal", 72) == g,
+                  "Icon packs: Glossy by default; a picture is read once (72 x 72, colour + see-through) and kept");
+            check(home_tile_icon_src(0) == g && home_tile_icon_src(10) == iconpack_get("retro-games", 72),
+                  "Icon packs: Home's tiles show the pack's pictures (Terminal, Retro Games)");
+            check(!iconpack_get("no-such-picture", 72) && !iconpack_get("../settings", 72) && !iconpack_get("Terminal", 72) &&
+                  !iconpack_get("terminal", 48) &&
+                  iconpack_get2("prog-no-such-program", "cat-games", 32) == iconpack_get("cat-games", 32) &&
+                  iconpack_get2("prog-2048", "cat-games", 32) != iconpack_get("cat-games", 32),
+                  "Icon packs: no picture (a missing key, a path, capitals, a size not made) = NULL; a program falls back to its category");
+            /* every key in both packs, in all three sizes */
+            int complete = 1;
+            const char *keys[] = { "terminal", "files", "editor", "python", "car", "web", "electronics", "arduino",
+                                   "claude", "media", "settings", "appstore", "retro-games", "cat-installed", "cat-tested",
+                                   "cat-nzeus", "cat-games", "cat-tools", "cat-internet", "cat-programming", "cat-python",
+                                   "cat-electronics", "cat-science", "cat-sound", "prog-2048", "prog-bastet", "prog-ninvaders",
+                                   "prog-nsnake", "prog-moon-buggy", "prog-greed", "prog-btop", "prog-mc", "prog-tmux", "prog-cmatrix" };
+            for (int pk = ICONPACK_FLAT; pk >= ICONPACK_GLOSSY; pk--) {
+                iconpack_set(pk);
+                for (unsigned k = 0; k < sizeof keys / sizeof *keys; k++)
+                    complete &= iconpack_get(keys[k], 72) && iconpack_get(keys[k], 32) && iconpack_get(keys[k], 24);
+            }
+            check(complete, "Icon packs: Glossy and Flat both have every app, category and tested program, in 72, 32 and 24 px");
+            iconpack_set(ICONPACK_FLAT);
+            const lv_img_dsc_t *f = iconpack_get("terminal", 72);
+            check(iconpack_loaded() == 1 && !strcmp(settings_get("icons", ""), "flat") && f && f != g,
+                  "Icon packs: Flat is saved (icons=flat); the Glossy pictures are let go, Flat's are read");
+            ui_open_app(APP_SETTINGS); frames(3); tap(14); frames(3);    /* (Home shows again) */
+            check(home_tile_icon_src(0) == iconpack_get("terminal", 72),
+                  "Icon packs: back on Home, its tiles are drawn with the new pack");
+            ui_toast(""); frames(3);
+            save("core_home_icons_flat");
+            iconpack_set(ICONPACK_CLASSIC);
+            ui_open_app(APP_SETTINGS); frames(3); tap(14); frames(3);
+            check(!iconpack_get("terminal", 72) && iconpack_loaded() == 0 && home_tile_icon_src(0) == icon_get(ICON_TERMINAL, 48),
+                  "Icon packs: Classic = the line icons as before (no pictures read)");
+            setenv("NZ_ICON_DIR", "/tmp/no_such_icon_dir", 1);
+            iconpack_set(ICONPACK_GLOSSY);
+            ui_open_app(APP_SETTINGS); frames(3); tap(14); frames(3);
+            check(!iconpack_get("terminal", 72) && home_tile_icon_src(0) == icon_get(ICON_TERMINAL, 48),
+                  "Icon packs: no picture files at all -> the line icons (nothing breaks)");
+            setenv("NZ_ICON_DIR", NZ_REPO "/core/deck-modern/icons", 1);
+            iconpack_set(ICONPACK_CLASSIC);                    /* (Home redraws when the pack changes) */
+            ui_open_app(APP_SETTINGS); frames(3); tap(14); frames(3);
+            iconpack_set(ICONPACK_GLOSSY);
+            ui_open_app(APP_SETTINGS); frames(3); tap(14); frames(3);
+            check(iconpack_get("prog-nzeus-emulators", 32) == iconpack_get("retro-games", 32) && iconpack_get("retro-games", 32),
+                  "Icon packs: Retro Games' program in the store (nzeus-emulators) has the Retro Games picture");
+            ui_toast(""); frames(3);
+            check(home_tile_icon_src(0) == iconpack_get("terminal", 72), "Icon packs: (test set-up) Glossy again");
+            save("core_home_icons_glossy");
+        }
         home_key(NZ_KEY_Y); frames(3);
         check(nzui_active() && !apps_focused(), "Home: Y opens the Tools list");
         save("core_home_tools_menu");

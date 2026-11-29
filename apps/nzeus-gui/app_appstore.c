@@ -35,6 +35,7 @@
 #include "lvgl.h"
 #include "app_runprog.h"
 #include "nzapps.h"
+#include "iconpack.h"
 #include "apps.h"
 #include "appstore.h"
 #include "bgjob.h"
@@ -57,7 +58,7 @@
 #define PAGE        100                      /* program rows on screen at a time */
 #define LOW_BATTERY 30                       /* below this (and not charging): ask first */
 #define CAT_SEARCH  AS_CAT_COUNT             /* the "Search: ..." category */
-#define LEFT_W      214                      /* the categories' width */
+#define LEFT_W      240                      /* the categories' width (with their pictures) */
 
 enum { ST_LIST, ST_DETAILS, ST_CHECKING, ST_INSTALLING, ST_REMOVING, ST_DONE,
        ST_ERROR, ST_BROKEN, ST_REPAIRING, ST_NO_CATALOG };
@@ -347,7 +348,10 @@ static void fill_page(int sel)
     for (int i = from; i < to; i++) {
         const AsEntry *e = as_get(S.idx[i]);
         row_texts(e, sub, sizeof sub, right, sizeof right);
-        nzlist_add(S.right, -1, e->name, sub, right);
+        int r = nzlist_add(S.right, -1, e->name, sub, right);
+        char key[112];                              /* its own picture, else its category's (icon packs) */
+        snprintf(key, sizeof key, "prog-%s", e->name);
+        if (r >= 0) iconpack_show(nzlist_icon_obj(S.right, r), iconpack_get2(key, home_category_key(e->category), 32), -1, 20);
     }
     if (nzlist_count(S.right)) nzlist_select(S.right, sel);
     if (!nzlist_count(S.right)) S.on_progs = 0;     /* nothing to move to */
@@ -383,6 +387,8 @@ static int build_categories(void)
     nzlist_clear(S.left);
     for (int i = 0; i < S.ncats; i++) {
         nzlist_add(S.left, -1, cat_name(S.cats[i]), NULL, NULL);
+        if (S.cats[i] < AS_CAT_COUNT)                   /* the category's picture (icon packs; Search has none) */
+            iconpack_show(nzlist_icon_obj(S.left, i), iconpack_get(home_category_key(S.cats[i]), 24), -1, 20);
         if (S.cats[i] == S.cat) sel = i;
     }
     nzlist_select(S.left, sel);
