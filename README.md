@@ -87,14 +87,14 @@ store on a phone. Open it from **Home page 2** (it is the first tile there). Pic
 category, pick a program, press **A**, confirm the question, and when it is done press **A** again to open it.
 You never need to type a Linux command.
 
-- **When it arrives:** the App Store comes in the release after at least 10 of its
-  programs have been tried on a real console. Until then it is only in test images
-  (the image build refuses a release list with fewer than 10 Tested programs).
-- **Tested or Should run:** every program so far is marked **Should run**: it
-  passed an automatic check on a PC copy of the system, but nobody has tried it on a
-  console yet, so a few may not behave well on a small screen. A **Tested** shelf
-  (programs tried on a real console, shown first) appears in the store once programs
-  are marked as tried in `tools/appstore/tested.txt`.
+- **When it arrives:** in the next release. A release needs at least 10 programs
+  tried on a real console (the image build refuses fewer); the first 10 are done.
+- **Tested or Should run:** programs on the **Tested** shelf (shown first) were
+  tried on a real console: 2048, bastet, ninvaders, nsnake, moon-buggy, greed,
+  btop, mc, tmux and cmatrix (see the [test report](docs/TEST-REPORT-2026-11.md)).
+  All the others are marked **Should run**: they passed an automatic check on a PC
+  copy of the system, but nobody has tried them on a console yet, so a few may not
+  behave well on a small screen. Tried programs are listed in `tools/appstore/tested.txt`.
 - **It needs Wi-Fi.** Programs are downloaded from Debian's own servers. Join a
   network in the Wi-Fi app first.
 - **The first install takes about a minute longer**, because the console also

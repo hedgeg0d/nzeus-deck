@@ -1,6 +1,6 @@
-#nzeus-appstore 1 built=2026-11-28 debian=12.15
+#nzeus-appstore 1 built=2026-11-29 debian=12.15
 0xffff	tools	prog	S	244	0.9-1	0xFFFF		Open Free Fiasco Firmware Flasher
-2048	games	prog	S	93	0.20220905.1556-1	2048		Slide and add puzzle game for text mode
+2048	games	prog	T	93	0.20220905.1556-1	2048		Slide and add puzzle game for text mode
 2ping	internet	prog	S	1220	4.5-1.1	2ping		Ping utility to determine directional packet loss
 2to3	python	prog	S	396	3.11.2-1	2to3		2to3 binary using python3
 2vcard	tools	prog	S	43715	0.6-4	2vcard		convert an addressbook to VCARD file format
@@ -360,7 +360,7 @@ base58	programming	prog	S	39	1.0.3-2	base58		Command line encoder and decoder fo
 basez	tools	prog	S	137	1.6.2-3	basez		base 16/32/64 encode/decode data to standard output
 bash-completion	tools	prog	S	1463	1:2.11-6	dh_bash-completion		programmable completion for the bash shell
 bash-static	tools	prog	S	2577	5.2.15-2+b13	bash-static		GNU Bourne Again SHell (static version)
-bastet	games	prog	S	3262	0.43-7+b1	bastet		ncurses Tetris clone with a bastard algorithm
+bastet	games	prog	T	3262	0.43-7+b1	bastet		ncurses Tetris clone with a bastard algorithm
 bat	tools	prog	S	7583	0.22.1-4	batcat		cat(1) clone with syntax highlighting and git integration
 batctl	internet	prog	S	236	2023.0-1	batctl		B.A.T.M.A.N. advanced control and management tool
 bats	tools	prog	S	158	1.8.2-1	bats		bash automated testing system
@@ -556,7 +556,7 @@ btcheck	tools	prog	S	84	2.1-5+b1	btcheck		downloaded data checker and a torrent 
 btest	programming	prog	S	169	0.72-1	btest		simple driver for basic unit tests
 btfs	tools	prog	S	6662	2.24-1+b2	btfs		access torrent files as a filesystem
 bti	internet	prog	S	40046	034-6+b1	bti		command line Twitter client
-btop	tools	prog	S	1565	1.2.13-1	btop		Modern and colorful command line resource monitor that shows
+btop	tools	prog	T	1565	1.2.13-1	btop		Modern and colorful command line resource monitor that shows
 btrbk	tools	prog	S	49742	0.32.5-1	btrbk		backup tool for btrfs subvolumes
 btrfs-compsize	tools	prog	S	38	1.5-1	compsize		calculate compression ratio of a set of files on btrfs
 btrfs-heatmap	tools	prog	S	389	9-1	btrfs-heatmap		Visualize the layout of data on your btrfs filesystem
@@ -833,7 +833,7 @@ cmake-curses-gui	programming	prog	S	95968	3.25.1-1	ccmake		curses based user int
 cmake-format	programming	prog	S	2535	0.6.13-3	cmake-format		source code formatter for cmake listfiles
 cmark	tools	prog	S	388	0.30.2-6	cmark		CommonMark parsing and rendering program
 cmark-gfm	tools	prog	S	933	0.29.0.gfm.6-6	cmark-gfm		CommonMark parsing and rendering program, GitHub flavor
-cmatrix	tools	prog	S	508	2.0-3	cmatrix		simulates the display from "The Matrix"
+cmatrix	tools	prog	T	508	2.0-3	cmatrix		simulates the display from "The Matrix"
 cmdtest	python	prog	S	1366	0.32.14.gcdfe14e-5	cmdtest		blackbox testing of Unix command line programs
 cme	programming	prog	S	57709	1.038-1	cme		Check or edit configuration data with Config::Model
 cmigemo	tools	prog	S	5234	1:1.2+gh0.20150404-8	cmigemo		Japanese incremental search tool written in C - binary
@@ -2372,7 +2372,7 @@ graywolf	electronics	prog	S	5244	0.1.6-4+b2	graywolf		Placement for digital VLSI
 grc	tools	prog	S	208	1.13.1-1	grc		generic colouriser for everything
 grcompiler	programming	prog	S	40476	5.2.1-0.2+b1	grcompiler		Compiler of smart (graphite) fonts
 grcov	tools	prog	S	8106	0.8.12-2+b1	grcov		Collects and aggregates code coverage information for multip
-greed	games	prog	S	519	4.2-1	greed		curses-based clone of the DOS free-ware game Greed
+greed	games	prog	T	519	4.2-1	greed		curses-based clone of the DOS free-ware game Greed
 greetd	tools	prog	S	1452	0.9.0-3	greetd		minimal Wayland login manager
 grepcidr	internet	prog	S	38	2.0-2	grepcidr		Filter IP addresses matching IPv4/IPv6 CIDR/network specific
 grepmail	internet	prog	S	44078	5.3104-5	grepmail		search mailboxes for mail matching an expression
@@ -3328,7 +3328,7 @@ mbt	science	prog	S	40890	3.6-3	mbt		memory-based tagger-generator and tagger
 mbtserver	science	prog	S	42035	0.14-2	mbtserver		Server extensions for the MBT tagger
 mbuffer	tools	prog	S	370	20230301+ds1-1	mbuffer		tool for buffering data streams
 mbw	tools	prog	S	22	1.2.2-1.1	mbw		memory bandwidth benchmark program
-mc	tools	prog	S	12797	3:4.8.29-2	mc		Midnight Commander - a powerful file manager
+mc	tools	prog	T	12797	3:4.8.29-2	mc		Midnight Commander - a powerful file manager
 mcabber	internet	prog	S	27216	1.1.2-2+b1	mcabber		small Jabber (XMPP) console client
 mccs	tools	prog	S	17858	1:1.1-10	mccs		multi-criteria CUDF solver
 mcl	science	prog	S	2942	1:22-282+ds-2	mcl		Markov Cluster algorithm
@@ -3521,7 +3521,7 @@ mono-runtime-sgen	tools	prog	S	55300	6.8.0.105+dfsg-3.3	mono-sgen		Mono runtime 
 monsterz	games	prog	S	74891	0.7.1-12+b1	monsterz		arcade puzzle game
 montage	science	prog	S	14863	6.0+dfsg-7+b8	mAdd		Toolkit for assembling FITS images into mosaics
 montage-gridtools	science	prog	S	4380	6.0+dfsg-7+b8	mConcatFit		Create files to run montage on the grid
-moon-buggy	games	prog	S	1047	1:1.0.51-13	moon-buggy		Drive a car across the moon
+moon-buggy	games	prog	T	1047	1:1.0.51-13	moon-buggy	A=space X=a Y=y	Drive a car across the moon
 moosefs-cli	tools	prog	S	363	3.0.117-1	mfscli		MooseFS CLI utility
 moosefs-client	tools	prog	S	2038	3.0.117-1	mfsappendchunks		MooseFS - client tools and mount utility
 moosefs-netdump	tools	prog	S	514	3.0.117-1	mfsnetdump		MooseFS network packet dump utility
@@ -3797,7 +3797,7 @@ nilfs-tools	tools	prog	S	1277	2.2.9-1	chcp		Continuous Snapshotting Log-structur
 nim	programming	prog	S	17804	1.6.10-2	nim		Nim programming language - compiler
 ninix-aya	games	prog	S	193491	5.0.9-1	ninix		Interactive fake-AI Ukagaka-compatible desktop mascot progra
 ninja-build	programming	prog	S	450	1.11.1-2~deb12u1	ninja		small build system closest in spirit to Make
-ninvaders	games	prog	S	516	0.1.1-4.1	ninvaders		A space invaders-like game using ncurses
+ninvaders	games	prog	T	516	0.1.1-4.1	ninvaders	A=space	A space invaders-like game using ncurses
 nitrocli	tools	prog	S	2670	0.2.4-2+b4	nitrocli		command line interface for Nitrokey devices
 nix-bin	programming	prog	S	106082	2.8.0-1.1	nix		Purely functional package manager (binaries)
 njs	internet	prog	S	929	0.7.9-2	njs		JavaScript for Nginx command-line utility
@@ -3845,7 +3845,7 @@ nsca-ng-client	internet	prog	S	222	1.6-6	send_nsca		Send monitoring commands to 
 nsf-shells	programming	prog	S	5575	2.3.0-1	nxsh		Next Scripting Framework (NSF): Object orientation for Tcl -
 nsis	programming	prog	S	7689	3.08-3+deb12u1	GenPat		Nullsoft Scriptable Install System (modified for Debian)
 nslcd-utils	tools	prog	S	576	0.9.12-4	chsh.ldap		utilities for querying LDAP via nslcd
-nsnake	games	prog	S	962	3.0.1-2.1	nsnake		classic snake game on the terminal
+nsnake	games	prog	T	962	3.0.1-2.1	nsnake		classic snake game on the terminal
 nsntrace	tools	prog	S	9510	4-1	nsntrace		perform network trace of a single process by using network n
 nss-passwords	tools	prog	S	1412	0.3-2	nss-passwords		read passwords from a Mozilla keyring
 nss-tlsd	internet	prog	S	59884	1.1-1.1	nss-tlsd		encrypted DNS name resolution daemon
@@ -9168,7 +9168,7 @@ tmispell-voikko	tools	prog	S	52654	0.7.1-5+b1	ispell		Ispell wrapper which uses 
 tml	programming	prog	S	1381	0.6.0-1+b5	tml		terminal markup language
 tmpl	programming	prog	S	3187	0.0~git20160209.0.8e77bc5-7+b7	tmpl		Command line interface to Go's text/template library - CLI u
 tmpreaper	tools	prog	S	120	1.6.17	tmpreaper		cleans up files in directories based on their age
-tmux	tools	prog	S	1732	3.3a-3	tmux		terminal multiplexer
+tmux	tools	prog	T	1732	3.3a-3	tmux		terminal multiplexer
 tmuxinator	programming	prog	S	36084	3.0.5-1	tmuxinator		Create and manage tmux sessions easily
 tmuxp	tools	prog	S	3981	1.27.0-1	tmuxp		tmux session manager
 tnat64	internet	prog	S	127	0.06-1+b1	tnat64		IPv4 to NAT64 redirector

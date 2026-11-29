@@ -31,6 +31,45 @@
 Also new: `nzeus/boot-log.txt` on the card (the start-up log and the first
 3 minutes), so a start that goes wrong can be looked at on a PC.
 
+## App Store on a real console (29 November 2026)
+
+R36S V2.7 (HiChip E3100), fresh install of the release over a used card (the
+data image kept), following [APP-STORE-CONSOLE-CHECKLIST.md](APP-STORE-CONSOLE-CHECKLIST.md).
+
+**The first 10 Tested programs.** Each one: installed from the App Store, opened
+from its Home tile, filled the screen, the buttons worked, START > Close went back.
+
+| Program | Installs | Opens | Buttons | Notes |
+|---|---|---|---|---|
+| 2048 | yes | yes | yes | D-pad slides the tiles |
+| bastet | yes | yes | yes | A starts, D-pad moves, Up turns, Down drops |
+| ninvaders | yes | yes | yes | needs `A=space` (start and fire); set in `tested.txt` |
+| nsnake | yes | yes | yes | A picks from its menu, D-pad steers |
+| moon-buggy | yes | yes | yes | needs `A=space X=a Y=y` (jump, fire, new game); set in `tested.txt` |
+| greed | yes | yes | yes | D-pad moves |
+| btop | yes | yes | yes | its graphs show as boxes (the font has no Braille dots) |
+| mc | yes | yes | yes | D-pad and A open folders |
+| tmux | yes | yes | yes | X types (on-screen keyboard), A = Enter; nothing left running after Close |
+| cmatrix | yes | yes | yes | Y (Ctrl+C) ends it |
+
+Also: `python3-serial` (a library) installed, and `import serial` works (3.5).
+
+**Checklist 7-10:**
+
+- Remove (the Games placeholder app): its Home tile and Settings page go; the
+  games, BIOS and saves folders are kept.
+- Wi-Fi dongle pulled during a download: "Debian's server did not answer. Try
+  again later." Nothing half-installed.
+- Card full before an install: "Not enough space: needs 68 MB, 21 MB free."
+- Card full during an install: "Not enough space on the card." **Found:** Repair
+  then stopped at `dpkg --configure -a` (a package was unpacked without one it
+  needs). Fixed: Repair goes on to `apt-get -f install`, which fetches it.
+- Power pulled during an install: the store offers Repair; Repair finished the install.
+- Speaker at volume 0: silent (the amp is off).
+
+Known: after a hard power-off or a re-plug, the Wi-Fi dongle sometimes does not
+join again until it is unplugged with the console off.
+
 ## PC test suites
 
 All run on a PC (WSL Ubuntu + Windows PowerShell 5.1) for this release.
