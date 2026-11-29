@@ -25,6 +25,7 @@
 #include "hw.h"
 #include "settings.h"
 #include "audio.h"
+#include "btaudio.h"
 #include "shot.h"
 #include "theme.h"
 #include "nzui.h"
@@ -325,6 +326,7 @@ void retro_init(void)
     brightness_wait = settings_get("brightness", NULL) ? 0 : -1;   /* set in update_status (see there) */
     if (settings_get("volume", NULL)) hw_set_volume(settings_get_int("volume", 70));
     if (settings_get_int("speaker", 1) == 0) hw_set_speaker(0);   /* off for headphones, as left last time */
+    btaudio_init();                                  /* Bluetooth headphones chosen last time: again */
     lv_init();
     nzeus_display_init();
     ui_init();
@@ -337,6 +339,7 @@ void retro_init(void)
 void retro_deinit(void)
 {
     hw_clock_save();                                 /* NZEUS closes: remember the time */
+    btaudio_close();                                 /* Bluetooth headphones: the speaker plays again */
     usbkbd_close();
     usbmouse_close();
 }
@@ -352,6 +355,7 @@ void retro_run(void)
     battery_off_check();                             /* "Battery empty": switch off when it's time */
     hw_clock_keep(nzeus_tick_ms());                  /* saves the time once a minute */
     shot_poll();                                     /* nzshot / nzpress / nztype requests */
+    btaudio_poll();                                  /* Bluetooth headphones: keeps their service going */
     ui_tick();                                        /* open apps do their work */
     if (audio_batch_cb && audio_loaded()) {           /* music: 44100 / 60 = 735 frames per picture */
         static int16_t sound[800 * 2];
@@ -361,10 +365,11 @@ void retro_run(void)
             pending = offset = 0;
             revision = audio_revision();
         }
-        /* the ALSA card plays 48 kHz songs as they are (no conversion), everything else at 44.1 kHz */
+        /* the ALSA card plays 48 kHz songs as they are (no conversion), everything else at 44.1 kHz;
+         * with Bluetooth headphones chosen always 44.1 kHz (what their sound service sends) */
         int rate = 0, channels = 0;
         audio_info(&rate, &channels);
-        int next_rate = rate == 48000 ? 48000 : AUDIO_RATE;
+        int next_rate = rate == 48000 && !btaudio_active() ? 48000 : AUDIO_RATE;
         if (next_rate != audio_out_rate) pending = offset = 0;
         audio_out_rate = next_rate;
         int frames = audio_out_rate / 60;             /* 735 or 800 per picture */

@@ -21,8 +21,8 @@ MSTRIP=$T/opt/ext-toolchain/bin/mips-mti-linux-gnu-strip
 SYSROOT=$T/mipsel-buildroot-linux-gnu/sysroot
 ARCH="-mips32r2 -march=mips32r2 -mtune=74kc -mfp32 -mhard-float -EL --sysroot=$SYSROOT"
 WARN="-Wall -Wextra -Wno-unused-parameter -Wno-format-truncation"   # (long device names are cut on purpose)
-SRC="main.c util.c eir.c store.c mgmt.c sdp.c hid.c hogp.c io.c"
-LIBSRC="util.c eir.c store.c sdp.c"
+SRC="main.c util.c eir.c store.c mgmt.c sdp.c hid.c hogp.c io.c sbc.c a2dp.c"
+LIBSRC="util.c eir.c store.c sdp.c sbc.c"
 mkdir -p "$B"
 
 # copy sources to the Linux disk first (paths with spaces + faster); the

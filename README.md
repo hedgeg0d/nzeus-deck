@@ -90,7 +90,7 @@ Mac and Linux steps, and what to do if the screen stays black:
 - **Everyday:** Terminal (on-screen keyboard, sessions, copy and paste), Files,
   Editor, Python 3, Notes, a web browser, Media (music), Images, Calculator, Clock
   (calendar, stopwatch, timer)
-- **Connect:** Wi-Fi and Bluetooth (join networks, pair keyboards and mice, and
+- **Connect:** Wi-Fi and Bluetooth (join networks, pair keyboards, mice and headphones, and
   scanners that show an "ID card" for each network or device), Claude and WhatsApp
   through your own PC or phone
 - **Bench and car:** Car (live engine data, fault codes and readiness over an OBD-II
@@ -158,6 +158,12 @@ follow [the checklist](docs/APP-STORE-CONSOLE-CHECKLIST.md).
 - **Hardware:** the console's own screen with correct colours, buttons, brightness,
   battery and charger readings, power-off and restart.
 - **Sound:** speaker and headphones.
+- **Bluetooth sound:** classic Bluetooth headphones and speakers (A2DP with SBC,
+  the codec every Bluetooth headphone has). Pair them in Settings > Bluetooth and
+  choose them in Settings > Sound > Output; Media, the Deck's other sounds and
+  full-screen programs that use ALSA's default device play on them. The speaker
+  plays again as soon as they disconnect. New: tested on the PC (the sound is
+  checked with Debian's own SBC decoder); the first console test is still to come.
 - **Connections:** USB networking and SSH from a PC, USB host mode (keyboards,
   sticks), and Wi-Fi with an RTL8821CU dongle.
 - **Install:** `install.bat` puts the system on the console's own SD card as two
@@ -165,7 +171,7 @@ follow [the checklist](docs/APP-STORE-CONSOLE-CHECKLIST.md).
 
 ### Not done yet
 
-- Bluetooth audio and game controllers
+- Bluetooth game controllers, Bluetooth LE Audio and other codecs than SBC (AAC, aptX, LDAC)
 - HDMI and sleep (both researched, not running yet)
 - Games and emulators
 - The upper 128 MiB of RAM ([how it works](docs/WRITEUP.md) explains why)

@@ -79,6 +79,7 @@ int eir_parse(const uint8_t *eir, size_t len, struct eir_info *out);   /* 0 ok, 
 const char *kind_from_class(uint32_t cod);       /* "keyboard", "mouse", ... */
 const char *kind_from_appearance(uint16_t ap);
 int class_is_hid(uint32_t cod);                  /* a keyboard/mouse/gamepad... */
+int class_is_audio(uint32_t cod);                /* headphones, a speaker, a headset... */
 int appearance_is_hid(uint16_t ap);
 
 /* ---------- the key store on the SD card (store.c) ---------- */
@@ -255,6 +256,46 @@ struct hidp_connlist_req { uint32_t cnum; struct hidp_conninfo *ci; };
 /* ---------- LE keyboards/mice: HID over GATT (hogp.c) ---------- */
 int hogp_run(const struct bt_device *d);   /* runs until the device disconnects */
 
+/* ---------- SBC: the sound codec of Bluetooth headphones (sbc.c) ---------- */
+#define SBC_SUBBANDS 8
+#define SBC_BLOCKS   16
+#define SBC_FRAME_SAMPLES (SBC_SUBBANDS * SBC_BLOCKS)   /* 128 stereo samples per frame */
+struct sbc_enc {
+    int freq;                /* 2 = 44.1 kHz, 3 = 48 kHz (the frame header's numbers) */
+    int joint;               /* 1 = joint stereo, 0 = plain stereo */
+    int bitpool;             /* 2..250: more = better sound, bigger frames */
+    int16_t X[2][80];        /* the filter bank's last 80 samples, per channel */
+};
+int  sbc_enc_init(struct sbc_enc *e, int rate, int joint, int bitpool);   /* 0 ok */
+int  sbc_frame_len(const struct sbc_enc *e);                              /* bytes per frame */
+/* 128 stereo samples (L R L R ...) -> one frame in out; returns its length */
+int  sbc_encode(struct sbc_enc *e, const int16_t *pcm, uint8_t *out);
+void sbc_bit_alloc(int freq, int bitpool, const int sf[2][SBC_SUBBANDS], int bits[2][SBC_SUBBANDS]);
+uint8_t sbc_crc8(const uint8_t *data, int nbits);
+
+/* ---------- A2DP: sound to headphones and speakers (a2dp.c) ---------- */
+#define PSM_AVDTP 0x0019
+#define A2DP_PCM_MAX 22050                 /* stereo samples that may wait (0.5 s) */
+struct a2dp {                              /* the audio service (nzeus-bt audio ADDR) */
+    bdaddr_t peer;                         /* the headphones */
+    char name[64];
+    char state[16], why[120];              /* what the Deck shows (audio.state) */
+    int lfd;                               /* listening on PSM 25 (they call us), -1 = no */
+    int pcm;                               /* the socket the sound comes in on */
+    volatile int *stop;                    /* set by SIGTERM: stop now */
+    int speaker_muted;                     /* 1 = WE switched the speaker off */
+    int gain;                              /* volume, 32768 = 1.0 */
+    int16_t pcmbuf[A2DP_PCM_MAX * 2];      /* sound waiting to be sent */
+    int npcm;
+    long dropped;                          /* samples dropped (too much waiting) */
+    int sent, lost;                        /* media packets sent / not sent */
+};
+int  a2dp_pcm_socket(void);
+int  a2dp_session(struct a2dp *a, int sig, int initiator);   /* one connection, until it ends */
+void a2dp_state(struct a2dp *a, const char *state, const char *why);
+void a2dp_speaker(struct a2dp *a, int mute);
+int  cmd_feed(void);
+
 /* ---------- operating system layer (io.c) ---------- */
 /* Everything that touches the real kernel goes through these, so the PC
  * tests can swap them for fakes (built with -DNZBT_FAKE). */
@@ -264,6 +305,7 @@ int io_l2cap_connect(const bdaddr_t *a, uint8_t addr_type, uint16_t psm, uint16_
 int io_l2cap_listen(uint16_t psm, int sec_level);
 void io_set_local_addr(const bdaddr_t *a);           /* bind channels to our controller */
 int io_l2cap_accept(int lfd, bdaddr_t *peer);
+int io_l2cap_omtu(int fd);                           /* the biggest packet we may send on it */
 int io_hidp_add(struct hidp_connadd_req *req);
 int io_hidp_del(const bdaddr_t *a);
 int io_hidp_list(struct hidp_conninfo *ci, int max);

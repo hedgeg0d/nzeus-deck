@@ -140,6 +140,20 @@ int io_l2cap_accept(int lfd, bdaddr_t *peer)
     return fd;
 }
 
+/* The biggest packet the device takes on this channel ("outgoing MTU"),
+ * agreed when the channel opened. A2DP fits its sound packets to it. */
+#define SOL_L2CAP     6
+#define L2CAP_OPTIONS 0x01
+struct l2cap_options { uint16_t omtu, imtu, flush_to; uint8_t mode, fcs, max_tx; uint16_t txwin_size; };
+int io_l2cap_omtu(int fd)
+{
+    struct l2cap_options o;
+    socklen_t len = sizeof(o);
+    memset(&o, 0, sizeof(o));
+    if (getsockopt(fd, SOL_L2CAP, L2CAP_OPTIONS, &o, &len) < 0 || o.omtu < 48) return 672;   /* (672 = the usual) */
+    return o.omtu;
+}
+
 static int hidp_ctl(void)
 {
     return socket(AF_BLUETOOTH, SOCK_RAW | SOCK_CLOEXEC, BTPROTO_HIDP);
@@ -269,6 +283,14 @@ int io_l2cap_accept(int lfd, bdaddr_t *peer)
     buf[n] = 0;
     if (strncmp(buf, "FROM ", 5) || addr_parse(buf + 5, peer)) { close(fd); return -1; }
     return fd;
+}
+
+/* the fake's channels take NZBT_FAKE_OMTU bytes (default 672, like most devices) */
+int io_l2cap_omtu(int fd)
+{
+    const char *m = getenv("NZBT_FAKE_OMTU");
+    (void)fd;
+    return m ? atoi(m) : 672;
 }
 
 int io_hidp_add(struct hidp_connadd_req *req)

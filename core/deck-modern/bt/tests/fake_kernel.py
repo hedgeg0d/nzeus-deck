@@ -6,6 +6,7 @@ The test build of nzeus-bt (-DNZBT_FAKE) connects to Unix sockets in a folder
 instead of real Bluetooth sockets:
     mgmt         the management socket (same binary messages as the kernel)
     l2cap        data channels: first message "CONNECT addr type psm cid sec"
+                 (PSM 25 = AVDTP: headphones, see A2dpSink)
     hidp         HIDP ioctls as text ("DEL addr", "LIST")
     uhid         /dev/uhid (same binary uhid_event messages as the kernel)
     listen-<psm> created BY nzeus-bt; our fake devices connect there
@@ -90,12 +91,13 @@ class Device:
     """A Bluetooth device near the fake console."""
     def __init__(self, addr, kind, addr_type=0, name="", cod=0, appearance=None, rssi=-60,
                  pairing="passkey", eir_name=True, sdp=None, gatt=None, le_also=False,
-                 reachable=True, extra=b""):
+                 reachable=True, extra=b"", a2dp=None):
         self.addr, self.kind, self.addr_type, self.name = addr, kind, addr_type, name
         self.cod, self.appearance, self.rssi, self.pairing = cod, appearance, rssi, pairing
         self.eir_name, self.sdp, self.gatt, self.le_also = eir_name, sdp or {}, gatt, le_also
         self.reachable = reachable
         self.extra = extra           # more advert records, sent as they are (maker data, TX power...)
+        self.a2dp = a2dp             # an A2dpSink: headphones
 
     def eir(self, with_name):
         e = b""
@@ -111,6 +113,72 @@ class Device:
         if self.addr_type == 0 and self.cod:
             e += bytes([4, 0x0D]) + struct.pack("<I", self.cod)[:3]
         return e + self.extra
+
+
+def a2dp_sdp_answer():
+    """an "Audio Sink" record (UUID 0x110B): the device plays music"""
+    return de_seq(de_record({0x0000: de_uint32(0x10003), 0x0001: de_seq(de_uuid16(0x110B))}))
+
+
+class A2dpSink:
+    """Fake headphones: answers AVDTP (PSM 25) like a real music sink and
+    keeps the sound packets nzeus-bt sends. The first channel a device opens
+    is the signalling channel, the second one (after OPEN) the media channel."""
+    def __init__(self, seps=((1, 1, 0),), sbc_caps=bytes([0xFF, 0xFF, 2, 53]), refuse_config=False,
+                 extra_caps=b"\x08\x00"):
+        self.seps = list(seps)               # (seid, is_sink, in_use)
+        self.sbc_caps = sbc_caps             # freq|mode, blocks|subbands|alloc, min, max bitpool
+        self.refuse_config = refuse_config
+        self.extra_caps = extra_caps         # more capabilities (delay reporting) - nzeus-bt must cope
+        self.sig = self.media = None
+        self.config = None
+        self.opened = self.started = False
+        self.commands = []                   # the commands nzeus-bt sent (signal numbers)
+        self.answers = []                    # nzeus-bt's answers to OUR commands
+        self.packets = []                    # media packets
+        self.label = 0
+
+    def caps(self):
+        return b"\x01\x00" + b"\x07\x06\x00\x00" + self.sbc_caps + self.extra_caps
+
+    def on_sig(self, sock, data):
+        label, mtype, sig = data[0] >> 4, data[0] & 3, data[1] & 0x3F
+        if mtype != 0:                       # an answer to a command we sent
+            self.answers.append(data)
+            return
+        self.commands.append(sig)
+
+        def accept(payload=b""):
+            sock.send(bytes([label << 4 | 2, sig]) + payload)
+
+        if sig == 0x01:                      # DISCOVER
+            accept(b"".join(bytes([seid << 2 | in_use << 1, is_sink << 3]) for seid, is_sink, in_use in self.seps))
+        elif sig in (0x02, 0x0C):            # GET_(ALL_)CAPABILITIES
+            accept(self.caps())
+        elif sig == 0x03:                    # SET_CONFIGURATION
+            if self.refuse_config:
+                return sock.send(bytes([label << 4 | 3, sig, 0x07, 0x29]))
+            self.config = bytes(data[2:])
+            accept()
+        elif sig == 0x06:                    # OPEN
+            self.opened = True
+            accept()
+        elif sig == 0x07:                    # START
+            self.started = True
+            accept()
+        elif sig == 0x09:                    # SUSPEND
+            self.started = False
+            accept()
+        elif sig in (0x08, 0x0A):            # CLOSE, ABORT
+            self.opened = self.started = False
+            accept()
+        else:
+            sock.send(bytes([label << 4 | 1, sig]))
+
+    def command(self, sig, payload=b""):
+        """the headphones send a command (e.g. SUSPEND) to nzeus-bt"""
+        self.label = (self.label + 1) & 15
+        self.sig.send(bytes([self.label << 4, sig]) + payload)
 
 
 class Gatt:
@@ -255,6 +323,14 @@ class FakeKernel:
             self.att_sockets.pop(info, None)
         if kind == "uhid" and info is not None:
             info["closed"] = True
+        if kind == "avdtp":                  # a headphones channel closed
+            sink, role = info
+            if role == "sig":
+                sink.sig = None
+                sink.opened = sink.started = False
+                sink.config = None
+            elif sink.media is sock:
+                sink.media = None
         sock.close()
 
     # ---------------- mgmt ----------------
@@ -591,6 +667,14 @@ class FakeKernel:
                 return sock.send(b"ERR 22")
             self.connected.setdefault(a, 0)
             self.sel.register(sock, selectors.EVENT_READ, ("hidchan", (d, psm)))
+        elif psm == 25 and t == 0 and d.a2dp is not None:
+            sink = d.a2dp
+            role = "sig" if sink.sig is None else "media"
+            if role == "media" and not sink.opened:
+                return sock.send(b"ERR 111")
+            setattr(sink, role, sock)
+            self.connected.setdefault(a, 0)
+            self.sel.register(sock, selectors.EVENT_READ, ("avdtp", (sink, role)))
         elif cid == 4 and t != 0 and d.gatt is not None:
             self.connected.setdefault(a, t)
             self.att_sockets[a] = sock
@@ -616,6 +700,22 @@ class FakeKernel:
         cont = bytes([2]) + struct.pack(">H", offset + len(piece)) if rest else b"\0"
         body = struct.pack(">H", len(piece)) + piece + cont
         sock.send(bytes([0x07]) + tid + struct.pack(">H", len(body)) + body)
+
+    def on_avdtp(self, sock, data, info):
+        sink, role = info
+        if role == "media":
+            sink.packets.append(bytes(data))
+        else:
+            sink.on_sig(sock, data)
+
+    def hang_up(self, addr):
+        """the headphones go away (switched off): their channels close"""
+        with self.lock:
+            sink = self.devices[addr].a2dp
+            for s in (sink.media, sink.sig):
+                if s is not None:
+                    self.drop(s, "avdtp", (sink, "media" if s is sink.media else "sig"))
+            self.disconnect(addr)
 
     def on_hidchan(self, sock, data, info):
         d, psm = info

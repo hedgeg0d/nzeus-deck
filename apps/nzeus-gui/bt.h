@@ -1,7 +1,8 @@
 #ifndef NZEUS_BT_H
 #define NZEUS_BT_H
 
-/* Bluetooth keyboards and mice (the Settings app's Bluetooth section).
+/* Bluetooth keyboards, mice and headphones (the Settings app's Bluetooth section;
+ * the sound itself: btaudio.c).
  *
  * The real work is done by two programs on the SD card (core/deck-modern/bt/README.md):
  *   nzeus/bin/nzeus-bt-up.sh   switches Bluetooth on (add-ons, firmware, service)
@@ -24,7 +25,7 @@ typedef struct {
     char kind[16];        /* keyboard, mouse, keyboard+mouse, phone, ... */
     char type[8];         /* classic, le, dual */
     int  rssi;            /* signal in dBm (-40 strong ... -90 weak; 0 = unknown) */
-    int  supported;       /* scan: 1 = a keyboard/mouse NZEUS can use */
+    int  supported;       /* scan: 1 = a keyboard/mouse/headphones NZEUS can use */
     int  connected;       /* my devices: 1 = connected now */
 } BtDev;
 
@@ -35,7 +36,7 @@ enum { BT_EV_NONE,        /* nothing new */
        BT_EV_ENTER,       /* the DEVICE shows a number: ask for it, then bt_pair_answer() */
        BT_EV_INFO,        /* text = something to show small */
        BT_EV_PAIRED,
-       BT_EV_DONE,        /* connected (or connecting, for LE devices): finished */
+       BT_EV_DONE,        /* connected (or connecting, for LE devices; text "Audio" = headphones): finished */
        BT_EV_ERROR };     /* text = what went wrong, in plain words */
 
 void bt_poll(void);                     /* collect finished background jobs; ask status every 3 s */

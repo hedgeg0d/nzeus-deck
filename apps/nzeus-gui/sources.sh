@@ -11,8 +11,8 @@ UI_FILES="theme.c settings.c icons.c font_mono24.c hw.c hw_modern.c app_settings
 # (carscan_sample.c, the sample scan, is NOT here: only the report's PC test uses it -
 #  build_carreport_test.sh compiles it itself - so it never reaches the console.)
 UI_FILES="$UI_FILES dtc_db.c carsum.c carscan.c fordscan.c carlog.c carreport.c carreport_text.c carreport_pdf.c font_report.c"
-# Bluetooth keyboards and mice (the Settings app's Bluetooth section)
-UI_FILES="$UI_FILES bt.c"
+# Bluetooth keyboards and mice (the Settings app's Bluetooth section) + headphones (btaudio.c)
+UI_FILES="$UI_FILES bt.c btaudio.c"
 CONSOLE_FILES="core.c usbmouse.c usbkbd.c"
 # other people's code, used as it is (compiled without our warning checks)
 THIRD_FILES="vterm/src/encoding.c vterm/src/keyboard.c vterm/src/mouse.c vterm/src/parser.c

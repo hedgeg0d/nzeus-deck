@@ -1,7 +1,8 @@
 # nzeus-bt: NZEUS Deck's Bluetooth program (SD Debian)
 
 `nzeus-bt` finds, pairs and connects Bluetooth keyboards and mice (classic
-HID and Bluetooth Low Energy) through the kernel's management socket,
+HID and Bluetooth Low Energy), and plays sound on classic Bluetooth headphones
+and speakers (A2DP, see "Sound" below), through the kernel's management socket,
 and keeps the pairings in the Deck's folder on `/data`
 (`/data/nzeus/deck/nzeus/bluetooth`). The Deck runs it through the small
 wrapper `../nzeus-bt` (installed as `deck-bin/nzeus-bt`, the program itself as
@@ -50,6 +51,10 @@ line starting with `error ` (stop) or `warning ` (worked, but read this).
 | `nzeus-bt list` | paired devices: `ADDRESS<TAB>NAME<TAB>KIND<TAB>TYPE<TAB>connected/not-connected` (TYPE classic/le) |
 | `nzeus-bt remove ADDR` | `removed` (forgets the key) |
 | `nzeus-bt daemon` | the background service (started by ../nzeus-bt-up.sh) |
+| `nzeus-bt audio ADDR` | the sound service for paired headphones (runs until stopped; the Deck starts it): log lines `audio: STATE[ - why]` |
+| `nzeus-bt audio-stop` | `stopped` / `not running` (the speaker plays again) |
+| `nzeus-bt audio-status` | `key=value` lines: `state=` (stopped, waiting, connecting, connected, streaming, paused), `addr=`, `name=`, `pid=`, `why=` |
+| `nzeus-bt feed` | reads 44.1 kHz 16-bit stereo on stdin and passes it to the sound service (never waits; drops it when no service runs) |
 
 `pair` progress lines (one per line, first word = what happened):
 
@@ -63,6 +68,50 @@ line starting with `error ` (stop) or `warning ` (worked, but read this).
 | `pin 482913 - type it on the keyboard, then press Enter` | old keyboard: show the PIN like a passkey |
 | `pin 0000 - using the usual PIN ...` | old mouse: info only |
 | `paired` | keys saved |
+| `audio - ready for sound: ...` | headphones/speaker paired (no keyboard part): the Deck chooses it as the sound output |
 | `connected` / `connecting - ...` | done |
 | `error ...` | failed: show the text |
 | `warning ...` | worked, show the text small |
+
+## Sound: Bluetooth headphones and speakers (A2DP)
+
+No BlueZ, no PulseAudio/PipeWire, no bluez-alsa: those need D-Bus and
+`bluetoothd`, which the SD Debian keeps out on purpose (RAM, and `bluetoothd`
+would fight `nzeus-bt` over the dongle). `nzeus-bt` does A2DP itself, like it
+does keyboards:
+
+| Part | File | What it does |
+| --- | --- | --- |
+| SBC encoder | `src/sbc.c` | 8 subbands, 16 blocks, loudness, joint stereo/stereo, 44.1 or 48 kHz, whole-number maths. Bitpool 53 (about 330 kbit/s) unless the headphones want less. |
+| AVDTP / A2DP | `src/a2dp.c` | PSM 25: DISCOVER, GET_CAPABILITIES, SET_CONFIGURATION, OPEN, START as the caller; answers the same commands (and SUSPEND, CLOSE, ABORT, DELAY_REPORT) when the headphones call. Media = RTP packets with as many SBC frames as fit the channel's MTU. |
+| The service | `src/main.c` `cmd_audio` | calls the headphones (again after 3, 5, 10, 20, 30 s while they are away; after 10 minutes without them it only waits for their call), takes their calls on PSM 25, waits while Bluetooth is off. |
+
+Where the sound comes from: a datagram socket, `/tmp/nzeus-bt-audio.sock`
+(mode 0666), raw 44.1 kHz 16-bit stereo:
+
+- the Deck sends a copy of its own sound (`apps/nzeus-gui/btaudio.c`, from `hw_pcm_write`);
+- while headphones are chosen, the Deck writes `/etc/asound.conf`: ALSA's
+  `default` device plays on the speaker as always and pipes a copy through
+  `nzeus-bt feed` (ALSA's `file` plugin), so full-screen programs that use the
+  default device are heard too. Choosing "Speaker" removes the file (only a file
+  starting with the Deck's own first line is ever removed).
+
+The speaker keeps the time (the copy goes out as fast as the speaker takes it);
+the service switches the speaker off (the sound driver's `headphones` setting,
+like Settings > Sound > Speaker) while the headphones play and on again when
+they pause or disconnect. A speaker the user had switched off stays off. The
+volume comes from `/tmp/nzeus-bt-audio.volume` (the Deck's 0..100, same curve
+as the console's volume). State for the Deck: `/tmp/nzeus-bt-audio.state`.
+
+Tested on the PC only (`tests/test_flows.py` section 12, x86 + MIPS): pairing,
+both directions of AVDTP, RTP headers, volume, pause/resume, disconnect
+fallback, Bluetooth off/on, `feed`; the sound is decoded with Debian's own
+libsbc (not our code) and must come back as the same tone (SNR > 40 dB at
+bitpool 53). Not known until a console test: how it sounds through real
+headphones, the CPU load of the encoder at 900 MHz (estimated a few per cent),
+and how well the RTL8821CU shares the radio between Wi-Fi and A2DP.
+
+Limits: classic Bluetooth only (no LE Audio), SBC only (no AAC/aptX/LDAC),
+44.1 kHz input. There is no SDP server, so headphones that only reconnect
+after looking up the console's "audio source" record may not call by
+themselves: the service calls them instead.

@@ -6,6 +6,8 @@
  *   nzeus-bt connect ADDR | disconnect ADDR | remove ADDR
  *   nzeus-bt list
  *   nzeus-bt daemon            (background helper, started by nzeus-bt-up.sh)
+ *   nzeus-bt audio ADDR        (sound to paired headphones; a2dp.c) | audio-stop | audio-status
+ *   nzeus-bt feed              (a program's sound on stdin -> the audio service)
  *
  * Output is meant for both people and the NZEUS Settings app: one result per
  * line, fields separated by TABs where a line describes a device.
@@ -18,6 +20,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <unistd.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include "bt.h"
 
@@ -172,6 +175,12 @@ static int found_is_hid(const struct found *f)
     if (f->has_cod && class_is_hid(f->cod)) return 1;
     if (f->has_app && appearance_is_hid(f->appearance)) return 1;
     return f->hid_uuid;
+}
+
+/* classic headphones / speakers (A2DP sound; Bluetooth LE Audio is not supported) */
+static int found_is_audio(const struct found *f)
+{
+    return f->has_cod && class_is_audio(f->cod);
 }
 
 static void save_scan_cache(void)
@@ -590,9 +599,9 @@ static int cmd_scan(int seconds, int survey)
         const char *t = f->both ? "dual" : (f->type == ADDR_BREDR ? "classic" : "le");
         if (survey) { print_survey_line(f); continue; }
         addr_str(&f->addr, a);
-        /* address, name, kind, type, signal (dBm), usable as keyboard/mouse */
+        /* address, name, kind, type, signal (dBm), usable (keyboard/mouse, or headphones/speaker) */
         printf("%s\t%s\t%s\t%s\t%d\t%s\n", a, f->name[0] ? f->name : "(no name)", found_kind(f), t,
-               f->rssi, found_is_hid(f) ? "yes" : "no");
+               f->rssi, found_is_hid(f) || found_is_audio(f) ? "yes" : "no");
     }
     return 0;
 }
@@ -719,6 +728,19 @@ static void unpair_kernel(const bdaddr_t *a, uint8_t type)
     req(MGMT_OP_REMOVE_DEVICE, cp, 7, NULL, NULL, 5000);
 }
 
+/* Does the device list a music player ("Audio Sink", UUID 0x110B) over SDP? */
+static int audio_has_a2dp(const bdaddr_t *a)
+{
+    static uint8_t buf[2048];
+    int fd = io_l2cap_connect(a, ADDR_BREDR, PSM_SDP, 0, 0, 10000), n;
+    if (fd < 0) return 0;
+    n = sdp_query(fd, 0x110B, buf, sizeof(buf), 10000);
+    close(fd);
+    return n > 2;                                  /* (2 bytes = an empty list) */
+}
+
+static int is_audio(const struct bt_device *d) { return !strcmp(d->kind, "audio"); }
+
 static int cmd_pair(const char *addr_s, const char *pin)
 {
     static struct bt_device d, old;
@@ -764,6 +786,19 @@ static int cmd_pair(const char *addr_s, const char *pin)
     snprintf(d.kind, sizeof(d.kind), "%s", found_kind(&g_pair_info));
     d.cod = g_pair_info.cod;
     d.appearance = g_pair_info.appearance;
+    if (d.addr_type == ADDR_BREDR && found_is_audio(&g_pair_info)) {
+        /* headphones / a speaker: no keyboard part to connect. The sound
+         * itself goes through the audio service (nzeus-bt audio ADDR). */
+        snprintf(d.kind, sizeof(d.kind), "audio");
+        update_device(&a, d.addr_type, set_hid_info, &d);
+        if (store_load(&a, &d) != 0 || !d.has_linkkey)
+            printf("warning the kernel gave no pairing key to store: the device must pair again after a restart\n");
+        allow_device(&d);
+        if (!audio_has_a2dp(&a))
+            printf("warning the device did not list music playback (A2DP): sound may not work\n");
+        printf("audio - ready for sound: choose it in Settings > Sound > Output\n");
+        return 0;
+    }
     if (d.addr_type == ADDR_BREDR) {
         if (hid_fetch_sdp(&a, &d, 10000) != 0)
             printf("warning the device sent no keyboard/mouse description (connect will try the simple 'boot' mode)\n");
@@ -808,6 +843,11 @@ static int cmd_connect(const char *addr_s)
     static struct bt_device d;
     int r = load_paired(addr_s, &d);
     if (r) return r;
+    if (is_audio(&d)) {
+        printf("error %s is headphones/a speaker: choose it in Settings > Sound > Output (or run: nzeus-bt audio %s)\n",
+               addr_s, addr_s);
+        return 1;
+    }
     open_ready(1, NULL);
     M.on_event = quiet_event;
     if (is_le(&d)) {
@@ -1055,7 +1095,7 @@ static void reconnect_all_classic(void)
     n = store_list(&devs);
     for (i = 0; i < n; i++) {
         char a[18];
-        if (is_le(&devs[i]) || !devs[i].has_linkkey || hid_is_attached(&devs[i].addr)) continue;
+        if (is_le(&devs[i]) || is_audio(&devs[i]) || !devs[i].has_linkkey || hid_is_attached(&devs[i].addr)) continue;
         addr_str(&devs[i].addr, a);
         if (hid_connect(&devs[i], 5000) == 0) log_line("%s: %s\n", a, "connected");
         else log_line("%s: %s\n", a, "not reachable now (it will connect when you press a key)");
@@ -1118,6 +1158,150 @@ static int cmd_daemon(void)
     return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* audio: sound to paired headphones / speakers (a2dp.c)               */
+/* ------------------------------------------------------------------ */
+static int audio_pid(void)
+{
+    FILE *f = fopen(io_runfile("audio.pid"), "r");
+    int pid = 0;
+    if (!f) return 0;
+    if (fscanf(f, "%d", &pid) != 1) pid = 0;
+    fclose(f);
+    if (pid > 0 && pid != getpid() && kill(pid, 0) == 0) return pid;
+    return 0;
+}
+
+/* stops a running audio service (it switches the speaker back on itself) */
+static int stop_audio(void)
+{
+    int pid = audio_pid(), i;
+    if (!pid) return 0;
+    kill(pid, SIGTERM);
+    for (i = 0; i < 40 && kill(pid, 0) == 0; i++) usleep(100 * 1000);
+    return 1;
+}
+
+/* Is Bluetooth switched on? (also learns our controller's address) */
+static int audio_bt_ready(void)
+{
+    struct ctl_info ci;
+    int ok;
+    if (mgmt_open(&M) < 0) return 0;
+    M.on_event = quiet_event;
+    g_index = mgmt_pick_index(&M);
+    ok = g_index >= 0 && read_info(&ci) == 0;
+    if (ok) io_set_local_addr(&ci.addr);
+    mgmt_close(&M);
+    return ok && (ci.current & MGMT_SETTING_POWERED);
+}
+
+/* waits up to ms for the stop signal, the sound socket (emptied: nothing
+ * plays it, the speaker has it anyway) or a call on PSM 25 (returns 1) */
+static int audio_idle(struct a2dp *a, int ms)
+{
+    struct pollfd p[2];
+    static int16_t junk[2048];
+    p[0].fd = a->pcm; p[0].events = POLLIN; p[0].revents = 0;
+    p[1].fd = a->lfd; p[1].events = POLLIN; p[1].revents = 0;
+    if (poll(p, 2, ms) <= 0) return 0;
+    if (p[0].revents & POLLIN)
+        while (recv(a->pcm, junk, sizeof(junk), MSG_DONTWAIT) > 0) {}
+    return (p[1].revents & POLLIN) ? 1 : 0;
+}
+
+/* The audio service: keeps sound going to one paired headphone/speaker.
+ * It calls the device (again after 3, 5, 10, 20, 30 s... while it is away;
+ * after 10 minutes without it, it stops calling and only waits for the
+ * device to call), and takes the device's own calls on PSM 25. */
+#define AUDIO_GIVE_UP_MS (10 * 60 * 1000LL)
+static int cmd_audio(const char *addr_s)
+{
+    static struct bt_device d;
+    static struct a2dp a;
+    static const int wait_s[] = { 3, 5, 10, 20, 30 };
+    struct sigaction sa;
+    FILE *pf;
+    long long next_call = 0, last_seen;
+    int tries = 0, r = load_paired(addr_s, &d);
+    if (r) return r;
+    if (is_le(&d)) { printf("error %s is a Bluetooth LE device: only classic headphones/speakers play sound\n", addr_s); return 1; }
+    stop_audio();                                  /* one service at a time (maybe for other headphones) */
+    memset(&a, 0, sizeof(a));
+    a.peer = d.addr;
+    snprintf(a.name, sizeof(a.name), "%s", d.name[0] ? d.name : addr_s);
+    a.stop = &g_stop;
+    a.lfd = -1;
+    a.gain = 32768 * 49 / 100;                     /* (70 %, until the Deck's volume file is read) */
+    a.pcm = a2dp_pcm_socket();
+    if (a.pcm < 0) { printf("error cannot make the sound socket %s: %s\n", io_runfile("audio.sock"), strerror(errno)); return 1; }
+    pf = fopen(io_runfile("audio.pid"), "w");
+    if (pf) { fprintf(pf, "%d\n", (int)getpid()); fclose(pf); }
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_handler = on_signal;                     /* no SA_RESTART: poll() wakes up */
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGINT, &sa, NULL);
+    fcntl(1, F_SETFL, fcntl(1, F_GETFL) | O_APPEND);
+    printf("audio service for %s (%s), pid %d\n", addr_s, a.name, (int)getpid());
+    a2dp_state(&a, "waiting", "starting");
+    last_seen = now_ms();
+    while (!g_stop) {
+        if (!audio_bt_ready()) {                   /* Bluetooth off (or no dongle): wait for it */
+            if (a.lfd >= 0) { close(a.lfd); a.lfd = -1; }
+            a2dp_state(&a, "waiting", "Bluetooth is off");
+            audio_idle(&a, 2000);
+            continue;
+        }
+        if (a.lfd < 0) a.lfd = io_l2cap_listen(PSM_AVDTP, BT_SEC_MEDIUM);
+        if (now_ms() >= next_call && now_ms() - last_seen < AUDIO_GIVE_UP_MS) {
+            int fd;
+            a2dp_state(&a, "connecting", NULL);
+            fd = io_l2cap_connect(&d.addr, ADDR_BREDR, PSM_AVDTP, 0, BT_SEC_MEDIUM, 10000);
+            if (fd >= 0) {
+                if (a2dp_session(&a, fd, 1) == 0) { tries = 0; last_seen = now_ms(); }
+                else tries++;
+            } else {
+                char why[96];
+                snprintf(why, sizeof(why), "not reachable (%s): is it switched on?", strerror(errno));
+                a2dp_state(&a, "waiting", why);
+                tries++;
+            }
+            next_call = now_ms() + 1000LL * wait_s[tries < 5 ? tries : 4];
+            continue;
+        }
+        if (now_ms() - last_seen >= AUDIO_GIVE_UP_MS)
+            a2dp_state(&a, "waiting", "switch the device on, then choose it again in Settings > Sound > Output");
+        if (audio_idle(&a, 500) && a.lfd >= 0) {   /* the device calls us */
+            bdaddr_t peer;
+            int fd = io_l2cap_accept(a.lfd, &peer);
+            if (fd < 0) continue;
+            if (!addr_eq(&peer, &d.addr)) { close(fd); continue; }   /* (only our headphones) */
+            a2dp_session(&a, fd, 0);
+            tries = 0;
+            last_seen = now_ms();
+            next_call = now_ms() + 3000;
+        }
+    }
+    a2dp_speaker(&a, 0);
+    if (a.lfd >= 0) close(a.lfd);
+    close(a.pcm);
+    unlink(io_runfile("audio.sock"));
+    unlink(io_runfile("audio.state"));
+    unlink(io_runfile("audio.pid"));
+    printf("audio service stopped\n");
+    return 0;
+}
+
+static int cmd_audio_status(void)
+{
+    char line[200];
+    FILE *f = audio_pid() ? fopen(io_runfile("audio.state"), "r") : NULL;
+    if (!f) { printf("state=stopped\n"); return 0; }
+    while (fgets(line, sizeof(line), f)) fputs(line, stdout);
+    fclose(f);
+    return 0;
+}
+
 static int cmd_hogp(const char *addr_s)
 {
     static struct bt_device d;
@@ -1144,8 +1328,12 @@ static void usage(void)
            "  list                paired devices: ADDRESS<tab>NAME<tab>KIND<tab>TYPE<tab>STATE\n"
            "  remove ADDR         forget a paired device\n"
            "  daemon              background service: reconnects paired devices, runs LE ones\n"
+           "  audio ADDR          sound service: plays the sound sent to %s on paired headphones\n"
+           "  audio-stop          stop the sound service (the speaker plays again)\n"
+           "  audio-status        key=value lines: state (waiting/connecting/streaming...), name, why\n"
+           "  feed                pass sound on stdin (44.1 kHz 16-bit stereo) to the sound service\n"
            "Pairings are kept in %s (set NZEUS_BT_DIR to change).\n",
-           NZBT_VERSION, store_dir());
+           NZBT_VERSION, io_runfile("audio.sock"), store_dir());
 }
 
 int main(int argc, char **argv)
@@ -1185,6 +1373,10 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "disconnect")) return cmd_disconnect(ai < argc ? argv[ai] : NULL);
     if (!strcmp(cmd, "remove")) return cmd_remove(ai < argc ? argv[ai] : NULL);
     if (!strcmp(cmd, "hogp")) return cmd_hogp(ai < argc ? argv[ai] : NULL);
+    if (!strcmp(cmd, "audio")) return cmd_audio(ai < argc ? argv[ai] : NULL);
+    if (!strcmp(cmd, "audio-stop")) { printf(stop_audio() ? "stopped\n" : "not running\n"); return 0; }
+    if (!strcmp(cmd, "audio-status")) return cmd_audio_status();
+    if (!strcmp(cmd, "feed")) return cmd_feed();
     usage();
     return 2;
 }

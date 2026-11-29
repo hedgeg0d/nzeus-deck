@@ -53,6 +53,11 @@ evtest
 fbset
 # sound (gma-native-host kernel, ALSA card R36S, ports/r36s-hichip/audio): aplay, amixer, speaker-test
 alsa-utils
+# Bluetooth headphones need NO extra package: nzeus-bt does A2DP + SBC itself
+# (core/deck-modern/bt/README.md, "Sound"), and the ALSA setting the Deck writes
+# for programs uses the "plug" and "file" plugins built into libasound2 (from
+# alsa-utils). bluez-alsa (bluez-alsa-utils, libasound2-plugin-bluez) was NOT
+# taken: it needs dbus and bluetoothd, which this system keeps out (above).
 
 # packages: apt is already part of minbase; listed so it is never dropped
 apt
