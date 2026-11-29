@@ -13,6 +13,7 @@ It only uses standard Linux interfaces:
 |---|---|
 | Screen | `/dev/fb0` "hc16xx-gma-argb", 640x480, same checks as `ports/r36s-hichip/input/box-demo.c`; switched on with FBIOBLANK UNBLANK, handed back to the firmware (POWERDOWN) at the end, on Ctrl+C / SIGTERM and on a crash |
 | Buttons | `/dev/input/event*` "r36s-keys" + "serializer-keys" (and "r36s-power-button", including Power) |
+| Game controllers | USB and Bluetooth ones: a helper process (`apps/nzeus-gui/gamepad.c`) reads them and types their buttons into a virtual button device (`/dev/uinput`, also named "r36s-keys", same key codes), see [Game controllers](#game-controllers) |
 | Battery, charger | `/sys/class/power_supply/battery/capacity`, `.../charger/online`, raw levels in `/sys/bus/platform/devices/188184d0.power/stock_levels` |
 | Brightness | `/sys/class/backlight/r36s-avp/brightness` (0..255, NZEUS's own percent curve); without it, any other `/sys/class/backlight/*` device (e.g. r36s-pwm), scaled to its `max_brightness` |
 | Sound | the ALSA card "R36S": raw ALSA ioctls on `/dev/snd/pcmC0D0p`, volume = "Master Playback Volume"; speaker switch = the sound driver's sysfs `headphones` |
@@ -37,6 +38,41 @@ these.
 | L2 / R2 | KEY_PAGEUP / KEY_PAGEDOWN | passed on (NZEUS doesn't use them) |
 | Vol+ / FN | KEY_VOLUMEUP / KEY_MENU | logged only |
 | Power | KEY_POWER | One short press sleeps; press twice quickly for the power menu in Deck; hold for 3 s for kernel power-off. The sleep and double-press behaviour needs the matching power driver. |
+
+## Game controllers
+
+USB controllers (Settings > USB > Devices) and paired Bluetooth controllers
+become `/dev/input/eventN` devices like a keyboard. At start `nzeus-modern`
+makes a **virtual button device** with `/dev/uinput`: it has the console's
+button name, `r36s-keys`, and exactly the console's key codes (the table
+above), with auto-repeat like the real buttons. A small **helper process**
+(forked at start, `apps/nzeus-gui/gamepad.c`) finds the controllers (any
+device with a gamepad or joystick button, BTN_TRIGGER..BTN_THUMBR; never the
+console's own devices), every 1.5 s looks for new ones, and types their buttons
+into the virtual device:
+
+| Controller | Console |
+|---|---|
+| bottom button (BTN_SOUTH; joystick button 3) | the Confirm button: A, or B when Settings > Controls says "B to accept" |
+| right button (BTN_EAST; joystick button 2) | the other one of A / B |
+| top / left button (BTN_NORTH / BTN_WEST; joystick buttons 1 / 4) | X / Y |
+| D-pad buttons, hat (ABS_HAT0X/Y), left stick (ABS_X/Y, past half way) | D-pad |
+| BTN_TL / BTN_TR / BTN_TL2 / BTN_TR2 (joystick buttons 5-8) | L1 / R1 / L2 / R2 |
+| BTN_SELECT / BTN_START (joystick buttons 9 / 10) | SELECT / START |
+
+So the Deck (`open_buttons` finds the virtual device like the real ones),
+full-screen programs, the Web app's button helper and Retro Games (hedgeg0d's
+emulators open the devices named r36s-keys, serializer-keys and
+r36s-power-button, at most 4: the console has 3, the virtual one is the 4th)
+all get a controller's buttons with no change of their own, also while a
+full-screen program has the screen and the Deck only waits. The Deck keeps
+each device's held buttons apart, so letting go on one does not let go of the
+same button held on the other. Up to 4 controllers at once; their names are in
+`/tmp/nzeus-gamepads.txt` (Settings > Controls shows them). The helper reads
+Settings > Controls > Confirm button again whenever `settings.ini` changes. It
+ends with the Deck (stopped on exit and before "Restart NZEUS"; the kernel
+stops it if the Deck dies: PR_SET_PDEATHSIG). No `/dev/uinput`: the log says
+`GAMEPADS off` and the console's own buttons work as before.
 
 ## What works and what doesn't (be honest)
 
@@ -119,8 +155,9 @@ fb-pattern...). Everything is in RAM: no card, flash or raw-device writes.
    ```
    python ports/r36s-hichip/diagnostics/rescue-command.py apps/frontend-modern/run-modern.sh --seconds 20
    ```
-   The log is `/tmp/nzeus-modern.log`: `DATA ...`, `BUTTONS ...` (should list
-   r36s-keys and serializer-keys), `NZEUS_MODERN_ACTIVE`, then `KEY ...` for
+   The log is `/tmp/nzeus-modern.log`: `DATA ...`, `GAMEPADS ready ...`,
+   `BUTTONS ...` (should list r36s-keys, serializer-keys and the virtual
+   "r36s-keys (virtual: game controllers)"), `NZEUS_MODERN_ACTIVE`, then `KEY ...` for
    each press and `ALIVE` every minute.
 3. While it runs: `check-modern.sh` (read-only: running?, log, memory, AVP
    blank count). Stop early: `stop-modern.sh` (SIGTERM; NZEUS closes and the

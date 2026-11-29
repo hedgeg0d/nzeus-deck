@@ -8,7 +8,8 @@
  *           LEFT/RIGHT   change a value     B       back to the sections / leave
  * Mouse:    click a section, click a row; click the < > of a value.
  *
- * Bluetooth has pages of its own: My devices, Find devices, Pairing.
+ * Bluetooth has pages of its own: My devices, Find devices, Pairing
+ * (keyboards, mice and game controllers).
  * There B (or clicking the "<" title) goes back one page.
  * USB: the USB-C port's mode, Devices or PC connection (usbmode.c). */
 #include <stdio.h>
@@ -22,6 +23,7 @@
 #include "apps.h"
 #include "bgjob.h"
 #include "bt.h"
+#include "gamepad.h"
 #include "home.h"
 #include "hw.h"
 #include "icons.h"
@@ -72,6 +74,7 @@ static struct {
     NzList *list;                                 /* my devices / devices found */
     lv_obj_t *big, *info, *bar, *hint_word;       /* the pairing page; the search bar */
     char dev_addr[18], dev_name[40];              /* the device being paired / changed */
+    char dev_kind[16];                            /* ... what it is (keyboard, gamepad...) */
     lv_timer_t *bt_timer;
 } S;
 static char bt_msg[100];                          /* the last Bluetooth message (for tests) */
@@ -235,6 +238,15 @@ static void voldown_value(char *b, size_t n)
     snprintf(b, n, "%s", key < 0 ? "Not here" : key ? "Vol- button" : "Debug serial line");
 }
 static void keys_value(char *b, size_t n) { snprintf(b, n, "SELECT: handheld / desktop"); }
+/* the USB and Bluetooth game controllers connected now (nzeus-modern's helper
+ * process writes their names to gamepad.c's status file) */
+static void pads_value(char *b, size_t n)
+{
+    char names[200];
+    if (!gamepad_connected(names, sizeof names)) snprintf(b, n, "None connected");
+    else if (strlen(names) <= 28) snprintf(b, n, "%s", names);
+    else snprintf(b, n, "%.25s...", names);          /* (long names: the row has room for about 28 letters) */
+}
 static void shot_keys_value(char *b, size_t n) { snprintf(b, n, "hold SELECT, press L1"); }
 
 /* Storage */
@@ -481,6 +493,7 @@ static const Row rows_controls[] = {
     { ROW_TEXT,  "Screenshot", NULL, shot_keys_value, NULL },
     { ROW_VALUE, "Vol- / serial pin", voldown_change, voldown_value, NULL },
     { ROW_VALUE, "Confirm button", accept_change, accept_value, NULL },
+    { ROW_TEXT,  "Controllers", NULL, pads_value, NULL },   /* game controllers (their bottom button confirms) */
 };
 static const Row rows_storage[] = {
     { ROW_TEXT, "SD card (Linux data)", NULL, sd_value, NULL },
@@ -827,10 +840,12 @@ static int kind_icon(const char *kind)
     if (!strcmp(kind, "audio")) return ICON_MUSIC;
     return ICON_ABOUT;
 }
-/* "keyboard+mouse" -> "Keyboard + mouse", "mouse" -> "Mouse" */
+/* "keyboard+mouse" -> "Keyboard + mouse", "gamepad" -> "Game controller", "mouse" -> "Mouse" */
+static int kind_is_pad(const char *kind) { return !strcmp(kind, "gamepad") || !strcmp(kind, "joystick"); }
 static void kind_words(const char *kind, char *b, size_t n)
 {
     if (!strcmp(kind, "keyboard+mouse")) snprintf(b, n, "Keyboard + mouse");
+    else if (!strcmp(kind, "gamepad")) snprintf(b, n, "Game controller");
     else snprintf(b, n, "%s", kind);
     b[0] = (char)(b[0] >= 'a' && b[0] <= 'z' ? b[0] - 32 : b[0]);
 }
@@ -847,7 +862,7 @@ static void bt_fill_mine(void)
         nzlist_add(S.list, kind_icon(d->kind), d->name, sub, strcmp(d->type, "le") ? NULL : "LE");
     }
     if (!bt_device_count())
-        nzlist_add_hint(S.list, ICON_ABOUT, "No devices yet", "Press {accept} to find a keyboard or mouse", NULL);
+        nzlist_add_hint(S.list, ICON_ABOUT, "No devices yet", "Press {accept} to find a keyboard, mouse or controller", NULL);
     if (sel > 0) nzlist_select(S.list, sel);
     S.list_ver = bt_list_version();
 }
@@ -862,7 +877,7 @@ static void bt_fill_find(void)
         const BtDev *d = bt_found(i);
         char kind[24], sub[64];
         kind_words(d->kind, kind, sizeof kind);
-        if (!d->supported) snprintf(sub, sizeof sub, "not a keyboard/mouse (%s)", d->kind);
+        if (!d->supported) snprintf(sub, sizeof sub, "can't be used here (%s)", d->kind);
         else snprintf(sub, sizeof sub, "%s%s", kind, strcmp(d->type, "le") ? "" : "  -  LE, experimental");
         int r = nzlist_add(S.list, kind_icon(d->kind), d->name, sub, signal_word(d->rssi));
         if (!d->supported && r >= 0) {               /* greyed out: muted text, faded icon */
@@ -916,7 +931,7 @@ static void bt_mine_activate(int i, void *ctx)
     nz_menu(d->name, items, 2, bt_menu_done, NULL);
 }
 
-/* ---- Find devices: A on a keyboard/mouse -> pair ---- */
+/* ---- Find devices: A on a keyboard, mouse or game controller -> pair ---- */
 static void bt_find_activate(int i, void *ctx)
 {
     (void)ctx;
@@ -924,9 +939,10 @@ static void bt_find_activate(int i, void *ctx)
     const BtDev *d = bt_found(i - 1);
     if (!d) return;
     if (bt_scanning()) { bt_toast("Still searching - wait a moment"); return; }
-    if (!d->supported) { bt_toast("That is not a keyboard or mouse"); return; }
+    if (!d->supported) { bt_toast("That is not a keyboard, mouse or game controller"); return; }
     snprintf(S.dev_addr, sizeof S.dev_addr, "%s", d->addr);
     snprintf(S.dev_name, sizeof S.dev_name, "%s", d->name);
+    snprintf(S.dev_kind, sizeof S.dev_kind, "%s", d->kind);
     if (bt_pair(d->addr) != 0) { bt_toast("Could not start pairing"); return; }
     bt_open_page(PAGE_PAIR);
 }
@@ -986,7 +1002,8 @@ static void bt_pair_events(void)
             set_text(S.info, "Paired. Connecting...");
             break;
         case BT_EV_DONE:
-            bt_toast(strcmp(text, "Connected") ? "Paired - connecting..." : "Connected - try typing!");
+            bt_toast(strcmp(text, "Connected") ? "Paired - connecting..." :
+                     kind_is_pad(S.dev_kind) ? "Connected - try the buttons!" : "Connected - try typing!");
             bt_refresh();
             bt_open_page(PAGE_MINE);
             return;
@@ -1118,8 +1135,8 @@ static void bt_timer(lv_timer_t *t)
         else if (bt_problem()[0]) snprintf(msg, sizeof msg, "%s", bt_problem());
         else if (st == BT_NO_DONGLE) snprintf(msg, sizeof msg, "Plug the Bluetooth dongle into the USB port, then switch on again.");
         else if (st == BT_MISSING) snprintf(msg, sizeof msg, "The Bluetooth files are missing from nzeus/bin on the SD card.");
-        else if (st == BT_ON) snprintf(msg, sizeof msg, "For keyboards and mice. LE (Bluetooth Smart) devices: experimental.");
-        else snprintf(msg, sizeof msg, "Switch on to use a Bluetooth keyboard or mouse (starting takes about 10 seconds).");
+        else if (st == BT_ON) snprintf(msg, sizeof msg, "For keyboards, mice and game controllers. LE (Bluetooth Smart) devices: experimental.");
+        else snprintf(msg, sizeof msg, "Switch on to use a Bluetooth keyboard, mouse or game controller (starting takes about 10 seconds).");
         set_text(S.extra, msg);
         break;
     case PAGE_MINE:
@@ -1138,7 +1155,7 @@ static void bt_timer(lv_timer_t *t)
             lv_obj_add_flag(S.bar, LV_OBJ_FLAG_HIDDEN);    /* the bar only while searching */
             if (bt_problem()[0]) snprintf(msg, sizeof msg, "%s", bt_problem());
             else if (!bt_found_count()) snprintf(msg, sizeof msg, "Nothing found yet. Is the device in pairing mode?");
-            else snprintf(msg, sizeof msg, "Found %d. Grey ones are not keyboards or mice.", bt_found_count());
+            else snprintf(msg, sizeof msg, "Found %d. Grey ones can't be used here.", bt_found_count());
         }
         set_text(S.extra, msg);
         break;

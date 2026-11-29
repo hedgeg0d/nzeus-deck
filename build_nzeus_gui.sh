@@ -56,6 +56,14 @@ $CC $CFLAGS $INC -DNZ_SDCARD='"/tmp/nzeus-appstore-sort-test"' -o "$B/test_appst
     "$S/tests/test_appstore_sort.c" "$S/appstore.c"
 "$B/test_appstore_sort"
 echo "PASS  App Store: components follow ordinary apps in lists and search"
+# Game controllers (gamepad.c) against fake /dev/input devices and a fake clock:
+# its open/read/close/ioctl/poll/clock_gettime are renamed to the test's t_ versions.
+$CC -O0 -g -Wall -DNZ_TESTING -U_FORTIFY_SOURCE -DNZ_SDCARD='"/tmp/nzeus-gamepad-test"' -I$S \
+    -Dopen=t_open -Dread=t_read -Dclose=t_close -Dioctl=t_ioctl -Dpoll=t_poll -Dclock_gettime=t_clock_gettime \
+    -c "$S/gamepad.c" -o "$B/gamepad_fake.o"
+$CC -O0 -g -Wall -DNZ_TESTING -DNZ_SDCARD='"/tmp/nzeus-gamepad-test"' -I$S -o "$B/test_gamepad" \
+    "$S/tests/test_gamepad.c" "$S/settings.c" "$B/gamepad_fake.o"
+"$B/test_gamepad"
 # other people's libraries (libvterm, libmad): compiled once, without our warning checks
 mkdir -p $B/third
 for f in $THIRD_FILES; do

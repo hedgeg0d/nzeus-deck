@@ -1,7 +1,7 @@
 #ifndef NZEUS_BT_H
 #define NZEUS_BT_H
 
-/* Bluetooth keyboards and mice (the Settings app's Bluetooth section).
+/* Bluetooth keyboards, mice and game controllers (the Settings app's Bluetooth section).
  *
  * The real work is done by two programs on the SD card (core/deck-modern/bt/README.md):
  *   nzeus/bin/nzeus-bt-up.sh   switches Bluetooth on (add-ons, firmware, service)
@@ -21,10 +21,10 @@ enum { BT_CHECKING,     /* no answer yet */
 typedef struct {
     char addr[18];        /* "AA:BB:CC:DD:EE:FF" */
     char name[40];        /* the device's name, or its address if it has none */
-    char kind[16];        /* keyboard, mouse, keyboard+mouse, phone, ... */
+    char kind[16];        /* keyboard, mouse, keyboard+mouse, gamepad, joystick, phone, ... */
     char type[8];         /* classic, le, dual */
     int  rssi;            /* signal in dBm (-40 strong ... -90 weak; 0 = unknown) */
-    int  supported;       /* scan: 1 = a keyboard/mouse NZEUS can use */
+    int  supported;       /* scan: 1 = an input device NZEUS can use (keyboard, mouse, game controller) */
     int  connected;       /* my devices: 1 = connected now */
 } BtDev;
 

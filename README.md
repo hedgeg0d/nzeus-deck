@@ -101,7 +101,7 @@ Mac and Linux steps, and what to do if the screen stays black:
 - **Everyday:** Terminal (on-screen keyboard, sessions, copy and paste), Files,
   Editor, Python 3, Notes, a web browser, Media (music), Images, Calculator, Clock
   (calendar, stopwatch, timer)
-- **Connect:** Wi-Fi and Bluetooth (join networks, pair keyboards and mice, and
+- **Connect:** Wi-Fi and Bluetooth (join networks, pair keyboards, mice and game controllers, and
   scanners that show an "ID card" for each network or device), Claude and WhatsApp
   through your own PC or phone
 - **Bench and car:** Car (live engine data, fault codes and readiness over an OBD-II
@@ -179,13 +179,25 @@ follow [the checklist](docs/APP-STORE-CONSOLE-CHECKLIST.md).
   battery and charger readings, power-off and restart.
 - **Sound:** speaker and headphones.
 - **Connections:** USB networking and SSH from a PC, USB host mode (keyboards,
-  sticks), and Wi-Fi with an RTL8821CU dongle.
+  sticks, game controllers), and Wi-Fi with an RTL8821CU dongle.
+- **Game controllers (new, experimental):** a USB controller (Settings > USB >
+  Devices) or a Bluetooth one (Settings > Bluetooth > Find devices) works as the
+  console's own buttons everywhere: Home, the apps, full-screen programs and
+  Retro Games. The bottom button confirms (it follows Settings > Controls >
+  Confirm button), the right one goes back, top and left are X and Y; the D-pad,
+  hat or left stick is the D-pad; L1, R1, L2, R2, SELECT (Back, Share, -) and
+  START (Menu, Options, +) are the console's. Up to 4 at once; Settings >
+  Controls lists the connected ones.
 - **Install:** `install.bat` puts the system on the console's own SD card as two
   image files, and `uninstall.bat` takes it off again.
 
 ### Not done yet
 
-- Bluetooth audio and game controllers
+- Bluetooth audio
+- Game controllers: changing which button does what; rumble, motion and light
+  bars; Xbox controllers on USB (they need the kernel's xpad driver, which this
+  kernel does not have yet). Some controllers name their buttons differently
+  from Linux's standard layout, so X and Y (or A and B) can sit the other way round
 - HDMI and sleep (both researched; sleep works but the USB port doesn't come back
   after waking yet, so it is not in the power menu)
 - Copying games over the USB cable (for now: `add-games.bat`, or a USB stick and Files)

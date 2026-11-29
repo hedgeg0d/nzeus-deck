@@ -11,6 +11,15 @@ on-screen keyboards and the desktop pointer click. Button hints, including
 combinations such as D-pad+A, update in already-open windows. USB keyboard
 Enter/Esc and the mouse retain their usual behavior.
 
+## Game controllers
+
+A USB or Bluetooth game controller works as the console's buttons (see
+`apps/frontend-modern/README.md`, "Game controllers"). Its **bottom** button
+is always the confirm button and its **right** button is always Back: with
+"A to accept" they are A and B, with "B to accept" they are B and A. The top
+and left buttons are X and Y; the D-pad, hat or left stick is the D-pad.
+Settings > Controls > Controllers lists the connected ones.
+
 ## UI code
 
 `ui_key()` turns the physical A/B into logical accept/back once, before

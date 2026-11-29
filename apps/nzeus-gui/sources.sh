@@ -13,6 +13,9 @@ UI_FILES="theme.c settings.c icons.c font_mono24.c hw.c hw_modern.c app_settings
 UI_FILES="$UI_FILES dtc_db.c carsum.c carscan.c fordscan.c carlog.c carreport.c carreport_text.c carreport_pdf.c font_report.c"
 # Bluetooth keyboards and mice (the Settings app's Bluetooth section)
 UI_FILES="$UI_FILES bt.c"
+# USB and Bluetooth game controllers as the console's buttons (nzeus-modern's helper
+# process reads them; Settings > Controls lists them)
+UI_FILES="$UI_FILES gamepad.c"
 CONSOLE_FILES="core.c usbmouse.c usbkbd.c"
 # other people's code, used as it is (compiled without our warning checks)
 THIRD_FILES="vterm/src/encoding.c vterm/src/keyboard.c vterm/src/mouse.c vterm/src/parser.c
