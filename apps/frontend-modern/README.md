@@ -12,7 +12,7 @@ It only uses standard Linux interfaces:
 | What | How |
 |---|---|
 | Screen | `/dev/fb0` "hc16xx-gma-argb", 640x480, same checks as `ports/r36s-hichip/input/box-demo.c`; switched on with FBIOBLANK UNBLANK, handed back to the firmware (POWERDOWN) at the end, on Ctrl+C / SIGTERM and on a crash |
-| Buttons | `/dev/input/event*` "r36s-keys" + "serializer-keys" (and "r36s-power-button", logged only) |
+| Buttons | `/dev/input/event*` "r36s-keys" + "serializer-keys" (and "r36s-power-button", including Power) |
 | Battery, charger | `/sys/class/power_supply/battery/capacity`, `.../charger/online`, raw levels in `/sys/bus/platform/devices/188184d0.power/stock_levels` |
 | Brightness | `/sys/class/backlight/r36s-avp/brightness` (0..255, NZEUS's own percent curve); without it, any other `/sys/class/backlight/*` device (e.g. r36s-pwm), scaled to its `max_brightness` |
 | Sound | the ALSA card "R36S": raw ALSA ioctls on `/dev/snd/pcmC0D0p`, volume = "Master Playback Volume"; speaker switch = the sound driver's sysfs `headphones` |
@@ -36,7 +36,7 @@ these.
 | Select / Start | KEY_ESC / KEY_ENTER | Select / Start (Select + L1 = screenshot) |
 | L2 / R2 | KEY_PAGEUP / KEY_PAGEDOWN | passed on (NZEUS doesn't use them) |
 | Vol+ / FN | KEY_VOLUMEUP / KEY_MENU | logged only |
-| Power | KEY_POWER | logged; **held 3 s the kernel switches off** (power driver kernel) |
+| Power | KEY_POWER | One short press sleeps; press twice quickly for the power menu in Deck; hold for 3 s for kernel power-off. The sleep and double-press behaviour needs the matching power driver. |
 
 ## What works and what doesn't (be honest)
 
@@ -134,3 +134,9 @@ Things to look at on the first console run: the home screen in the right
 colours (photo), every button (the log's `KEY` lines), the clock ticking,
 that the picture survives the AVP blanks (`check-modern.sh`), the Terminal,
 memory (`MemAvailable`), and that `stop-modern.sh` gives the screen back.
+
+The power menu is available while Deck is running, including its built-in
+apps. Full-screen programs that take over the display handle their own input;
+the kernel still provides single-press sleep and hold-to-power-off there.
+The menu preserves any open dialog beneath it. Its A/B hints follow the
+Controls setting. Shutdown and Reboot use the same hardware paths as Settings.

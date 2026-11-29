@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
@@ -34,6 +35,7 @@ int hw_battery_from_adc(int b)
 #ifdef NZ_TESTING                   /* PC tests: never touch the PC's own power or clock */
 void hw_sync(void) {}
 int hw_reboot(void) { return -1; }
+int hw_sleep(void) { return -1; }
 int hw_test_power_offs;             /* how often a power-off was asked for (tests check it) */
 int hw_power_off(void) { hw_test_power_offs++; return -1; }
 
@@ -44,6 +46,25 @@ time_t hw_now(void) { return fake_base ? fake_base + (time(NULL) - fake_set_at) 
 static int set_system_time(time_t t) { hw_test_set_now(t); return 0; }   /* only the pretend clock moves */
 #else
 void hw_sync(void) { sync(); }
+/* Suspend-to-idle stops the timers, so only the power driver's wake IRQ can
+ * wake the console: without it (an older driver, or the IRQ was refused) there
+ * is no sleep. */
+int hw_sleep(void)
+{
+    char line[256];
+    int wake = 0;
+    if (access(hw_power_driver, F_OK) != 0) return -1;
+    FILE *f = fopen("/proc/interrupts", "r");
+    if (!f) return -1;
+    while (!wake && fgets(line, sizeof line, f)) wake = strstr(line, "r36s-power-wake") != NULL;
+    fclose(f);
+    if (!wake) return -1;
+    f = fopen("/sys/power/state", "w");
+    if (!f) return -1;
+    int ok = fputs("freeze", f) >= 0 && fflush(f) == 0;
+    if (fclose(f) != 0) ok = 0;
+    return ok ? 0 : -1;
+}
 /* The SD Debian: restart and power off go through Debian's own shutdown.
  * Restart only with a kernel whose power driver has the watchdog restart
  * (nzeus,restart-watchdog, ports/r36s-hichip/power/nzeus-r36s-power.c): without it

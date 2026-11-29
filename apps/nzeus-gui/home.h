@@ -2,6 +2,9 @@
 #define NZEUS_HOME_H
 #include <stddef.h>
 
+/* Private environment query shared by the modern frontend and core. */
+#define NZ_ENV_GET_POWER 0x4e5a0001u
+
 /* Buttons, after the console's raw button bits are mapped. */
 enum {
     NZ_KEY_UP, NZ_KEY_DOWN, NZ_KEY_LEFT, NZ_KEY_RIGHT,

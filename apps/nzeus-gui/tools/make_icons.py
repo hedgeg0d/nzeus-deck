@@ -568,6 +568,17 @@ def i_power(p):
     p.line((12, 2.5), (12, 11.5))
 
 
+def i_restart(p):
+    p.arc(12, 12, 8, -135, 180)
+    p.line((4, 3), (4, 8), (9, 8))
+    p.line((4, 8), (6.34, 6.34), snap=False)
+
+
+def i_sleep(p):
+    p.arc(12, 12, 8.5, 55, 305)
+    p.arc(18.5, 12, 7.14, 103, 257)
+
+
 def i_keyboard(p):
     p.rect(2.5, 5, 21.5, 19, r=2.5)
     cols = (7, 12, 17) if p.small else (6.5, 10.17, 13.83, 17.5)
@@ -639,7 +650,7 @@ ICONS = [
     ("FILE_IMAGE", i_file_image), ("FILE_AUDIO", i_file_audio), ("USB", i_usb), ("IMAGE", i_image),
     ("MUSIC", i_music), ("THEME", i_theme), ("POWER", i_power), ("KEYBOARD", i_keyboard),
     ("SERIAL", i_serial), ("GAUGE", i_gauge), ("LOCK", i_lock), ("CHAT", i_chat),
-    ("GAME", i_game), ("STORE", i_store),
+    ("GAME", i_game), ("STORE", i_store), ("RESTART", i_restart), ("SLEEP", i_sleep),
 ]
 
 

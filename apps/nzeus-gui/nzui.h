@@ -7,6 +7,8 @@
  * it gets all buttons and keyboard keys. They work with the D-pad, a mouse
  * and a USB keyboard. Each one calls back once, after it has closed. */
 
+void nz_power_menu(void);
+
 /* A list of choices.  D-pad up/down, A choose, B cancel (choice -1). */
 typedef void (*nz_menu_cb)(int choice, void *ctx);
 void nz_menu(const char *title, const char *const items[], int count, nz_menu_cb cb, void *ctx);

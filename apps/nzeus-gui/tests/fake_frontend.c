@@ -314,6 +314,7 @@ bool retro_load_game(const struct retro_game_info *);
  * input_state() answers the core's questions from it, the libretro way, the
  * same as nzeus-modern.c does from the console's input events. */
 static uint32_t held;
+static int fake_power_down;
 static uint32_t *keys = &held;
 static int16_t input_state(unsigned port, unsigned device, unsigned index, unsigned id)
 {
@@ -342,6 +343,7 @@ static const char *outdir = ".";
 
 static bool env(unsigned cmd, void *data)
 {
+    if (cmd == NZ_ENV_GET_POWER) { *(int *)data = fake_power_down; return true; }
     if (cmd == RETRO_ENVIRONMENT_SHUTDOWN) shutdown_asked = 1;
     if (cmd == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT && *(enum retro_pixel_format *)data == RETRO_PIXEL_FORMAT_RGB565)
         rgb565_asked = 1;
@@ -1300,6 +1302,45 @@ int main(int argc, char **argv)
     retro_init();
     retro_load_game(NULL);
     frames(5);
+    {
+        fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
+        check(!nzui_active(), "Power: a single press does not open the menu");
+        fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
+        check(nzui_active() && nzui_selected() == 2, "Power: a double press opens with Sleep selected");
+        save("power_menu");
+        tap(7); check(nzui_selected() == 1, "Power: LEFT selects Reboot");
+        tap(7); check(nzui_selected() == 0, "Power: LEFT selects Shutdown");
+        tap(5); check(nzui_selected() == 1, "Power: RIGHT selects Reboot");
+        tap(14); check(!nzui_active(), "Power: B cancels");
+        nz_power_menu(); tap(13);
+        check(!nzui_active() && !strcmp(ui_toast_text(), "Sleep is not available here"),
+              "Power: selecting Sleep calls the hardware layer");
+        nz_power_menu(); tap(7); tap(13);
+        check(!nzui_active() && !strcmp(ui_toast_text(), "Reboot is not possible here"),
+              "Power: selecting Reboot calls the hardware layer");
+        int power_offs = hw_test_power_offs;
+        nz_power_menu(); tap(7); tap(7); tap(13);
+        check(!nzui_active() && hw_test_power_offs == power_offs + 1,
+              "Power: selecting Shutdown calls the hardware layer");
+        frames(40);
+        fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
+        check(!nzui_active(), "Power: presses outside the double-press window do not open the menu");
+        frames(40);
+        nz_confirm("Keep this dialog?", NULL, NULL);
+        nz_power_menu(); tap(14);
+        check(nzui_active(), "Power: cancel restores the previous dialog");
+        tap(14);
+        check(!nzui_active(), "Power: the restored dialog still accepts input");
+        settings_set("accept_button", "b");
+        nz_power_menu(); tap(13);
+        check(!nzui_active(), "Power: A cancels when B is the accept button");
+        settings_set("accept_button", "a");
+        if (getenv("NZ_POWER_MENU_ONLY")) {
+            void retro_deinit(void);
+            retro_deinit();
+            return failures ? 1 : 0;
+        }
+    }
     if (getenv("NZ_PDF_READER_ONLY")) {
         pdf_reader_test();
         void retro_deinit(void);
