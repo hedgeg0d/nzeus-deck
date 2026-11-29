@@ -3,9 +3,10 @@
  * power-off call. Everything is a standard Linux file (see
  * ports/r36s-hichip/power/README.md and ports/r36s-hichip/audio):
  *
- *   brightness  /sys/class/backlight/r36s-avp/brightness   0..255, NZEUS's
- *               percent -> level curve (hw_backlight_value); another
- *               backlight device (no AVP) is scaled to its max_brightness
+ *   brightness  another backlight device first (r36s-pwm: the AVP is off),
+ *               scaled to its max_brightness; else
+ *               /sys/class/backlight/r36s-avp/brightness   0..255, NZEUS's
+ *               percent -> level curve (hw_backlight_value)
  *   battery     /sys/class/power_supply/battery/capacity   0..100 %
  *   charger     /sys/class/power_supply/charger/online     1 = plugged in
  *   raw levels  /sys/bus/platform/devices/188184d0.power/stock_levels
@@ -37,6 +38,7 @@
 
 const char *hw_backlight_file = "/sys/class/backlight/r36s-avp/brightness";
 const char *hw_backlight_glob = "/sys/class/backlight/*";     /* any other backlight (scaled) */
+const char *hw_avp_check_glob = "/sys/bus/platform/devices/*avp-free-ram";   /* the kernel's AVP check */
 const char *hw_capacity_file = "/sys/class/power_supply/battery/capacity";
 const char *hw_charger_file = "/sys/class/power_supply/charger/online";
 const char *hw_levels_file = "/sys/bus/platform/devices/188184d0.power/stock_levels";
@@ -87,26 +89,44 @@ static int write_level(const char *path, int level)
     return ok ? 0 : -1;
 }
 
-int hw_set_brightness(int percent)
+/* Set every backlight except r36s-avp (e.g. r36s-pwm), scaled to its own
+ * max_brightness. WRITE = 0: only look. 0 = one was there (and set). */
+static int other_backlights(int level, int write)
 {
-    int level = hw_backlight_value(percent);           /* 23..255, the stock scale */
-    /* r36s-avp first (the stock 0..255 scale as it is). In pure Linux it is there
-     * but refuses (EPERM: the AVP is not running) - then the other backlights,
-     * e.g. r36s-pwm, scaled to their own max_brightness. */
-    if (access(hw_backlight_file, F_OK) == 0 && write_level(hw_backlight_file, level) == 0) return 0;
     glob_t g;
     if (glob(hw_backlight_glob, 0, NULL, &g) != 0) return -1;   /* no backlight driver at all */
     int done = -1;
     for (size_t i = 0; i < g.gl_pathc && done != 0; i++) {
         char path[160], max_path[160];
         snprintf(path, sizeof path, "%s/brightness", g.gl_pathv[i]);
-        if (!strcmp(path, hw_backlight_file)) continue;          /* (refused above) */
+        if (!strcmp(path, hw_backlight_file)) continue;          /* (r36s-avp: see hw_set_brightness) */
         snprintf(max_path, sizeof max_path, "%s/max_brightness", g.gl_pathv[i]);
         int max = read_number(max_path);
-        if (max > 0) done = write_level(path, level * max / 255);
+        if (max > 0) done = write ? write_level(path, level * max / 255) : 0;
     }
     globfree(&g);
     return done;
+}
+
+int hw_set_brightness(int percent)
+{
+    int level = hw_backlight_value(percent);           /* 23..255, the stock scale */
+    /* The other backlights first: r36s-pwm only exists once the kernel has
+     * proved the AVP is off, and then r36s-avp can only fail - after a 2 s
+     * wait the first time (2026-11-29; it used to be tried first). r36s-avp
+     * (the stock 0..255 scale as it is) when it is the only one. */
+    if (other_backlights(level, 1) == 0) return 0;
+    if (access(hw_backlight_file, F_OK) == 0 && write_level(hw_backlight_file, level) == 0) return 0;
+    return -1;
+}
+
+int hw_brightness_ready(void)
+{
+    if (other_backlights(0, 0) == 0) return 1;          /* r36s-pwm (or another): no wait */
+    glob_t g;
+    if (glob(hw_avp_check_glob, 0, NULL, &g) != 0) return 1;   /* no AVP check here: r36s-avp is the way */
+    globfree(&g);
+    return 0;                     /* the check still runs (or the AVP does: core.c waits a minute at most) */
 }
 
 /* The battery reading on the stock scale (~128 empty .. ~175 full), or -1.

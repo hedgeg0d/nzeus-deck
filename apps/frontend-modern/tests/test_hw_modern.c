@@ -101,6 +101,20 @@ int main(void)
     if (system("mkdir -p " DIR "/brightness") != 0) return 1;   /* (a folder: every write to it fails) */
     put(DIR "/bl/pwm/brightness", "");
     check(hw_set_brightness(100) == 0 && file_is(DIR "/bl/pwm/brightness", "100\n"), "r36s-avp refuses: the other backlight is set");
+    /* both there and r36s-avp would take it: r36s-pwm exists only when the AVP is off,
+     * so r36s-avp must not even be tried (on the console it waits 2 s, then fails) */
+    if (system("rm -rf " DIR "/brightness") != 0) return 1;
+    put(DIR "/brightness", "untouched\n");
+    put(DIR "/bl/pwm/brightness", "");
+    check(hw_set_brightness(100) == 0 && file_is(DIR "/bl/pwm/brightness", "100\n") &&
+          file_is(DIR "/brightness", "untouched\n"), "r36s-pwm and r36s-avp both there: only r36s-pwm is written");
+    /* hw_brightness_ready: can the saved brightness be set at start without a wait? */
+    hw_avp_check_glob = DIR "/devices/*avp-free-ram";
+    check(hw_brightness_ready() == 1, "ready: another backlight (r36s-pwm) is there");
+    if (system("rm -rf " DIR "/bl && mkdir -p " DIR "/devices/0.avp-free-ram") != 0) return 1;
+    check(hw_brightness_ready() == 0, "not ready: only r36s-avp while the kernel's AVP check runs (the 2 s wait)");
+    if (system("rm -rf " DIR "/devices") != 0) return 1;
+    check(hw_brightness_ready() == 1, "ready: only r36s-avp and no AVP check in this kernel");
     check(hw_set_volume(50) == -1 && hw_get_volume() == -1, "no sound card: volume says not possible");
     { int16_t f[4] = { 1, 2, 3, 4 };
       check(hw_pcm_write(f, 2) == 2, "no sound card: sound is taken and dropped (NZEUS goes on)"); }

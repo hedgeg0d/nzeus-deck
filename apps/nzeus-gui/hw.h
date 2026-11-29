@@ -10,6 +10,11 @@
  * (for example a kernel without that driver, or the PC). */
 
 int hw_set_brightness(int percent);   /* screen backlight, 0..100 (sysfs backlight) */
+/* 1 = brightness can be set now without a wait. At power-on the kernel checks
+ * for ~20 s whether the factory AVP chip runs; until then the only backlight
+ * is r36s-avp, and writing it waits 2 s for an AVP that is not there (the
+ * black gap before Home, 2026-11-29). Then r36s-pwm appears (AVP off). */
+int hw_brightness_ready(void);
 int hw_set_volume(int percent);       /* volume, 0..100 (the ALSA card's "Master Playback Volume") */
 int hw_get_volume(void);              /* 0..100, or -1 = no sound card */
 /* The built-in speaker on (1) or off (0) - off while listening on headphones.
@@ -31,6 +36,7 @@ int hw_modern_online(void);           /* 1 = a network with a default route is u
 /* Where hw_modern.c finds things (the PC tests point these at fake files). */
 extern const char *hw_backlight_file;   /* /sys/class/backlight/r36s-avp/brightness (0..255) */
 extern const char *hw_backlight_glob;   /* /sys/class/backlight/ * : any other one, scaled to its max_brightness */
+extern const char *hw_avp_check_glob;   /* the kernel's AVP check (nzeus-ram): none = r36s-avp is the only way */
 extern const char *hw_capacity_file;    /* /sys/class/power_supply/battery/capacity (0..100) */
 extern const char *hw_charger_file;     /* /sys/class/power_supply/charger/online (1 = plugged in) */
 extern const char *hw_levels_file;      /* .../188184d0.power/stock_levels ("ref=.. battery=.. charger=..") */

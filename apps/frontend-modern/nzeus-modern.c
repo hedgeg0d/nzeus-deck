@@ -170,11 +170,22 @@ static int open_screen(void)
     printf("SCREEN %s\n", fb16 ? "RGB565 (fast)" : "ARGB8888");
     if (fb16) memset(screen, 0, (size_t)W * H * 2);                 /* black, before it is shown */
     else for (int i = 0; i < W * H; i++) screen[i] = 0xff000000u;
-    if (ioctl(fd, FBIOBLANK, FB_BLANK_UNBLANK)) {                 /* the GMA layer on: our picture shows */
+    return 0;                                         /* (not shown yet: show_screen) */
+}
+
+/* Switch our picture layer on. Until now the viewer still sees the firmware's
+ * picture (the NZEUS boot logo). Called only once the first picture is in the
+ * screen memory: switching on earlier showed ~2 s of black at every power-on
+ * while the core started (2026-11-29). */
+static int show_screen(void)
+{
+    if (ioctl(fb_fd, FBIOBLANK, FB_BLANK_UNBLANK)) {              /* the GMA layer on: our picture shows */
         perror("nzeus-modern: activate GMA");
-        munmap(p, fb_size); close(fd); fb_fd = -1; screen = NULL;
+        if (direct) { nzeus_display_target(NULL); direct = 0; }   /* (nothing may draw into it now) */
+        munmap(screen, fb_size); close(fb_fd); fb_fd = -1; screen = NULL;
         return -1;
     }
+    printf("SCREEN_SHOWN t=%ld ms\n", ms_since_start());           /* (boot timing: logo -> Home) */
     return 0;
 }
 
@@ -520,23 +531,43 @@ static int write_ppm(const char *path)
     return fclose(f);
 }
 
+/* How many different colours the picture has (as RGB565); *opaque = 0 if any
+ * pixel's alpha byte is not 0xff. */
+static int count_colours(int *opaque)
+{
+    static unsigned char seen[65536 / 8];             /* which colours appear */
+    int colours = 0;
+    memset(seen, 0, sizeof seen);
+    *opaque = 1;
+    for (int i = 0; i < W * H; i++) {
+        uint32_t p = screen[i];
+        unsigned k = (p >> 8 & 0xf800) | (p >> 5 & 0x07e0) | (p >> 3 & 0x001f);
+        if (!(seen[k / 8] >> (k % 8) & 1)) { seen[k / 8] |= 1 << (k % 8); colours++; }
+        if (p >> 24 != 0xff) *opaque = 0;
+    }
+    return colours;
+}
+
 static int selftest(const char *out)
 {
-    static unsigned char seen[65536 / 8];             /* which colours appear (as RGB565) */
     char what[160];
-    int colours = 0, opaque = 1;
+    int colours, opaque;
     screen = calloc(W * H, sizeof *screen);
     if (!screen || prepare_data() != 0) return 5;
     shot_cmd_dir = "/tmp/nzeus-modern-selftest-cmd";   /* (not the real nzctl folder: no outside requests) */
     remove_old_card_link();
     start_core();
+    /* the very first picture, exactly as main() makes it before the screen is
+     * switched on: it must already be Home (not black), or the boot logo would
+     * change to a black screen first */
+    nzeus_display_refresh_now();
+    retro_run();
+    frames_run++;
+    colours = count_colours(&opaque);
+    snprintf(what, sizeof what, "the FIRST picture is already the home screen (%d colours), not black", colours);
+    check(colours > 20, what);
     run_frames(120);                                  /* 2 seconds: the home screen settles */
-    for (int i = 0; i < W * H; i++) {
-        uint32_t p = screen[i];
-        unsigned k = (p >> 8 & 0xf800) | (p >> 5 & 0x07e0) | (p >> 3 & 0x001f);
-        if (!(seen[k / 8] >> (k % 8) & 1)) { seen[k / 8] |= 1 << (k % 8); colours++; }
-        if (p >> 24 != 0xff) opaque = 0;
-    }
+    colours = count_colours(&opaque);
     snprintf(what, sizeof what, "the home screen is drawn (%d different colours)", colours);
     check(colours > 20, what);
     check(opaque, "every pixel has alpha 0xff (ARGB8888 for the GMA layer)");
@@ -600,6 +631,13 @@ int main(int argc, char **argv)
         direct = 1;
         puts("SCREEN direct drawing");
     }
+    /* The first picture (the Home screen) goes into the screen memory while
+     * the boot logo is still showing; only then is our layer switched on, so
+     * the logo changes straight to Home with no black in between. */
+    nzeus_display_refresh_now();                      /* (all of it now, not at LVGL's next turn) */
+    retro_run();                                      /* (+ the copy, in the 32-bit mode) */
+    frames_run++;
+    if (show_screen() != 0) { stop_core(); close_buttons(); return 3; }
     struct timespec due;
     clock_gettime(CLOCK_MONOTONIC, &due);
     long next_alive = 60;

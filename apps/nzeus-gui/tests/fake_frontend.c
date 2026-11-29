@@ -1282,6 +1282,7 @@ int main(int argc, char **argv)
     hw_power_driver = "/tmp/fake_power/driver";
     hw_backlight_file = "/tmp/fake_backlight/r36s-avp/brightness";
     hw_backlight_glob = "/tmp/fake_backlight/*";
+    hw_avp_check_glob = "/tmp/no_such_avp_check";   /* (no AVP check: the brightness is set at once) */
     hw_ctl_dev = "/tmp/no_such_controlC0";
     hw_pcm_dev = "/tmp/no_such_pcmC0D0p";
     hw_headphones_file = "/tmp/no_such_headphones";
@@ -2254,15 +2255,21 @@ int main(int argc, char **argv)
               "Battery: Linux's own capacity (87 %) and charger/online win when the driver gives them");
         unlink(hw_capacity_file); unlink(hw_charger_file); unlink(FAKE_LEVELS);
         check(hw_battery_percent() == -1 && hw_battery_charging() == 0, "Battery: no driver = unknown, not charging");
-        /* brightness: r36s-avp takes the 0..255 level as it is; otherwise another backlight, scaled */
+        /* brightness: r36s-avp alone takes the 0..255 level as it is; another backlight
+         * (r36s-pwm: the AVP is off) is scaled and comes FIRST (2026-11-29) */
         check(hw_set_brightness(100) == -1, "Brightness: no backlight device = -1 (Settings says so)");
-        if (system("mkdir -p /tmp/fake_backlight/r36s-avp /tmp/fake_backlight/r36s-pwm && "
-                   "touch /tmp/fake_backlight/r36s-avp/brightness /tmp/fake_backlight/r36s-pwm/brightness && "
-                   "echo 100 > /tmp/fake_backlight/r36s-pwm/max_brightness") != 0) {}
+        if (system("mkdir -p /tmp/fake_backlight/r36s-avp && touch /tmp/fake_backlight/r36s-avp/brightness") != 0) {}
         char lv[32] = "";
         check(hw_set_brightness(100) == 0 && file_lines(hw_backlight_file, 0, lv, sizeof lv) == 1 && !strcmp(lv, "255"),
-              "Brightness: 100 % writes 255 to /sys/class/backlight/r36s-avp/brightness");
-        if (system("rm -rf /tmp/fake_backlight/r36s-avp") != 0) {}
+              "Brightness: 100 % writes 255 to /sys/class/backlight/r36s-avp/brightness (the only one)");
+        if (system("mkdir -p /tmp/fake_backlight/r36s-pwm && : > /tmp/fake_backlight/r36s-avp/brightness && "
+                   "touch /tmp/fake_backlight/r36s-pwm/brightness && "
+                   "echo 100 > /tmp/fake_backlight/r36s-pwm/max_brightness") != 0) {}
+        lv[0] = 0;
+        check(hw_set_brightness(100) == 0 && file_lines(hw_backlight_file, 0, lv, sizeof lv) == 0 &&
+              file_lines("/tmp/fake_backlight/r36s-pwm/brightness", 0, lv, sizeof lv) == 1 && !strcmp(lv, "100"),
+              "Brightness: with r36s-pwm there, r36s-avp is not even tried (on the console it waits 2 s)");
+        if (system("rm -rf /tmp/fake_backlight/r36s-avp && : > /tmp/fake_backlight/r36s-pwm/brightness") != 0) {}
         check(hw_set_brightness(50) == 0 && file_lines("/tmp/fake_backlight/r36s-pwm/brightness", 0, lv, sizeof lv) == 1 &&
               !strcmp(lv, "31"), "Brightness: without r36s-avp the native backlight gets the same level scaled (50 % = 81/255 -> 31/100)");
         if (system("rm -rf /tmp/fake_backlight/r36s-pwm") != 0) {}

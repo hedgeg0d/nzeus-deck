@@ -220,12 +220,29 @@ static int battery_now(time_t now)
     return B.shown;
 }
 
+/* The saved brightness is set once the backlight can take it without a wait
+ * (hw_brightness_ready): at power-on that is ~6 s after NZEUS starts, when
+ * the kernel's r36s-pwm backlight appears. Setting it at once made the first
+ * picture wait 2 s for the old AVP backlight, which also lost the setting.
+ * At most a minute: then it is set anyway. -1 = nothing to set. */
+#define BRIGHTNESS_WAIT_MAX 60
+static int brightness_wait = -1;                     /* seconds waited so far */
+
+static void brightness_when_ready(void)
+{
+    if (brightness_wait < 0) return;
+    if (!hw_brightness_ready() && brightness_wait < BRIGHTNESS_WAIT_MAX) { brightness_wait++; return; }
+    hw_set_brightness(settings_get_int("brightness", 80));
+    brightness_wait = -1;
+}
+
 static void update_status(void)
 {
     static time_t last;
     time_t now = hw_now();
     if (now == last) return;                         /* once per second is enough */
     last = now;
+    brightness_when_ready();
     char clock[8];
     strftime(clock, sizeof clock, "%H:%M", localtime(&now));
     ui_set_status(clock, battery_now(now), wifi_is_up());
@@ -290,7 +307,7 @@ void retro_init(void)
         settings_set_int("tz", (int)(lt.tm_gmtoff / 3600));
     }
     hw_apply_timezone(settings_get_int("tz", 0));    /* UTC until set in Settings > Date & time */
-    if (settings_get("brightness", NULL)) hw_set_brightness(settings_get_int("brightness", 80));
+    brightness_wait = settings_get("brightness", NULL) ? 0 : -1;   /* set in update_status (see there) */
     if (settings_get("volume", NULL)) hw_set_volume(settings_get_int("volume", 70));
     if (settings_get_int("speaker", 1) == 0) hw_set_speaker(0);   /* off for headphones, as left last time */
     lv_init();
