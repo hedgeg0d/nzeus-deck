@@ -20,6 +20,11 @@
  *            "r36s-power-button", including Power). Read when the core asks
  *            (input_poll), never in a busy loop. USB keyboards are left to the
  *            core (usbkbd.c).
+ *   game controllers  USB and Bluetooth ones: a small helper process
+ *            (gamepad.c) types their buttons into a virtual button device
+ *            (/dev/uinput) that is called "r36s-keys" too, so they reach the
+ *            Deck, full-screen programs and Retro Games like the console's own
+ *            buttons (see "game controllers" below).
  *   sound    the ALSA card "R36S" (host kernel): hw_pcm_write() in hw_modern.c;
  *            without the card the core's sound is dropped.
  *   files    NZEUS's folder is /tmp/nzeus-data (compiled in as NZ_SDCARD).
@@ -46,11 +51,13 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <linux/uinput.h>
 
 #include "libretro.h"
 #include "display.h"            /* NZ_W, NZ_H, nzeus_dirty_rows */
@@ -60,6 +67,7 @@
 #include "ui.h"                 /* ui_toast (Vol+ message) */
 #include "settings.h"           /* NZ_SDCARD, NZ_DIR (the data folder) */
 #include "shot.h"               /* shot_cmd_dir (the self-test uses its own) */
+#include "gamepad.h"            /* game controllers (the helper process) */
 
 #define W NZ_W
 #define H NZ_H
@@ -243,17 +251,28 @@ static const struct { int code, id; const char *name; } keymap[] = {
 static const char *const button_devices[] = { "r36s-keys", "serializer-keys", "r36s-power-button" };
 
 #define MAX_DEVICES 8
-static struct { int fd; uint32_t ids; int has_power; } dev[MAX_DEVICES];   /* ids: the buttons this device has */
+/* ids: the buttons this device has; held: the ones held on it now */
+static struct { int fd; uint32_t ids, held; int has_power; } dev[MAX_DEVICES];
 static int dev_count;
-static uint32_t held;                        /* one bit per RETRO_DEVICE_ID_JOYPAD_* held now */
+static uint32_t held;                        /* one bit per RETRO_DEVICE_ID_JOYPAD_* held now (on any device) */
+static uint32_t selftest_held;               /* the self-test's presses (no device) */
 static unsigned presses;
 static int power_held;
 
 static int has_bit(const unsigned char *bits, int n) { return bits[n / 8] >> (n % 8) & 1; }
 
+/* held = what is held on all the devices together (the console's own buttons
+ * and the game controllers' virtual device: letting go of a button on one
+ * must not let go of the same button held on the other) */
+static void update_held(void)
+{
+    held = selftest_held;
+    for (int i = 0; i < dev_count; i++) held |= dev[i].held;
+}
+
 static void open_buttons(void)
 {
-    for (int n = 0; n < 16 && dev_count < MAX_DEVICES; n++) {
+    for (int n = 0; n < 32 && dev_count < MAX_DEVICES; n++) {
         char path[32], name[64] = "";
         unsigned char caps[KEY_MAX / 8 + 1] = { 0 };
         snprintf(path, sizeof path, "/dev/input/event%d", n);
@@ -265,13 +284,16 @@ static void open_buttons(void)
             if (!strcmp(name, button_devices[i])) ours = 1;
         if (!ours) { close(fd); continue; }
         ioctl(fd, EVIOCGBIT(EV_KEY, sizeof caps), caps);
+        struct input_id id;
+        memset(&id, 0, sizeof id);
+        ioctl(fd, EVIOCGID, &id);
         dev[dev_count].fd = fd;
-        dev[dev_count].ids = 0;
+        dev[dev_count].ids = dev[dev_count].held = 0;
         dev[dev_count].has_power = has_bit(caps, KEY_POWER);
         for (int k = 0; k < KEYMAP_N; k++)
             if (keymap[k].id >= 0 && has_bit(caps, keymap[k].code)) dev[dev_count].ids |= 1u << keymap[k].id;
         dev_count++;
-        printf("BUTTONS %s = %s\n", path, name);
+        printf("BUTTONS %s = %s%s\n", path, name, id.bustype == BUS_VIRTUAL ? " (virtual: game controllers)" : "");
     }
     if (!dev_count) puts("NO_BUTTON_DEVICES (NZEUS shows, but can't be used)");
     fflush(stdout);
@@ -312,9 +334,9 @@ static void speaker_toggle(void)
     ui_toast(on ? "Speaker off: headphones only (FN + Vol = on)" : "Speaker on");
 }
 
-/* One key went down (value 1) or up (0). Auto-repeat (2) is ignored: the core
- * repeats a held D-pad direction itself. */
-static void key_event(int code, int value)
+/* One key went down (value 1) or up (0) on device i (-1: the self-test).
+ * Auto-repeat (2) is ignored: the core repeats a held D-pad direction itself. */
+static void key_event(int i, int code, int value)
 {
     static int fn_down;                               /* FN is held (for FN + Vol) */
     if (value == 2) return;
@@ -326,8 +348,10 @@ static void key_event(int code, int value)
     for (int k = 0; k < KEYMAP_N; k++) {
         if (keymap[k].code != code) continue;
         if (keymap[k].id >= 0) {
-            if (value) held |= 1u << keymap[k].id;
-            else held &= ~(1u << keymap[k].id);
+            uint32_t *mask = i >= 0 ? &dev[i].held : &selftest_held;
+            if (value) *mask |= 1u << keymap[k].id;
+            else *mask &= ~(1u << keymap[k].id);
+            update_held();
         }
         if (value == 1) {
             long ms = ms_since_start();
@@ -349,7 +373,8 @@ static void resync(int i)
     if (dev[i].has_power) power_held = has_bit(down, KEY_POWER);
     for (int k = 0; k < KEYMAP_N; k++)
         if (keymap[k].id >= 0 && has_bit(down, keymap[k].code)) now |= 1u << keymap[k].id;
-    held = (held & ~dev[i].ids) | (now & dev[i].ids);
+    dev[i].held = now & dev[i].ids;
+    update_held();
 }
 
 /* The core asks at the start of every picture: collect what happened since. */
@@ -360,7 +385,7 @@ static void input_poll(void)
         int dropped = 0;
         while (read(dev[i].fd, &ev, sizeof ev) == (ssize_t)sizeof ev) {
             if (ev.type == EV_SYN && ev.code == SYN_DROPPED) dropped = 1;
-            else if (ev.type == EV_KEY) key_event(ev.code, ev.value);
+            else if (ev.type == EV_KEY) key_event(i, ev.code, ev.value);
         }
         if (dropped) resync(i);
     }
@@ -376,6 +401,106 @@ static int16_t input_state(unsigned port, unsigned device, unsigned index, unsig
 static void close_buttons(void)
 {
     while (dev_count) close(dev[--dev_count].fd);
+}
+
+/* ---------------- game controllers ---------------- */
+/* USB and Bluetooth game controllers (apps/nzeus-gui/gamepad.c) are read by a
+ * small helper process, started before open_buttons(). It types their buttons
+ * into a VIRTUAL button device (/dev/uinput) that has the console's button
+ * name, "r36s-keys", and the same key codes (A = Left Ctrl, START = Enter...).
+ * So everything that reads the console's buttons gets a controller's too,
+ * with no change of its own:
+ *   - the Deck: open_buttons() finds the virtual device like the real ones,
+ *   - full-screen programs, the Web app's NetSurf helper and Retro Games
+ *     (hedgeg0d's emulators open the devices called r36s-keys,
+ *     serializer-keys and r36s-power-button, up to 4: the console has 3,
+ *     this is the 4th),
+ * also while a full-screen program runs and the Deck itself only waits.
+ * The device is there as long as the helper runs (no controller = no keys).
+ * The helper ends with the Deck: stop_pad_helper(), or the kernel tells it
+ * when the Deck is gone (PR_SET_PDEATHSIG). */
+#define VIRTUAL_BUTTONS "r36s-keys"
+static int vbuttons = -1;                     /* the virtual device (only the helper writes to it) */
+static pid_t pad_helper = -1;                 /* the helper process */
+static volatile sig_atomic_t pad_running = 1; /* (in the helper) 0 = stop */
+static void pad_stop(int sig) { (void)sig; pad_running = 0; }
+
+/* gamepad.c's out(): one console key down (1) / up (0); code -1 = send them now */
+static void virtual_key(int code, int value)
+{
+    struct input_event ev;
+    memset(&ev, 0, sizeof ev);
+    if (code < 0) { ev.type = EV_SYN; ev.code = SYN_REPORT; }
+    else { ev.type = EV_KEY; ev.code = code; ev.value = value; }
+    if (write(vbuttons, &ev, sizeof ev) < 0) {}       /* (nothing to do if it fails) */
+}
+
+/* the virtual button device: the console's button keys, repeating when held
+ * (the real ones have "autorepeat" too). -1 = no /dev/uinput. */
+static int make_virtual_buttons(void)
+{
+    struct uinput_user_dev u;
+    int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -1;
+    ioctl(fd, UI_SET_EVBIT, EV_KEY);
+    ioctl(fd, UI_SET_EVBIT, EV_REP);
+    for (int k = 0; k < KEYMAP_N; k++)
+        if (keymap[k].id >= 0) ioctl(fd, UI_SET_KEYBIT, keymap[k].code);
+    memset(&u, 0, sizeof u);
+    snprintf(u.name, sizeof u.name, "%s", VIRTUAL_BUTTONS);
+    u.id.bustype = BUS_VIRTUAL;                       /* (how the Deck's log tells it from the real ones) */
+    u.id.version = 1;
+    if (write(fd, &u, sizeof u) != (ssize_t)sizeof u || ioctl(fd, UI_DEV_CREATE) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;                                        /* (its /dev/input/eventN exists now) */
+}
+
+static void start_pad_helper(void)
+{
+    int fd = make_virtual_buttons();
+    if (fd < 0) {
+        printf("GAMEPADS off: no virtual button device (/dev/uinput: %s)\n", strerror(errno));
+        return;
+    }
+    pid_t pid = fork();
+    if (pid == 0) {                                   /* the helper */
+        struct sigaction sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_handler = pad_stop;                     /* (no SA_RESTART: its wait ends at once) */
+        sigaction(SIGTERM, &sa, NULL);
+        sigaction(SIGINT, &sa, NULL);
+        sigaction(SIGHUP, &sa, NULL);
+        prctl(PR_SET_PDEATHSIG, SIGTERM);             /* the Deck ends (even a crash): so does the helper */
+        if (getppid() != main_pid) _exit(0);          /* (it already ended) */
+        close_buttons();                              /* (not ours) */
+        vbuttons = fd;
+        gamepad_init(virtual_key);
+        long checked = -1000;
+        while (pad_running && getppid() == main_pid) {
+            if (ms_since_start() - checked >= 1000) { /* Settings > Controls > Confirm button, once a second */
+                gamepad_follow_settings();
+                checked = ms_since_start();
+            }
+            gamepad_poll(500);
+        }
+        gamepad_close();                              /* lets go of everything, removes the status file */
+        _exit(0);
+    }
+    close(fd);                                        /* (the helper has its own copy: the device lasts with it) */
+    if (pid < 0) { perror("nzeus-modern: game controller helper"); return; }
+    pad_helper = pid;
+    printf("GAMEPADS ready: virtual buttons \"%s\" (helper pid %d)\n", VIRTUAL_BUTTONS, (int)pid);
+}
+
+/* Stop the helper (the virtual device goes with it). Safe to call twice. */
+static void stop_pad_helper(void)
+{
+    if (pad_helper <= 0 || getpid() != main_pid) return;
+    kill(pad_helper, SIGTERM);
+    while (waitpid(pad_helper, NULL, 0) < 0 && errno == EINTR) {}
+    pad_helper = -1;
 }
 
 /* ---------------- another program full screen (hw_fullscreen_run) ---------------- */
@@ -580,10 +705,10 @@ static int selftest(const char *out)
     printf("      %s\n", out);
 
     int before = home_selected();                     /* Right, through the same path as a real button */
-    key_event(KEY_RIGHT, 1); run_frames(2); key_event(KEY_RIGHT, 0); run_frames(20);
+    key_event(-1, KEY_RIGHT, 1); run_frames(2); key_event(-1, KEY_RIGHT, 0); run_frames(20);
     snprintf(what, sizeof what, "Right (KEY_RIGHT) moves the home selection (tile %d -> %d)", before, home_selected());
     check(home_selected() == before + 1, what);
-    key_event(KEY_LEFT, 1); run_frames(2); key_event(KEY_LEFT, 0); run_frames(20);
+    key_event(-1, KEY_LEFT, 1); run_frames(2); key_event(-1, KEY_LEFT, 0); run_frames(20);
     check(home_selected() == before, "Left (KEY_LEFT) moves it back");
 
     long rows_before = rows_copied, frames_before = frames_run;
@@ -614,6 +739,8 @@ int main(int argc, char **argv)
     }
     if (prepare_data() != 0) return 5;
     remove_old_card_link();
+    start_pad_helper();                               /* (first: open_buttons finds its virtual device) */
+    atexit(stop_pad_helper);
     open_buttons();
 
     /* (before the screen is switched on, so a stop at any moment gives it back) */
@@ -662,6 +789,7 @@ int main(int argc, char **argv)
     printf("NZEUS_MODERN_END t=%ld frames=%ld rows=%ld (%.1f a picture) presses=%u restart=%d\n", s, frames_run,
            rows_copied, frames_run ? (double)rows_copied / frames_run : 0.0, presses, nzeus_restart_wanted);
     close_buttons();
+    stop_pad_helper();                                /* (before a restart: it makes a new one) */
     restore_screen();
 
     if (nzeus_restart_wanted && (!seconds || s < seconds)) {   /* Settings > Restart NZEUS: start again */

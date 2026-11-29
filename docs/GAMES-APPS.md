@@ -139,6 +139,13 @@ program ends. Then it takes the screen back and redraws. Your program draws on
 `/dev/fb0` (or the GE) and reads the buttons from `/dev/input/event*`.
 Button presses made while it runs are not passed on to the Deck.
 
+Game controllers (USB or Bluetooth) need nothing extra: the Deck types their
+buttons into a virtual device that is also named `r36s-keys` and sends the
+console's own key codes (see `apps/frontend-modern/README.md`, "Game
+controllers"). Open **every** device named `r36s-keys`, `serializer-keys` or
+`r36s-power-button` (the console has 3, the virtual one makes 4; keep room for
+at least 4, better 8) and treat their keys together.
+
 It is started as
 `env HOME=SAVES NZ_GAMES_ROMS=... NZ_GAMES_BIOS=... NZ_GAMES_SAVES=... NZ_GAMES_CORES=... PROGRAM OPTIONS`.
 

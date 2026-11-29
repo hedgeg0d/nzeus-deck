@@ -1,7 +1,9 @@
 # nzeus-bt: NZEUS Deck's Bluetooth program (SD Debian)
 
 `nzeus-bt` finds, pairs and connects Bluetooth keyboards and mice (classic
-HID and Bluetooth Low Energy) through the kernel's management socket,
+HID and Bluetooth Low Energy) through the kernel's management socket
+(game controllers are HID devices too and pair the same way; the Deck turns
+their buttons into the console's, `apps/nzeus-gui/gamepad.c`),
 and keeps the pairings in the Deck's folder on `/data`
 (`/data/nzeus/deck/nzeus/bluetooth`). The Deck runs it through the small
 wrapper `../nzeus-bt` (installed as `deck-bin/nzeus-bt`, the program itself as

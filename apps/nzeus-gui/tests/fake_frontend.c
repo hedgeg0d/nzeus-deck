@@ -82,6 +82,7 @@ const char *app_editor_path(void);       /* app_editor.c: the file open in the E
 #include "vtwidget.h"
 #include "app_runprog.h"
 #include "nzapps.h"
+#include "gamepad.h"
 int app_settings_section(void);           /* app_settings.c */
 const char *app_settings_row_value(int i);
 int app_python_count(void);               /* app_python.c */
@@ -1239,6 +1240,172 @@ static void test_accept_controls(void)
           "Controls: B switches the setting back to A in place");
 }
 
+/* ---- game controllers (gamepad.c) ----
+ * On the console a helper process types a controller's buttons into a
+ * virtual button device that nzeus-modern reads like the console's own
+ * buttons. Here pad_out() puts them straight into the fake buttons instead,
+ * so the Deck sees them the same way. The controllers are pretend ones: one
+ * reads a pipe (the test writes kernel events into it), one gets its events
+ * handed over directly. */
+static int pad_syncs, pad_l2, pad_r2;
+static void pad_out(int code, int value)
+{
+    int bit = -1;
+    switch (code) {
+    case -1:            pad_syncs++; return;          /* (a SYN_REPORT on the console) */
+    case KEY_ESC:       bit = 0; break;               /* SELECT */
+    case KEY_ENTER:     bit = 1; break;               /* START */
+    case KEY_UP:        bit = 2; break;
+    case KEY_DOWN:      bit = 3; break;
+    case KEY_RIGHT:     bit = 5; break;
+    case KEY_LEFT:      bit = 7; break;
+    case KEY_TAB:       bit = 10; break;              /* L1 */
+    case KEY_BACKSPACE: bit = 11; break;              /* R1 */
+    case KEY_SPACE:     bit = 12; break;              /* X */
+    case KEY_LEFTCTRL:  bit = 13; break;              /* A */
+    case KEY_LEFTALT:   bit = 14; break;              /* B */
+    case KEY_LEFTSHIFT: bit = 15; break;              /* Y */
+    case KEY_PAGEUP:    pad_l2 = value; return;       /* L2, R2: not among the fake buttons */
+    case KEY_PAGEDOWN:  pad_r2 = value; return;
+    }
+    if (bit < 0) return;
+    if (value) held |= 1u << bit;
+    else held &= ~(1u << bit);
+}
+
+/* one kernel event into a pretend controller's pipe */
+static void pad_write(int fd, int type, int code, int value)
+{
+    struct input_event ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = (unsigned short)type;
+    ev.code = (unsigned short)code;
+    ev.value = value;
+    if (write(fd, &ev, sizeof ev) != (ssize_t)sizeof ev) {}
+}
+static void pad_press(int fd, int code, int value)
+{
+    pad_write(fd, EV_KEY, code, value);
+    pad_write(fd, EV_SYN, SYN_REPORT, 0);
+    gamepad_poll(0);
+}
+#define HELD(bit) ((held >> (bit)) & 1)
+
+/* Called in Settings > Controls with the "Confirm button" row selected (A accepts). */
+static void test_gamepads(void)
+{
+    char names[200];
+    int pipe_fd[2];
+    gamepad_status_file = "/tmp/fake_gamepads.txt";
+    gamepad_input_dir = "/tmp/fake_no_input";        /* (the PC's own input devices are left alone) */
+    unlink(gamepad_status_file);
+    frames(2);
+    for (int i = 0; i < 100 && strcmp(app_settings_row_value(5), "None connected"); i++) frames(1);
+    check(!strcmp(app_settings_row_value(5), "None connected"),
+          "Game controllers: Settings > Controls says 'None connected' without any");
+    gamepad_init(pad_out);
+    check(gamepad_poll(0) == 0 && file_is(gamepad_status_file, "") && held == 0,
+          "Game controllers: the helper starts with an empty list and no buttons held");
+
+    if (pipe(pipe_fd) != 0) { check(0, "Game controllers: a pipe for the pretend controller"); return; }
+    int sn30 = gamepad_test_attach("8BitDo SN30 Pro", pipe_fd[0], -32768, 32767);
+    int usb = gamepad_test_attach("USB Gamepad", -1, 0, 255);
+    for (int i = 0; i < 100 && !strstr(app_settings_row_value(5), "USB Gamepad"); i++) frames(1);
+    check(sn30 == 0 && usb == 1 && !strcmp(app_settings_row_value(5), "8BitDo SN30 Pro, USB Gamepad") &&
+          gamepad_connected(names, sizeof names) == 2 && file_is(gamepad_status_file, "8BitDo SN30 Pro\nUSB Gamepad\n"),
+          "Game controllers: Settings > Controls lists the two connected controllers");
+    save("core_settings_gamepads");
+    int xbox = gamepad_test_attach("Xbox Wireless Controller", -1, -32768, 32767);
+    for (int i = 0; i < 100 && !strstr(app_settings_row_value(5), "..."); i++) frames(1);
+    check(xbox == 2 && !strcmp(app_settings_row_value(5), "8BitDo SN30 Pro, USB Game..."),
+          "Game controllers: a long list is cut short with '...' so it fits the row");
+    save("core_settings_gamepads_3");
+    gamepad_test_detach(xbox);
+
+    /* the face buttons (A accepts): bottom = A, right = B, top = X, left = Y */
+    pad_syncs = 0;
+    pad_press(pipe_fd[1], BTN_SOUTH, 1);
+    int south_a = HELD(13) && !HELD(14) && pad_syncs == 1;
+    pad_press(pipe_fd[1], BTN_SOUTH, 0);
+    check(south_a && held == 0 && pad_syncs == 2,
+          "Game controllers: the bottom button (read from the controller's events) is A while A confirms, then let go");
+    pad_press(pipe_fd[1], BTN_EAST, 1); int east_b = HELD(14); pad_press(pipe_fd[1], BTN_EAST, 0);
+    pad_press(pipe_fd[1], BTN_NORTH, 1); int north_x = HELD(12); pad_press(pipe_fd[1], BTN_NORTH, 0);
+    pad_press(pipe_fd[1], BTN_WEST, 1); int west_y = HELD(15); pad_press(pipe_fd[1], BTN_WEST, 0);
+    check(east_b && north_x && west_y && held == 0, "Game controllers: right = B, top = X, left = Y (where the console has them)");
+    gamepad_test_event(sn30, EV_KEY, BTN_START, 1); gamepad_test_event(sn30, EV_KEY, BTN_SELECT, 1);
+    gamepad_test_event(sn30, EV_KEY, BTN_TL, 1); gamepad_test_event(sn30, EV_KEY, BTN_TR, 1);
+    gamepad_test_event(sn30, EV_KEY, BTN_TL2, 1); gamepad_test_event(sn30, EV_KEY, BTN_TR2, 1);
+    int all = HELD(1) && HELD(0) && HELD(10) && HELD(11) && pad_l2 && pad_r2;
+    gamepad_test_event(sn30, EV_KEY, BTN_START, 0); gamepad_test_event(sn30, EV_KEY, BTN_SELECT, 0);
+    gamepad_test_event(sn30, EV_KEY, BTN_TL, 0); gamepad_test_event(sn30, EV_KEY, BTN_TR, 0);
+    gamepad_test_event(sn30, EV_KEY, BTN_TL2, 0); gamepad_test_event(sn30, EV_KEY, BTN_TR2, 0);
+    check(all && held == 0 && !pad_l2 && !pad_r2, "Game controllers: START, SELECT, L1, R1, L2 and R2 are the console's");
+
+    /* a plain "USB Gamepad" (joystick buttons 1-10): by position, 3 = bottom, 2 = right, 10 = START */
+    gamepad_test_event(usb, EV_KEY, BTN_THUMB2, 1); int b3 = HELD(13); gamepad_test_event(usb, EV_KEY, BTN_THUMB2, 0);
+    gamepad_test_event(usb, EV_KEY, BTN_THUMB, 1); int b2 = HELD(14); gamepad_test_event(usb, EV_KEY, BTN_THUMB, 0);
+    gamepad_test_event(usb, EV_KEY, BTN_BASE4, 1); int b10 = HELD(1); gamepad_test_event(usb, EV_KEY, BTN_BASE4, 0);
+    check(b3 && b2 && b10 && held == 0, "Game controllers: a plain USB Gamepad's buttons 3, 2 and 10 are A, B and START");
+
+    /* the D-pad: the hat, the left stick (both ranges), a stick resting near the line */
+    gamepad_test_event(sn30, EV_ABS, ABS_HAT0X, 1); gamepad_test_event(sn30, EV_ABS, ABS_HAT0Y, -1);
+    int hat = HELD(5) && HELD(2) && !HELD(7) && !HELD(3);
+    gamepad_test_event(sn30, EV_ABS, ABS_HAT0X, 0); gamepad_test_event(sn30, EV_ABS, ABS_HAT0Y, 0);
+    check(hat && held == 0, "Game controllers: the hat (D-pad) is the D-pad");
+    gamepad_test_event(usb, EV_ABS, ABS_X, 255); int s_right = HELD(5);
+    gamepad_test_event(usb, EV_ABS, ABS_X, 128); int s_mid = held == 0;
+    gamepad_test_event(usb, EV_ABS, ABS_Y, 0); int s_up = HELD(2);
+    gamepad_test_event(usb, EV_ABS, ABS_Y, 127);
+    check(s_right && s_mid && s_up && held == 0, "Game controllers: a 0..255 stick (cheap USB pads' D-pad) moves the D-pad");
+    gamepad_test_event(sn30, EV_ABS, ABS_X, 12000); int small = !HELD(5);      /* about a third: not yet */
+    gamepad_test_event(sn30, EV_ABS, ABS_X, 20000); int pushed = HELD(5);      /* past half way */
+    gamepad_test_event(sn30, EV_ABS, ABS_X, 12000); int kept = HELD(5);        /* back to a third: still held */
+    gamepad_test_event(sn30, EV_ABS, ABS_X, 5000); int let_go = !HELD(5);
+    gamepad_test_event(sn30, EV_ABS, ABS_X, -30000); int left = HELD(7) && !HELD(5);
+    gamepad_test_event(sn30, EV_ABS, ABS_X, 0);
+    check(small && pushed && kept && let_go && left && held == 0,
+          "Game controllers: the left stick counts past half way and lets go below a third (no flicker)");
+    gamepad_test_event(sn30, EV_ABS, ABS_HAT0X, 1); gamepad_test_event(sn30, EV_ABS, ABS_X, 32767);
+    gamepad_test_event(sn30, EV_ABS, ABS_HAT0X, 0); int still = HELD(5);
+    gamepad_test_event(sn30, EV_ABS, ABS_X, 0);
+    gamepad_test_event(sn30, EV_KEY, BTN_SOUTH, 1); gamepad_test_event(usb, EV_KEY, BTN_THUMB2, 1);
+    gamepad_test_event(sn30, EV_KEY, BTN_SOUTH, 0); int both = HELD(13);
+    gamepad_test_event(usb, EV_KEY, BTN_THUMB2, 0);
+    check(still && both && held == 0,
+          "Game controllers: a button stays held while another stick, hat or controller still holds it");
+
+    /* the Deck uses them: the controller's D-pad and bottom button work Settings > Controls */
+    gamepad_test_event(sn30, EV_ABS, ABS_HAT0X, 1); frames(2); gamepad_test_event(sn30, EV_ABS, ABS_HAT0X, 0); frames(2);
+    check(settings_accept_is_b() && strstr(app_settings_row_value(4), "B to accept"),
+          "Game controllers: the controller's D-pad RIGHT changes the Confirm button to B in the Deck");
+    gamepad_follow_settings();                        /* (the helper does this once a second) */
+    gamepad_test_event(sn30, EV_KEY, BTN_SOUTH, 1);
+    int now_b = HELD(14) && !HELD(13);
+    frames(2); gamepad_test_event(sn30, EV_KEY, BTN_SOUTH, 0); frames(2);
+    check(now_b && !settings_accept_is_b() && strstr(app_settings_row_value(4), "A to accept"),
+          "Game controllers: with B to accept the bottom button is B, and it accepts the row (back to A)");
+    gamepad_follow_settings();
+    gamepad_test_event(sn30, EV_KEY, BTN_SOUTH, 1); int again_a = HELD(13); gamepad_test_event(sn30, EV_KEY, BTN_SOUTH, 0);
+    check(again_a && held == 0, "Game controllers: ...and the helper follows the setting back (bottom = A)");
+
+    /* unplugged with a button held: the button is let go, the list forgets it */
+    pad_press(pipe_fd[1], BTN_TR, 1);
+    int r1 = HELD(11);
+    close(pipe_fd[1]);                                /* (its file ends, like an unplugged device) */
+    gamepad_poll(0);
+    check(r1 && held == 0 && gamepad_connected(names, sizeof names) == 1 && !strcmp(names, "USB Gamepad"),
+          "Game controllers: unplugged while R1 is held -> R1 is let go and the list forgets it");
+    gamepad_test_event(0, EV_KEY, BTN_THUMB2, 1);
+    gamepad_test_detach(0);
+    check(held == 0 && gamepad_connected(names, sizeof names) == 0, "Game controllers: the last one unplugged too (A let go)");
+    gamepad_close();
+    for (int i = 0; i < 100 && strcmp(app_settings_row_value(5), "None connected"); i++) frames(1);
+    check(access(gamepad_status_file, F_OK) != 0 && !strcmp(app_settings_row_value(5), "None connected"),
+          "Game controllers: the helper's end removes its list; Settings says none again");
+    held = 0;
+}
+
 int main(int argc, char **argv)
 {
     /* glibc keeps a few freed blocks in a per-thread cache that still counts
@@ -1412,6 +1579,7 @@ int main(int argc, char **argv)
         tap(13);                                     /* enter rows */
         for (int i = 0; i < 3; i++) tap(3);            /* pin row, before Confirm */
         test_accept_controls();
+        test_gamepads();
         printf("%s\n", failures ? "CONTROLS TESTS FAILED" : "CONTROLS TESTS PASSED");
         return failures ? 1 : 0;
     }
@@ -2284,6 +2452,7 @@ int main(int argc, char **argv)
                   "Settings > Controls: ...and 'nzeus-voldown key' gives the Vol- button back");
             voldown_sys_file = "/tmp/no_such_voldown";
             test_accept_controls();
+            test_gamepads();
             tap(14); frames(2);                            /* B: the sections */
         }
         tap(14); frames(3);
@@ -2507,9 +2676,12 @@ int main(int argc, char **argv)
                   "  printf 'DC:2C:26:01:02:03\\tKeys-To-Go\\tkeyboard\\tclassic\\t-52\\tyes\\n'\n"
                   "  printf 'AA:AA:AA:00:00:01\\tOld Mouse\\tmouse\\tclassic\\t-60\\tyes\\n'\n"
                   "  printf '11:22:33:44:55:66\\tPixel 7\\tphone\\tdual\\t-70\\tno\\n'\n"
-                  "  printf '22:33:44:55:66:77\\tCheap Mouse\\tmouse\\tclassic\\t-75\\tyes\\n' ;;\n"
+                  "  printf '22:33:44:55:66:77\\tCheap Mouse\\tmouse\\tclassic\\t-75\\tyes\\n'\n"
+                  "  printf 'E4:17:D8:00:00:01\\tSN30 Pro\\tgamepad\\tclassic\\t-80\\tyes\\n' ;;\n"
                   "pair) echo \"$2\" > $D/pair_addr; echo \"pairing $2 (classic)...\"\n"
                   "  case \"$(cat $D/mode)\" in\n"
+                  "  pad) echo 'confirm - accepting ...'; echo paired\n"
+                  "     printf '%s\\tSN30 Pro\\tgamepad\\tclassic\\tconnected\\n' \"$2\" >> $D/list; echo connected ;;\n"
                   "  passkey) echo 'passkey 123456 - type it on the keyboard, then press Enter'\n"
                   "     i=0; while [ ! -e $D/go ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done\n"
                   "     echo 'typed 6'; echo paired; printf '%s\\tKeys-To-Go\\tkeyboard\\tclassic\\tconnected\\n' \"$2\" >> $D/list; echo connected ;;\n"
@@ -2573,17 +2745,19 @@ int main(int argc, char **argv)
         check(app_settings_bt_page() == P_FIND && bt_scanning(), "Bluetooth: Find devices starts a search");
         frames(30);
         save("core_bt_4_searching");
-        WAIT_FOR(!bt_scanning() && app_settings_bt_rows() == 5);
-        check(file_contains("/tmp/fake_bt/scan_args", "scan 10") && bt_found_count() == 4 && app_settings_bt_rows() == 5 &&
+        WAIT_FOR(!bt_scanning() && app_settings_bt_rows() == 6);
+        check(file_contains("/tmp/fake_bt/scan_args", "scan 10") && bt_found_count() == 5 && app_settings_bt_rows() == 6 &&
               !strcmp(bt_found(0)->name, "MX Keys") && bt_found(2)->supported == 0,
               "Bluetooth: the search (10 s) lists the devices found, strongest first, without the paired one");
         check(app_settings_bt_row_greyed(3) && !app_settings_bt_row_greyed(2) && !app_settings_bt_row_greyed(4),
               "Bluetooth: a device that is not a keyboard/mouse is greyed out");
+        check(!app_settings_bt_row_greyed(5) && bt_found(4)->supported && !strcmp(bt_found(4)->kind, "gamepad"),
+              "Bluetooth: a game controller is found and can be paired (not greyed)");
         save("core_bt_4_found");
         theme_set(TH_AMBER_CRT); frames(3); save("core_bt_4b_found_crt");
         theme_set(TH_ORIGINAL); frames(2);
         tap(3); tap(3); tap(3); tap(13); frames(2);       /* the phone: A */
-        check(app_settings_bt_page() == P_FIND && strstr(app_settings_bt_message(), "not a keyboard or mouse"),
+        check(app_settings_bt_page() == P_FIND && strstr(app_settings_bt_message(), "not a keyboard, mouse or game controller"),
               "Bluetooth: A on a greyed device explains it and does not pair");
 
         /* pairing a keyboard that shows a passkey */
@@ -2607,7 +2781,7 @@ int main(int argc, char **argv)
         /* pairing a keyboard that asks for the number the device shows */
         if (system("echo enter > /tmp/fake_bt/mode; rm -f /tmp/fake_bt/slow") != 0) {}
         tap(14); tap(3); tap(13);                         /* B: rows, DOWN: Find devices..., A */
-        WAIT_FOR(!bt_scanning() && app_settings_bt_rows() == 4);
+        WAIT_FOR(!bt_scanning() && app_settings_bt_rows() == 5);
         tap(3); tap(13);                                  /* DOWN: MX Keys, A */
         WAIT_FOR(nzui_active());
         check(app_settings_bt_page() == P_PAIR && nzui_active(), "Bluetooth: enter-passkey asks for the number");
@@ -2622,7 +2796,7 @@ int main(int argc, char **argv)
         /* a pairing that fails */
         if (system("echo error > /tmp/fake_bt/mode") != 0) {}
         tap(14); tap(3); tap(13);                         /* B: rows, DOWN: Find devices..., A */
-        WAIT_FOR(!bt_scanning() && app_settings_bt_rows() == 3);
+        WAIT_FOR(!bt_scanning() && app_settings_bt_rows() == 4);
         tap(3); tap(3); tap(13);                          /* DOWN x2: Cheap Mouse, A */
         WAIT_FOR(strstr(app_settings_bt_note(), "Pairing failed"));
         check(app_settings_bt_page() == P_PAIR && !strcmp(app_settings_bt_note(), "Pairing failed: authentication failed") &&
@@ -2646,6 +2820,18 @@ int main(int argc, char **argv)
         tap(13); tap(13);                                 /* Keys-To-Go (connected): menu, A: Disconnect */
         WAIT_FOR(!strcmp(app_settings_bt_message(), "Disconnected"));
         check(!strcmp(app_settings_bt_message(), "Disconnected"), "Bluetooth: Disconnect runs nzeus-bt disconnect");
+
+        /* pairing a game controller (no number to type: "just works") */
+        if (system("echo pad > /tmp/fake_bt/mode") != 0) {}
+        tap(14); tap(3); tap(13);                         /* B: rows, DOWN: Find devices..., A */
+        WAIT_FOR(!bt_scanning() && app_settings_bt_rows() == 5);
+        tap(3); tap(3); tap(3); tap(3); tap(13);          /* DOWN x4: SN30 Pro, A */
+        WAIT_FOR(app_settings_bt_page() == P_MINE && bt_device_count() == 3);
+        check(file_contains("/tmp/fake_bt/pair_addr", "E4:17:D8:00:00:01") && app_settings_bt_page() == P_MINE &&
+              !strcmp(app_settings_bt_message(), "Connected - try the buttons!") && bt_device_count() == 3 &&
+              !strcmp(bt_device(2)->kind, "gamepad") && bt_device(2)->connected,
+              "Bluetooth: a game controller pairs; My devices shows it connected (try the buttons)");
+        save("core_bt_7b_gamepad");
 
         /* the same page in a desktop window (narrower) */
         ui_set_mode(UI_DESKTOP); ui_open_app(APP_SETTINGS); frames(6);
