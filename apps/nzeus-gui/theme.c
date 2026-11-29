@@ -18,7 +18,7 @@ static const NzTheme themes[TH_COUNT] = {
     [TH_ORIGINAL] = {
         .id = "original", .name = "Original", .dark = 1,
         .bg = 0x0E1016, .bar = 0x1A1D24, .surface = 0x1E222A, .surface_hi = 0x283040,
-        .border = 0x2C3442, .accent = 0x3CC878, .on_accent = 0x0E1016, .text = 0xEBF0F5,
+        .border = 0x2C3442, .accent = 0x00D7EA, .on_accent = 0x0E1016, .text = 0xEBF0F5,   /* (accent: NZEUS LAB cyan) */
         .muted = 0x969FA8, .danger = 0xC0392B, .on_danger = 0xFFFFFF, .watermark = 0x161A22,
         .term_bg = 0x0B0D11, .term_fg = 0xD3D1C7,
         .ed_bg = 0x1E1E1E, .ed_line = 0x2A2D2E, .ed_gutter = 0x858585, .ed_cursor = 0xAEAFAD,
