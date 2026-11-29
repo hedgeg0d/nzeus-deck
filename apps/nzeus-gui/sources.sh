@@ -11,8 +11,8 @@ UI_FILES="theme.c settings.c icons.c font_mono24.c hw.c hw_modern.c app_settings
 # (carscan_sample.c, the sample scan, is NOT here: only the report's PC test uses it -
 #  build_carreport_test.sh compiles it itself - so it never reaches the console.)
 UI_FILES="$UI_FILES dtc_db.c carsum.c carscan.c fordscan.c carlog.c carreport.c carreport_text.c carreport_pdf.c font_report.c"
-# Bluetooth keyboards and mice (the Settings app's Bluetooth section)
-UI_FILES="$UI_FILES bt.c"
+# Bluetooth keyboards and mice (the Settings app's Bluetooth section) + headphones (btaudio.c)
+UI_FILES="$UI_FILES bt.c btaudio.c"
 # USB and Bluetooth game controllers as the console's buttons (nzeus-modern's helper
 # process reads them; Settings > Controls lists them)
 UI_FILES="$UI_FILES gamepad.c"

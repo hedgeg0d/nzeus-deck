@@ -70,6 +70,9 @@ const char *app_editor_path(void);       /* app_editor.c: the file open in the E
 #include "theme.h"
 #include "wifi.h"
 #include "audio.h"
+#include "btaudio.h"
+#include <sys/socket.h>
+#include <sys/un.h>
 #include "obd.h"
 #include "carsupport.h"
 #include "carsum.h"
@@ -2686,7 +2689,8 @@ int main(int argc, char **argv)
                   "  printf 'AA:AA:AA:00:00:01\\tOld Mouse\\tmouse\\tclassic\\t-60\\tyes\\n'\n"
                   "  printf '11:22:33:44:55:66\\tPixel 7\\tphone\\tdual\\t-70\\tno\\n'\n"
                   "  printf '22:33:44:55:66:77\\tCheap Mouse\\tmouse\\tclassic\\t-75\\tyes\\n'\n"
-                  "  printf 'E4:17:D8:00:00:01\\tSN30 Pro\\tgamepad\\tclassic\\t-80\\tyes\\n' ;;\n"
+                  "  printf 'E4:17:D8:00:00:01\\tSN30 Pro\\tgamepad\\tclassic\\t-80\\tyes\\n'\n"
+                  "  [ -e $D/scan_extra ] && cat $D/scan_extra; true ;;\n"
                   "pair) echo \"$2\" > $D/pair_addr; echo \"pairing $2 (classic)...\"\n"
                   "  case \"$(cat $D/mode)\" in\n"
                   "  pad) echo 'confirm - accepting ...'; echo paired\n"
@@ -2698,6 +2702,8 @@ int main(int argc, char **argv)
                   "     read n; echo \"$n\" > $D/got\n"
                   "     if [ \"$n\" = 654321 ]; then echo paired; printf '%s\\tMX Keys\\tkeyboard\\tle\\tconnected\\n' \"$2\" >> $D/list; echo connected\n"
                   "     else echo 'error pairing failed: authentication failed'; exit 1; fi ;;\n"
+                  "  audio) echo paired; printf '%s\\tWH-1000XM4\\taudio\\tclassic\\tnot-connected\\n' \"$2\" >> $D/list\n"
+                  "     echo 'audio - ready for sound: choose it in Settings > Sound > Output' ;;\n"
                   "  *) echo 'error pairing failed: authentication failed'; exit 1 ;;\n"
                   "  esac ;;\n"
                   "survey) echo \"$*\" > $D/survey_args\n"     /* the deck's Bluetooth scanner */
@@ -2705,6 +2711,10 @@ int main(int argc, char **argv)
                   "  printf '4F:11:22:33:44:56\\tle-random\\t-70\\t-\\t-\\t-\\t-\\t004c:1219100000000000\\t(no name)\\n'\n"
                   "  printf 'C4:00:00:00:00:05\\tle-random\\t-55\\t-8\\t-\\t03c2\\t1812\\t01da:0102\\tLE Mouse\\n' ;;\n"
                   "connect) echo connected ;;\n"
+                  "audio) echo \"$2\" > $D/audio_addr\n"        /* the headphones' sound service (stays running) */
+                  "  trap 'rm -f /tmp/fake_bt_audio.state; touch $D/audio_stopped; exit 0' TERM\n"
+                  "  printf 'state=streaming\\naddr=%s\\nname=WH-1000XM4\\npid=%s\\nwhy=\\n' \"$2\" $$ > /tmp/fake_bt_audio.state\n"
+                  "  while :; do sleep 0.1; done ;;\n"
                   "disconnect) echo disconnected ;;\n"
                   "remove) grep -v \"^$2\" $D/list > $D/l2; mv $D/l2 $D/list; echo removed ;;\n"
                   "esac\n", bf);
@@ -2766,7 +2776,7 @@ int main(int argc, char **argv)
         theme_set(TH_AMBER_CRT); frames(3); save("core_bt_4b_found_crt");
         theme_set(TH_ORIGINAL); frames(2);
         tap(3); tap(3); tap(3); tap(13); frames(2);       /* the phone: A */
-        check(app_settings_bt_page() == P_FIND && strstr(app_settings_bt_message(), "not a keyboard, mouse or game controller"),
+        check(app_settings_bt_page() == P_FIND && strstr(app_settings_bt_message(), "not a keyboard, mouse, game controller or headphones"),
               "Bluetooth: A on a greyed device explains it and does not pair");
 
         /* pairing a keyboard that shows a passkey */
@@ -2885,6 +2895,127 @@ int main(int argc, char **argv)
             tap(14); tap(14); frames(3);
             check(apps_focused() == NULL, "BT scanner: B leaves");
             if (system("rm -f /tmp/fake_bt/on") != 0) {}
+        }
+
+        /* Bluetooth headphones (btaudio.c): pair them, the sound goes there (Sound > Output),
+         * the Deck's own sound is copied to the audio service, programs get an ALSA setting */
+        {
+            btaudio_state_path = "/tmp/fake_bt_audio.state";
+            btaudio_sock_path = "/tmp/fake_bt_audio.sock";
+            btaudio_volume_path = "/tmp/fake_bt_audio.volume";
+            btaudio_asound_path = "/tmp/fake_asound.conf";
+            const char *HP = "00:1B:66:00:00:10";
+            if (system("rm -f /tmp/fake_bt_audio.* /tmp/fake_asound.conf /tmp/fake_bt/audio_*; touch /tmp/fake_bt/on; "
+                       "echo audio > /tmp/fake_bt/mode; "
+                       "printf '00:1B:66:00:00:10\\tWH-1000XM4\\taudio\\tclassic\\t-45\\tyes\\n' > /tmp/fake_bt/scan_extra") != 0) {}
+            ui_open_app(APP_SETTINGS); frames(3);
+            int sec_now = app_settings_section();
+            for (int i = sec_now; i < 8; i++) tap(3);        /* DOWN: Bluetooth */
+            for (int i = sec_now; i > 8; i--) tap(2);
+            tap(13);                                          /* A: rows */
+            WAIT_FOR(bt_state() == BT_ON);
+            tap(3); tap(3); tap(3); tap(13);                  /* DOWN x3: Find devices..., A */
+            WAIT_FOR(!bt_scanning() && app_settings_bt_rows() == 5);
+            check(bt_found_count() == 4 && !strcmp(bt_found(3)->name, "WH-1000XM4") && bt_found(3)->supported &&
+                  !app_settings_bt_row_greyed(4), "Headphones: the search lists them as usable (not greyed out)");
+            save("core_bthp_1_found");
+            tap(3); tap(3); tap(3); tap(3); tap(13);          /* DOWN x4: the headphones, A: pair */
+            WAIT_FOR(app_settings_bt_page() == P_MINE);
+            check(app_settings_bt_page() == P_MINE && !strcmp(app_settings_bt_message(), "Paired - the sound now plays on it"),
+                  "Headphones: pairing ends on My devices: 'Paired - the sound now plays on it'");
+            check(!strcmp(btaudio_output(), HP) && file_contains(NZ_SDCARD "/nzeus/settings.ini", "audio_out=00:1B:66:00:00:10") &&
+                  file_contains(NZ_SDCARD "/nzeus/settings.ini", "audio_out_name=WH-1000XM4"),
+                  "Headphones: chosen as the sound output at once (and saved)");
+            check(file_contains("/tmp/fake_asound.conf", "Settings > Sound > Output") &&
+                  file_contains("/tmp/fake_asound.conf", "|exec " NZ_SDCARD "/nzeus/bin/nzeus-bt feed") &&
+                  file_contains("/tmp/fake_asound.conf", "slave.pcm \"hw:0,0\"") && file_contains("/tmp/fake_asound.conf", "rate 44100"),
+                  "Headphones: the ALSA setting for programs (speaker + a copy through nzeus-bt feed) is written");
+            WAIT_FOR(btaudio_playing());
+            check(btaudio_playing() && file_contains("/tmp/fake_bt/audio_addr", HP),
+                  "Headphones: the audio service runs (nzeus-bt audio ADDR) and says it plays");
+            WAIT_FOR(bt_device_count() == 3);
+            frames(5);
+            save("core_bthp_2_mine");
+            /* the Deck's own sound: a copy to the service's socket */
+            {
+                int rx = socket(AF_UNIX, SOCK_DGRAM, 0);
+                struct sockaddr_un sa;
+                memset(&sa, 0, sizeof sa);
+                sa.sun_family = AF_UNIX;
+                snprintf(sa.sun_path, sizeof sa.sun_path, "%s", btaudio_sock_path);
+                unlink(sa.sun_path);
+                int bound = rx >= 0 && bind(rx, (struct sockaddr *)&sa, sizeof sa) == 0;
+                static int16_t tone[1500 * 2], got[4096];
+                for (int i = 0; i < 1500 * 2; i++) tone[i] = (int16_t)((i / 2) % 50 < 25 ? 3000 : -3000);
+                size_t took = hw_pcm_write(tone, 1500);
+                ssize_t n1 = bound ? recv(rx, got, sizeof got, MSG_DONTWAIT) : -1;
+                int same = n1 == 1024 * 4 && !memcmp(got, tone, 1024 * 4);
+                ssize_t n2 = bound ? recv(rx, got, sizeof got, MSG_DONTWAIT) : -1;
+                same = same && n2 == 476 * 4 && !memcmp(got, tone + 1024 * 2, 476 * 4);
+                check(took == 1500 && same, "Headphones: the Deck's sound goes to the service too, in pieces of 1024 samples");
+                if (rx >= 0) close(rx);
+                unlink(btaudio_sock_path);
+            }
+            /* Sound section: Output = the headphones (playing), the speaker row says so */
+            tap(14); frames(2);                               /* B: the Bluetooth rows */
+            tap(14); frames(2);                               /* B: the sections */
+            for (int i = 0; i < 7; i++) tap(2);               /* UP x7: Sound */
+            tap(13); frames(3);                               /* A: rows */
+            for (int i = 0; i < 100 && !strstr(app_settings_row_value(2), "playing"); i++) frames(1);
+            check(app_settings_section() == 1 && strstr(app_settings_row_value(2), "WH-1000XM4 (playing)") &&
+                  strstr(app_settings_row_value(1), "Off (Bluetooth plays)"),
+                  "Sound: Output 'WH-1000XM4 (playing)', Speaker 'Off (Bluetooth plays)'");
+            check(strstr(app_settings_bt_note(), "The sound plays on WH-1000XM4") && strstr(app_settings_bt_note(), "the speaker plays again"),
+                  "Sound: the note under the rows says where the sound goes and what happens when they disconnect");
+            save("core_bthp_3_sound");
+            tap(5); frames(2);                                /* RIGHT on Volume */
+            char vol[16] = "";
+            file_lines("/tmp/fake_bt_audio.volume", 0, vol, sizeof vol);
+            check(atoi(vol) == settings_get_int("volume", 70) && strcmp(ui_toast_text(), "Volume: no sound device here"),
+                  "Sound: the volume goes to the headphones' service too (no 'no sound device' with headphones)");
+            tap(3); tap(3); tap(5); frames(3);                /* DOWN x2: Output, RIGHT: back to the speaker */
+            WAIT_FOR(access("/tmp/fake_bt/audio_stopped", F_OK) == 0);
+            check(!btaudio_active() && strstr(app_settings_row_value(2), "Speaker") && access("/tmp/fake_asound.conf", F_OK) != 0 &&
+                  access("/tmp/fake_bt/audio_stopped", F_OK) == 0 && file_contains(NZ_SDCARD "/nzeus/settings.ini", "audio_out=\n"),
+                  "Sound: Output -> Speaker stops the service and removes the ALSA setting");
+            tap(5); frames(3);                                /* RIGHT: the headphones again */
+            WAIT_FOR(btaudio_playing());
+            check(!strcmp(btaudio_output(), HP) && btaudio_playing() && access("/tmp/fake_asound.conf", F_OK) == 0,
+                  "Sound: Output -> the headphones again (the service starts again)");
+            /* the service ends by itself (crash): the Deck starts it again after a few seconds */
+            if (system("rm -f /tmp/fake_bt/audio_stopped") != 0) {}
+            {
+                char pidline[32] = "";
+                file_lines("/tmp/fake_bt_audio.state", 3, pidline, sizeof pidline);
+                int pid = atoi(pidline + 4);
+                if (pid > 0) kill(-pid, SIGKILL);
+                for (int i = 0; i < 600 && !(btaudio_playing() && file_lines("/tmp/fake_bt_audio.state", 3, pidline, sizeof pidline) >= 4 &&
+                                              atoi(pidline + 4) != pid); i++) frames(1);
+                check(pid > 0 && btaudio_playing() && atoi(pidline + 4) != pid, "Headphones: a service that died is started again");
+            }
+            /* a file we did not write is never removed */
+            if (system("echo 'pcm.!default { type hw card 0 }' > /tmp/fake_asound.conf") != 0) {}
+            btaudio_set_output("", NULL);
+            check(file_contains("/tmp/fake_asound.conf", "type hw card 0"), "Sound: someone else's asound.conf is left alone");
+            if (system("rm -f /tmp/fake_asound.conf") != 0) {}
+            /* My devices: A on the headphones -> Use for sound / Forget */
+            tap(14); frames(2);                               /* B: the sections */
+            for (int i = 0; i < 7; i++) tap(3);               /* DOWN x7: Bluetooth */
+            tap(13); tap(3); tap(3); tap(13);                 /* A: rows, DOWN x2: My devices, A */
+            WAIT_FOR(app_settings_bt_page() == P_MINE && app_settings_bt_rows() == 3);
+            tap(3); tap(3); tap(13); frames(2);               /* DOWN x2: the headphones, A: menu */
+            save("core_bthp_4_menu");
+            tap(13); frames(3);                               /* A: Use for sound */
+            check(!strcmp(btaudio_output(), HP) && !strcmp(app_settings_bt_message(), "Sound goes to it when it is connected"),
+                  "My devices: 'Use for sound' on headphones chooses them");
+            WAIT_FOR(btaudio_playing());
+            tap(13); tap(3); tap(13); frames(2);              /* A: menu, DOWN: Forget, A */
+            tap(13);                                          /* A: yes */
+            WAIT_FOR(bt_device_count() == 2);
+            check(!btaudio_active() && bt_device_count() == 2, "My devices: forgetting the headphones gives the sound back to the speaker");
+            tap(14); tap(14); tap(14); frames(3);             /* B: rows, sections, out */
+            check(apps_focused() == NULL, "Headphones: B leads out of Settings");
+            if (system("rm -f /tmp/fake_bt/on /tmp/fake_bt/scan_extra /tmp/fake_bt_audio.*") != 0) {}
         }
 
         /* Update NZEUS (app_update.c) with a pretend nzeus-update.sh (the real one: core/deck-modern/tests) */

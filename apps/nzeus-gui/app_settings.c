@@ -9,7 +9,8 @@
  * Mouse:    click a section, click a row; click the < > of a value.
  *
  * Bluetooth has pages of its own: My devices, Find devices, Pairing
- * (keyboards, mice and game controllers).
+ * (keyboards, mice, game controllers and headphones).
+ * Sound > Output: the speaker or paired Bluetooth headphones (btaudio.c).
  * There B (or clicking the "<" title) goes back one page.
  * USB: the USB-C port's mode, Devices or PC connection (usbmode.c). */
 #include <stdio.h>
@@ -24,6 +25,7 @@
 #include "bgjob.h"
 #include "bt.h"
 #include "gamepad.h"
+#include "btaudio.h"
 #include "home.h"
 #include "hw.h"
 #include "icons.h"
@@ -70,7 +72,7 @@ static struct {
     int row_count, sec, row, in_panel;
     lv_timer_t *timer;
     /* Bluetooth */
-    int page, list_ver, scan_ver, dev_connected;
+    int page, list_ver, scan_ver, dev_connected, dev_audio;
     NzList *list;                                 /* my devices / devices found */
     lv_obj_t *big, *info, *bar, *hint_word;       /* the pairing page; the search bar */
     char dev_addr[18], dev_name[40];              /* the device being paired / changed */
@@ -105,7 +107,8 @@ static void volume_change(int dir)
 {
     int v = clampi(settings_get_int("volume", 70) + dir * 10, 0, 100);
     settings_set_int("volume", v);
-    if (hw_set_volume(v) != 0) ui_toast("Volume: no sound device here");
+    btaudio_set_volume(v);                         /* (Bluetooth headphones: their service uses it) */
+    if (hw_set_volume(v) != 0 && !btaudio_active()) ui_toast("Volume: no sound device here");
 }
 static void volume_value(char *b, size_t n)
 {
@@ -123,7 +126,43 @@ static void speaker_change(int dir)
 static void speaker_value(char *b, size_t n)
 {
     int on = hw_get_speaker();
-    snprintf(b, n, "%s", on < 0 ? "always on" : on ? "On" : "Off (headphones only)");
+    if (btaudio_playing()) snprintf(b, n, "Off (Bluetooth plays)");
+    else snprintf(b, n, "%s", on < 0 ? "always on" : on ? "On" : "Off (headphones only)");
+}
+/* The output: the speaker or paired Bluetooth headphones / speakers. LEFT /
+ * RIGHT go through "Speaker" and every paired audio device (bt.c's list,
+ * kept fresh while the Sound section is open). */
+#define MAX_OUTPUTS 8
+static int output_list(const char *addrs[], const char *names[])
+{
+    int n = 0;
+    addrs[n] = ""; names[n] = "Speaker"; n++;
+    if (btaudio_active()) { addrs[n] = btaudio_output(); names[n] = btaudio_output_name(); n++; }
+    for (int i = 0; i < bt_device_count() && n < MAX_OUTPUTS; i++) {
+        const BtDev *d = bt_device(i);
+        if (strcmp(d->kind, "audio") || !strcmp(d->addr, btaudio_output())) continue;
+        addrs[n] = d->addr; names[n] = d->name; n++;
+    }
+    return n;
+}
+static void output_change(int dir)
+{
+    const char *addrs[MAX_OUTPUTS], *names[MAX_OUTPUTS];
+    int n = output_list(addrs, names), cur = btaudio_active() ? 1 : 0;
+    if (n < 2) { ui_toast("No Bluetooth headphones paired: Settings > Bluetooth > Find devices"); return; }
+    int next = wrap(cur + dir, n);
+    char name[40];
+    snprintf(name, sizeof name, "%s", names[next]);   /* (the list's text may change below) */
+    if (btaudio_set_output(addrs[next], name) != 0) { ui_toast("Could not choose that output"); return; }
+    ui_toast(next ? "Sound goes to the Bluetooth device when it is connected" : "Sound: the speaker");
+}
+static void output_value(char *b, size_t n)
+{
+    if (!btaudio_active()) { snprintf(b, n, "Speaker"); return; }
+    const char *st = btaudio_state(), *word = !strcmp(st, "streaming") ? "playing" :
+                     !strcmp(st, "connecting") || !strcmp(st, "connected") ? "connecting..." :
+                     !strcmp(st, "paused") ? "paused" : "not connected";
+    snprintf(b, n, "%.22s (%s)", btaudio_output_name(), word);
 }
 
 /* Display */
@@ -474,6 +513,7 @@ static const Row rows_appearance[] = {
 static const Row rows_sound[] = {
     { ROW_VALUE, "Volume", volume_change, volume_value, NULL },
     { ROW_VALUE, "Speaker", speaker_change, speaker_value, NULL },
+    { ROW_VALUE, "Output", output_change, output_value, NULL },
 };
 static const Row rows_display[] = {
     { ROW_VALUE, "Brightness", bright_change, bright_value, NULL },
@@ -677,6 +717,7 @@ static void build_theme_cards(lv_obj_t *parent)
 
 static void row_clicked(lv_event_t *e);
 static void arrow_clicked(lv_event_t *e);
+static void sound_note(void);
 static void bt_clear_page(void);
 static void bt_add_hints(const char *const pairs[], int count);
 
@@ -731,6 +772,13 @@ static void build_panel(void)
         lv_obj_set_width(S.extra, LV_PCT(100));
         lv_obj_set_style_pad_top(S.extra, 6, 0);
     }
+    if (S.sec == SEC_SOUND) {                        /* Bluetooth headphones: what happens, why they wait */
+        S.extra = th_label(S.panel, "", TS_SMALL);
+        lv_label_set_long_mode(S.extra, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(S.extra, LV_PCT(100));
+        lv_obj_set_style_pad_top(S.extra, 6, 0);
+        sound_note();
+    }
     if (S.sec == SEC_BLUETOOTH || S.sec == SEC_USB) {   /* a line of help under the rows, then the hints */
         S.extra = th_label(S.panel, "", TS_SMALL);
         lv_label_set_long_mode(S.extra, LV_LABEL_LONG_WRAP);
@@ -767,7 +815,7 @@ static void open_section(int sec)
     S.sec = sec;
     S.row = 0;
     build_panel();
-    if (sec == SEC_BLUETOOTH) bt_refresh();         /* ask for the state now, not in 3 s */
+    if (sec == SEC_BLUETOOTH || sec == SEC_SOUND) bt_refresh();   /* ask for the state now, not in 3 s */
     if (sec == SEC_USB) usbmode_refresh();
 }
 
@@ -798,10 +846,27 @@ static void arrow_clicked(lv_event_t *e)
     change(p.x < (a.x1 + a.x2) / 2 ? -1 : +1);
 }
 
+/* the Sound section's note: Bluetooth headphones */
+static void sound_note(void)
+{
+    char msg[300];
+    if (!btaudio_active())
+        snprintf(msg, sizeof msg, "Bluetooth headphones or speakers: pair them in Settings > Bluetooth > "
+                                  "Find devices, then choose them here.");
+    else if (btaudio_playing())
+        snprintf(msg, sizeof msg, "The sound plays on %s; the console's speaker is off. If they disconnect, "
+                                  "the speaker plays again.", btaudio_output_name());
+    else
+        snprintf(msg, sizeof msg, "The speaker plays until %s is connected.%s%s", btaudio_output_name(),
+                 btaudio_why()[0] ? " " : "", btaudio_why());
+    set_text(S.extra, msg);
+}
+
 static void refresh_timer(lv_timer_t *t)              /* clock, memory, Wi-Fi status */
 {
     (void)t;
     if (S.sec == SEC_WIFI) wifi_poll();              /* (asks the Wi-Fi status in the background) */
+    if (S.sec == SEC_SOUND && S.page == PAGE_ROWS && S.extra) sound_note();
     show_values();
 }
 
@@ -858,11 +923,14 @@ static void bt_fill_mine(void)
         const BtDev *d = bt_device(i);
         char kind[24], sub[64];
         kind_words(d->kind, kind, sizeof kind);
-        snprintf(sub, sizeof sub, "%s  -  %s", kind, d->connected ? "Connected" : "Not connected");
+        if (!strcmp(d->kind, "audio"))               /* headphones: is the sound going there? */
+            snprintf(sub, sizeof sub, "Headphones / speaker  -  %s", strcmp(d->addr, btaudio_output()) ?
+                     "not used for sound" : btaudio_playing() ? "Playing the sound" : "Chosen for sound");
+        else snprintf(sub, sizeof sub, "%s  -  %s", kind, d->connected ? "Connected" : "Not connected");
         nzlist_add(S.list, kind_icon(d->kind), d->name, sub, strcmp(d->type, "le") ? NULL : "LE");
     }
     if (!bt_device_count())
-        nzlist_add_hint(S.list, ICON_ABOUT, "No devices yet", "Press {accept} to find a keyboard, mouse or controller", NULL);
+        nzlist_add_hint(S.list, ICON_ABOUT, "No devices yet", "Press {accept} to find a keyboard, mouse, controller or headphones", NULL);
     if (sel > 0) nzlist_select(S.list, sel);
     S.list_ver = bt_list_version();
 }
@@ -878,6 +946,7 @@ static void bt_fill_find(void)
         char kind[24], sub[64];
         kind_words(d->kind, kind, sizeof kind);
         if (!d->supported) snprintf(sub, sizeof sub, "can't be used here (%s)", d->kind);
+        else if (!strcmp(d->kind, "audio")) snprintf(sub, sizeof sub, "Headphones / speaker (sound)");
         else snprintf(sub, sizeof sub, "%s%s", kind, strcmp(d->type, "le") ? "" : "  -  LE, experimental");
         int r = nzlist_add(S.list, kind_icon(d->kind), d->name, sub, signal_word(d->rssi));
         if (!d->supported && r >= 0) {               /* greyed out: muted text, faded icon */
@@ -902,6 +971,7 @@ static void bt_forget_answer(int yes, void *ctx)
 {
     (void)ctx;
     if (!yes || !S.panel || S.page != PAGE_MINE) return;
+    if (!strcmp(S.dev_addr, btaudio_output())) btaudio_set_output("", NULL);   /* (forgotten headphones: the speaker) */
     if (bt_command("remove", S.dev_addr) == 0) bt_toast("Forgetting...");
     else bt_toast("Busy - try again in a moment");
 }
@@ -914,6 +984,11 @@ static void bt_menu_done(int choice, void *ctx)
         char q[80];
         snprintf(q, sizeof q, "Forget %s?", S.dev_name);
         nz_confirm(q, bt_forget_answer, NULL);
+    } else if (S.dev_audio) {                        /* headphones: the sound goes there, or back to the speaker */
+        int using = !strcmp(S.dev_addr, btaudio_output());
+        btaudio_set_output(using ? "" : S.dev_addr, S.dev_name);
+        bt_toast(using ? "Sound: the speaker" : "Sound goes to it when it is connected");
+        bt_fill_mine();
     } else if (bt_command(S.dev_connected ? "disconnect" : "connect", S.dev_addr) == 0) {
         bt_toast(S.dev_connected ? "Disconnecting..." : "Connecting... (wake the device up)");
     } else bt_toast("Busy - try again in a moment");
@@ -927,7 +1002,9 @@ static void bt_mine_activate(int i, void *ctx)
     snprintf(S.dev_addr, sizeof S.dev_addr, "%s", d->addr);
     snprintf(S.dev_name, sizeof S.dev_name, "%s", d->name);
     S.dev_connected = d->connected;
-    const char *items[] = { d->connected ? "Disconnect" : "Connect", "Forget" };
+    S.dev_audio = !strcmp(d->kind, "audio");
+    const char *items[] = { S.dev_audio ? (strcmp(d->addr, btaudio_output()) ? "Use for sound" : "Use the speaker instead") :
+                            d->connected ? "Disconnect" : "Connect", "Forget" };
     nz_menu(d->name, items, 2, bt_menu_done, NULL);
 }
 
@@ -939,7 +1016,7 @@ static void bt_find_activate(int i, void *ctx)
     const BtDev *d = bt_found(i - 1);
     if (!d) return;
     if (bt_scanning()) { bt_toast("Still searching - wait a moment"); return; }
-    if (!d->supported) { bt_toast("That is not a keyboard, mouse or game controller"); return; }
+    if (!d->supported) { bt_toast("That is not a keyboard, mouse, game controller or headphones"); return; }
     snprintf(S.dev_addr, sizeof S.dev_addr, "%s", d->addr);
     snprintf(S.dev_name, sizeof S.dev_name, "%s", d->name);
     snprintf(S.dev_kind, sizeof S.dev_kind, "%s", d->kind);
@@ -1002,6 +1079,13 @@ static void bt_pair_events(void)
             set_text(S.info, "Paired. Connecting...");
             break;
         case BT_EV_DONE:
+            if (!strcmp(text, "Audio")) {            /* headphones: the sound goes there now */
+                btaudio_set_output(S.dev_addr, S.dev_name);
+                bt_toast("Paired - the sound now plays on it");
+                bt_refresh();
+                bt_open_page(PAGE_MINE);
+                return;
+            }
             bt_toast(strcmp(text, "Connected") ? "Paired - connecting..." :
                      kind_is_pad(S.dev_kind) ? "Connected - try the buttons!" : "Connected - try typing!");
             bt_refresh();
@@ -1125,6 +1209,7 @@ static void bt_timer(lv_timer_t *t)
     (void)t;
     char msg[120];
     if (S.sec == SEC_USB && S.panel && S.page == PAGE_ROWS) { usb_tick(); return; }
+    if (S.sec == SEC_SOUND && S.panel) { bt_poll(); return; }   /* (keeps the paired headphones list fresh) */
     if (S.sec != SEC_BLUETOOTH || !S.panel) return;
     bt_poll();
     if (bt_command_result(msg, sizeof msg)) bt_toast(msg);
@@ -1136,8 +1221,8 @@ static void bt_timer(lv_timer_t *t)
         else if (bt_problem()[0]) snprintf(msg, sizeof msg, "%s", bt_problem());
         else if (st == BT_NO_DONGLE) snprintf(msg, sizeof msg, "Plug the Bluetooth dongle into the USB port, then switch on again.");
         else if (st == BT_MISSING) snprintf(msg, sizeof msg, "The Bluetooth files are missing from nzeus/bin on the SD card.");
-        else if (st == BT_ON) snprintf(msg, sizeof msg, "For keyboards, mice and game controllers. LE (Bluetooth Smart) devices: experimental.");
-        else snprintf(msg, sizeof msg, "Switch on to use a Bluetooth keyboard, mouse or game controller (starting takes about 10 seconds).");
+        else if (st == BT_ON) snprintf(msg, sizeof msg, "For keyboards, mice, game controllers and headphones. LE (Bluetooth Smart) devices: experimental.");
+        else snprintf(msg, sizeof msg, "Switch on to use a Bluetooth keyboard, mouse, controller or headphones (starting takes about 10 seconds).");
         set_text(S.extra, msg);
         break;
     case PAGE_MINE:
