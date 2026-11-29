@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "lvgl.h"
+#include "artext.h"
+#include "i18n.h"
 #include "iconpack.h"
 #include "nzui.h"
 #include "apps.h"
@@ -87,9 +89,10 @@ static void render_button_label(ButtonLabel *b)
         } else *out++ = *src++;
     }
     *out = 0;
-    lv_label_set_text(b->obj, text);
+    i18n_label(b->obj, text);                     /* (Arabic: joined, right to left) */
     free(b->shown);
-    b->shown = text;
+    b->shown = strdup(lv_label_get_text(b->obj)); /* what is on the label now */
+    free(text);
 }
 
 static void button_label_free(ButtonLabel *b)
@@ -181,16 +184,24 @@ void nz_hints_refresh(void)
 /* ---------- button hints: [A] Open  [B] Back ---------- */
 lv_obj_t *nz_hints(lv_obj_t *parent, const char *const pairs[], int count)
 {
+    /* the words in the language in use (i18n.h); with Arabic words the row
+     * reads from the right: the first button is the rightmost one */
+    int rtl = 0;
+    for (int i = 0; i < count; i++) rtl |= artext_has_arabic(tr(pairs[2 * i + 1]));
     lv_obj_t *row = th_box(parent, -1);
     lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_flow(row, rtl ? LV_FLEX_FLOW_ROW_REVERSE : LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(row, 6, 0);
     for (int i = 0; i < count; i++) {
         lv_obj_t *button = th_label(row, "", TS_KEYCAP);
         nz_button_label(button, pairs[2 * i]);
-        lv_obj_t *what = th_label(row, pairs[2 * i + 1], TS_SMALL); /* what it does */
-        if (i < count - 1) lv_obj_set_style_pad_right(what, 12, 0);
+        lv_obj_t *what = th_label(row, "", TS_SMALL);              /* what it does */
+        i18n_label(what, tr(pairs[2 * i + 1]));
+        if (i < count - 1) {                                         /* a gap before the next pair */
+            if (rtl) lv_obj_set_style_pad_left(what, 12, 0);
+            else lv_obj_set_style_pad_right(what, 12, 0);
+        }
     }
     return row;
 }
@@ -213,10 +224,11 @@ static void open_box(const char *title, int width)
     lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
     lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_center(box);
-    lv_obj_t *t = nz_text_label(box, title, TS_TITLE);
+    lv_obj_t *t = th_label(box, "", TS_TITLE);
     lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(t, LV_PCT(100));
     lv_obj_set_style_pad_bottom(t, 6, 0);
+    nz_button_text(t, title);                    /* (after its width: Arabic is cut into lines itself) */
 }
 
 static void close_box(void)
@@ -295,8 +307,9 @@ void nz_menu(const char *title, const char *const items[], int count, nz_menu_cb
         lv_obj_set_size(rows[i], LV_PCT(100), row_h);
         lv_obj_add_flag(rows[i], LV_OBJ_FLAG_CLICKABLE);
         lv_obj_t *l = lv_label_create(rows[i]);          /* (inherits the row's text colour) */
-        lv_label_set_text(l, items[i]);
-        lv_obj_align(l, LV_ALIGN_LEFT_MID, 10, 0);
+        i18n_label(l, items[i]);
+        if (artext_has_arabic(items[i])) lv_obj_align(l, LV_ALIGN_RIGHT_MID, -10, 0);   /* Arabic reads from the right */
+        else lv_obj_align(l, LV_ALIGN_LEFT_MID, 10, 0);
         lv_obj_add_event_cb(rows[i], row_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
     selected = 0;
@@ -311,18 +324,32 @@ void nz_menu_pics(const char *title, const char *const items[], const char *cons
     for (int i = 0; i < row_count; i++) {
         lv_obj_t *label = lv_obj_get_child(rows[i], 0);
         const lv_img_dsc_t *pic = keys && keys[i] ? iconpack_get(keys[i], 24) : NULL;
+        int rtl = artext_has_arabic(items[i]);            /* an Arabic row: the picture on the right */
         if (pic) {
             lv_obj_t *img = lv_img_create(rows[i]);
             lv_img_set_src(img, pic);
-            lv_obj_align(img, LV_ALIGN_LEFT_MID, 6, 0);
+            if (rtl) lv_obj_align(img, LV_ALIGN_RIGHT_MID, -6, 0);
+            else lv_obj_align(img, LV_ALIGN_LEFT_MID, 6, 0);
         }
-        lv_obj_align(label, LV_ALIGN_LEFT_MID, 6 + 24 + 10, 0);   /* (every row: the names stay in line) */
+        /* (every row: the names stay in line) */
+        if (rtl) lv_obj_align(label, LV_ALIGN_RIGHT_MID, -(6 + 24 + 10), 0);
+        else lv_obj_align(label, LV_ALIGN_LEFT_MID, 6 + 24 + 10, 0);
     }
 }
 
 int nz_menu_row_has_pic(int i)
 {
     return kind == MENU && i >= 0 && i < row_count && lv_obj_get_child_cnt(rows[i]) > 1;
+}
+
+/* tests: the open pop-up's title label, and row i's name label (a menu or the power menu) */
+lv_obj_t *nz_popup_title(void) { return box ? lv_obj_get_child(box, 0) : NULL; }
+lv_obj_t *nz_menu_row_label(int i)
+{
+    if ((kind != MENU && kind != POWER_MENU) || i < 0 || i >= row_count) return NULL;
+    for (uint32_t k = 0; k < lv_obj_get_child_cnt(rows[i]); k++)      /* (the power tiles: after the icon) */
+        if (lv_obj_check_type(lv_obj_get_child(rows[i], k), &lv_label_class)) return lv_obj_get_child(rows[i], k);
+    return NULL;
 }
 
 /* ---------- power menu ---------- */
@@ -359,7 +386,7 @@ void nz_power_menu(void)
     kind = POWER_MENU;
     menu_cb = power_choice;
     cb_ctx = NULL;
-    open_box("Power", 490);
+    open_box(tr("Power"), 490);
     lv_obj_t *line = th_box(box, -1);
     lv_obj_set_size(line, LV_PCT(100), 130);
     lv_obj_set_flex_flow(line, LV_FLEX_FLOW_ROW);
@@ -376,7 +403,8 @@ void nz_power_menu(void)
         lv_img_set_src(img, icon_get(icons[i], 48));
         th_add(img, TS_ICON);
         lv_obj_align(img, LV_ALIGN_CENTER, 0, -14);
-        lv_obj_t *label = th_label(rows[i], names[i], TS_TEXT);
+        lv_obj_t *label = th_label(rows[i], "", TS_TEXT);
+        i18n_label(label, tr(names[i]));
         lv_obj_align(label, LV_ALIGN_CENTER, 0, 30);
     }
     selected = row_count - 1;                   /* Sleep, or else Reboot (the gentler one) */
@@ -455,11 +483,14 @@ void nz_confirm(const char *question, nz_confirm_cb cb, void *ctx)
     lv_obj_set_style_pad_column(row, 10, 0);
     lv_obj_t *no = lv_btn_create(row);
     lv_obj_t *nl = lv_label_create(no);
-    nz_button_label(nl, "B  No");
+    char words[64];
+    snprintf(words, sizeof words, "B  %s", tr("No"));
+    nz_button_label(nl, words);
     lv_obj_t *yes = lv_btn_create(row);
     th_add(yes, TS_BTN_DANGER);
     lv_obj_t *yl = lv_label_create(yes);
-    nz_button_label(yl, "A  Yes");
+    snprintf(words, sizeof words, "A  %s", tr("Yes"));
+    nz_button_label(yl, words);
     lv_obj_add_event_cb(no, no_clicked, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(yes, yes_clicked, LV_EVENT_CLICKED, NULL);
 }

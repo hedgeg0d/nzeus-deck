@@ -17,6 +17,8 @@ void nz_menu(const char *title, const char *const items[], int count, nz_menu_cb
 void nz_menu_pics(const char *title, const char *const items[], const char *const keys[], int count,
                   nz_menu_cb cb, void *ctx);
 int nz_menu_row_has_pic(int i);                  /* tests: row i of the open menu shows a picture */
+lv_obj_t *nz_popup_title(void);                  /* tests: the open pop-up's title label (NULL = none) */
+lv_obj_t *nz_menu_row_label(int i);              /* tests: row i's name label (a menu or the power menu) */
 
 /* Ask for a line of text (with the on-screen keyboard).
  * START or the keyboard's OK = done; B = cancel (text NULL). */

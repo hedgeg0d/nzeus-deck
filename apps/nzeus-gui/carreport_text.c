@@ -166,9 +166,16 @@ int rp_shape_arabic(const char *in, char *out, int out_n)
 
 enum { D_L, D_R, D_NUM, D_NEUTRAL, D_MARK };
 
+/* the invisible direction marks: LRM keeps a path like "/usr/lib" (or "Vol-")
+ * with its English letters inside Arabic text (the menus' translations use it);
+ * they are never drawn */
+#define DIR_MARK(c) ((c) == 0x200E || (c) == 0x200F)
+
 static int dir_class(uint32_t c)
 {
     if (rp_is_mark(c)) return D_MARK;
+    if (c == 0x200E) return D_L;                          /* LRM: left to right */
+    if (c == 0x200F) return D_R;                          /* RLM: right to left */
     if ((c >= '0' && c <= '9') || (c >= 0x0660 && c <= 0x0669)) return D_NUM;
     if (is_arabic(c)) return D_R;
     if (c < 0x80) {
@@ -265,11 +272,11 @@ int rp_visual_order(const char *in, int len, int rtl, char *out, int out_n)
             while (j > a && ok) {
                 int k = j - 1;
                 while (k > a && rp_is_mark(cp[k])) k--;   /* k = the letter, k+1..j-1 = its marks */
-                for (int m = k; m < j && ok; m++) PUT(m == k ? mirror(cp[m]) : cp[m]);
+                for (int m = k; m < j && ok; m++) if (!DIR_MARK(cp[m])) PUT(m == k ? mirror(cp[m]) : cp[m]);
                 j = k;
             }
         } else {
-            for (int m = a; m < b && ok; m++) PUT(cp[m]);
+            for (int m = a; m < b && ok; m++) if (!DIR_MARK(cp[m])) PUT(cp[m]);
         }
     }
 #undef PUT

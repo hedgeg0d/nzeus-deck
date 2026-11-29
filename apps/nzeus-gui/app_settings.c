@@ -10,7 +10,12 @@
  *
  * Bluetooth has pages of its own: My devices, Find devices, Pairing.
  * There B (or clicking the "<" title) goes back one page.
- * USB: the USB-C port's mode, Devices or PC connection (usbmode.c). */
+ * USB: the USB-C port's mode, Devices or PC connection (usbmode.c).
+ *
+ * The words are in the language in use (i18n.h: Appearance > Language). In
+ * Arabic the rows read from the right: the name on the right, the value on
+ * the left. The values below are written in English and translated where
+ * they are shown (show_values), so their checks stay simple. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,10 +25,12 @@
 #include <unistd.h>
 #include "lvgl.h"
 #include "apps.h"
+#include "artext.h"
 #include "bgjob.h"
 #include "bt.h"
 #include "home.h"
 #include "hw.h"
+#include "i18n.h"
 #include "icons.h"
 #include "nzlist.h"
 #include "nzui.h"
@@ -63,7 +70,7 @@ typedef struct {
 /* the Bluetooth section has pages of its own (B goes back one page) */
 enum { PAGE_ROWS, PAGE_MINE, PAGE_FIND, PAGE_PAIR };
 static struct {
-    lv_obj_t *secs[SEC_COUNT], *panel, *rows[MAX_ROWS], *vals[MAX_ROWS], *extra;
+    lv_obj_t *left, *secs[SEC_COUNT], *panel, *rows[MAX_ROWS], *labels[MAX_ROWS], *vals[MAX_ROWS], *extra;
     const Row *row_defs;
     int row_count, sec, row, in_panel;
     lv_timer_t *timer;
@@ -96,6 +103,9 @@ static void theme_value(char *b, size_t n) { snprintf(b, n, "%s", theme()->name)
 /* the icon pack (iconpack.h): Home and the App Store are drawn with it when they show again */
 static void icons_change(int dir) { iconpack_set(wrap(iconpack_current() + dir, ICONPACK_COUNT)); }
 static void icons_value(char *b, size_t n) { snprintf(b, n, "%s", iconpack_label(iconpack_current())); }
+/* the language of NZEUS's own menus (i18n.h): every screen redraws its words at once */
+static void lang_change(int dir) { i18n_set(wrap(i18n_lang() + dir, LANG_COUNT)); }
+static void lang_value(char *b, size_t n) { snprintf(b, n, "%s", i18n_name(i18n_lang())); }
 
 /* Sound */
 static void volume_change(int dir)
@@ -141,7 +151,19 @@ static void tz_change(int dir)
 }
 static void tz_value(char *b, size_t n) { snprintf(b, n, "UTC %+d", settings_get_int("tz", 0)); }
 static void time_text(char *b, size_t n, const char *fmt) { time_t t = hw_now(); strftime(b, n, fmt, localtime(&t)); }
-static void now_value(char *b, size_t n) { time_text(b, n, "%a %d %b %Y  %H:%M:%S"); }
+/* the day's and the month's name in the language in use (the table has them in Arabic) */
+static const char *const day_names[7] = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" };
+static const char *const month_names[12] = { "January", "February", "March", "April", "May", "June", "July",
+                                             "August", "September", "October", "November", "December" };
+static struct tm now_tm(void) { time_t t = hw_now(); return *localtime(&t); }
+static void now_value(char *b, size_t n)
+{
+    struct tm tm = now_tm();
+    if (i18n_rtl())                                   /* Arabic: "الأحد 14 مارس 2026، 09:00:00" */
+        snprintf(b, n, "%s %d %s %d\xd8\x8c %02d:%02d:%02d", tr(day_names[tm.tm_wday]), tm.tm_mday,
+                 tr(month_names[tm.tm_mon]), tm.tm_year + 1900, tm.tm_hour, tm.tm_min, tm.tm_sec);
+    else time_text(b, n, "%a %d %b %Y  %H:%M:%S");
+}
 /* set the clock (it is saved on the SD card at once, see hw.h) */
 static void set_time(time_t t)
 {
@@ -176,9 +198,18 @@ static void date_add(int months)
     set_time(mktime(&tm));
 }
 static void day_change(int dir) { set_time(hw_now() + dir * 24 * 3600); }
-static void day_value(char *b, size_t n) { time_text(b, n, "%a %d"); }
+static void day_value(char *b, size_t n)
+{
+    struct tm tm = now_tm();
+    if (i18n_rtl()) snprintf(b, n, "%s %d", tr(day_names[tm.tm_wday]), tm.tm_mday);
+    else time_text(b, n, "%a %d");
+}
 static void month_change(int dir) { date_add(dir); }
-static void month_value(char *b, size_t n) { time_text(b, n, "%B"); }
+static void month_value(char *b, size_t n)
+{
+    if (i18n_rtl()) snprintf(b, n, "%s", tr(month_names[now_tm().tm_mon]));
+    else time_text(b, n, "%B");
+}
 static void year_change(int dir) { date_add(dir * 12); }
 static void year_value(char *b, size_t n) { time_text(b, n, "%Y"); }
 
@@ -191,7 +222,7 @@ static void accept_change(int dir)
 }
 static void accept_value(char *b, size_t n)
 {
-    snprintf(b, n, "%s to accept", settings_accept_is_b() ? "B" : "A");
+    snprintf(b, n, tr("%s to accept"), settings_accept_is_b() ? "B" : "A");
 }
 
 static int repeat_index(void)
@@ -243,14 +274,14 @@ static void sd_value(char *b, size_t n)
     struct statvfs s;
     if (statvfs(NZ_SDCARD, &s) != 0) { snprintf(b, n, "not found"); return; }
     double free_gb = (double)s.f_bavail * s.f_frsize / 1e9, total = (double)s.f_blocks * s.f_frsize / 1e9;
-    snprintf(b, n, "%.1f GB free of %.1f GB", free_gb, total);
+    snprintf(b, n, tr("%.1f GB free of %.1f GB"), free_gb, total);
 }
 static void ram_value(char *b, size_t n)
 {
     long total = sysinfo_meminfo_kb("MemTotal"), avail = sysinfo_meminfo_kb("MemAvailable");
     if (avail < 0) avail = sysinfo_meminfo_kb("MemFree");
     if (total <= 0) { snprintf(b, n, "?"); return; }
-    snprintf(b, n, "%ld MB free of %ld MB", avail / 1024, total / 1024);
+    snprintf(b, n, tr("%ld MB free of %ld MB"), avail / 1024, total / 1024);
 }
 
 /* Card health: after a forced power-off the card's file system can get a small
@@ -303,8 +334,8 @@ static void ssh_where_value(char *b, size_t n)
 {
     char ip[20] = "";
     snprintf(ip, sizeof ip, "%s", wifi_ip());
-    if (ip[0]) snprintf(b, n, "Cable: root@192.168.77.1   Wi-Fi: root@%s", ip);
-    else snprintf(b, n, "Cable: root@192.168.77.1   Wi-Fi: not connected");
+    if (ip[0]) snprintf(b, n, tr("Cable: root@192.168.77.1   Wi-Fi: root@%s"), ip);
+    else snprintf(b, n, "%s", tr("Cable: root@192.168.77.1   Wi-Fi: not connected"));
 }
 static void ssh_keys_value(char *b, size_t n) { snprintf(b, n, "/root/.ssh/authorized_keys"); }
 
@@ -320,7 +351,7 @@ static void flag_set(const char *path, int on)
     char *slash = strrchr(dir, '/');
     if (slash) { *slash = 0; mkdir(dir, 0755); }      /* (the folder may not exist yet) */
     FILE *f = fopen(path, "w");
-    if (f) fclose(f); else ui_toast("Could not save that (is the SD card read-only?)");
+    if (f) fclose(f); else ui_toast("Could not save that (is the SD card read-only?)");   /* (ui_toast translates) */
 }
 
 /* Wi-Fi: the network list is the Wi-Fi app (app_wifi.c); here are the
@@ -332,7 +363,7 @@ static void wifi_saved_value(char *b, size_t n)
 {
     char names[16][33];
     int c = wifi_saved_list(names, 16);
-    if (c) snprintf(b, n, "%d saved", c);
+    if (c) snprintf(b, n, tr("%d saved"), c);
     else snprintf(b, n, "none yet");
 }
 static void wifi_status_value(char *b, size_t n)
@@ -345,7 +376,7 @@ static void wifi_status_value(char *b, size_t n)
     if (wifi_dongle() == DONGLE_NONE) snprintf(b, n, "no dongle plugged in");
     else if (state == WIFI_STARTING) snprintf(b, n, "switching on...");
     else if (!strncmp(link, "state=COMPLETED", 15) && wifi_ip()[0]) snprintf(b, n, "%s - %s", name, wifi_ip());
-    else if (!strncmp(link, "state=COMPLETED", 15)) snprintf(b, n, "%s - getting an address...", name);
+    else if (!strncmp(link, "state=COMPLETED", 15)) snprintf(b, n, tr("%s - getting an address..."), name);
     else if (state == WIFI_ON) snprintf(b, n, "on, not joined");
     else snprintf(b, n, "off");
 }
@@ -360,9 +391,9 @@ static void credits_value(char *b, size_t n) { snprintf(b, n, "LVGL (MIT), unsci
 static void restart_answer(int yes, void *ctx) { (void)ctx; if (yes) ui_run_outside(OUTSIDE_RESTART); }
 static void reboot_answer(int yes, void *ctx) { (void)ctx; if (yes && hw_reboot() != 0) ui_toast("Reboot is not possible here"); }
 static void off_answer(int yes, void *ctx) { (void)ctx; if (yes && hw_power_off() != 0) ui_toast("Power off is not possible here"); }
-static void restart_press(void) { nz_confirm("Restart NZEUS Deck?", restart_answer, NULL); }
-static void reboot_press(void) { nz_confirm("Restart the console?", reboot_answer, NULL); }
-static void off_press(void) { nz_confirm("Turn the console off?", off_answer, NULL); }
+static void restart_press(void) { nz_confirm(tr("Restart NZEUS Deck?"), restart_answer, NULL); }
+static void reboot_press(void) { nz_confirm(tr("Restart the console?"), reboot_answer, NULL); }
+static void off_press(void) { nz_confirm(tr("Turn the console off?"), off_answer, NULL); }
 
 /* Bluetooth (bt.c runs nzeus-bt in the background; the pages are further down) */
 static void bt_toast(const char *m) { snprintf(bt_msg, sizeof bt_msg, "%.99s", m); ui_toast(m); }
@@ -390,7 +421,7 @@ static void bt_status_value(char *b, size_t n)
     case BT_NO_DONGLE: snprintf(b, n, "no dongle"); break;
     case BT_STARTING:  snprintf(b, n, "starting..."); break;
     case BT_STOPPING:  snprintf(b, n, "switching off..."); break;
-    case BT_ON:        snprintf(b, n, "%d device%s, %d connected", count, count == 1 ? "" : "s", conn); break;
+    case BT_ON:        snprintf(b, n, tr(count == 1 ? "%d device, %d connected" : "%d devices, %d connected"), count, conn); break;
     default:           snprintf(b, n, "off"); break;
     }
 }
@@ -409,7 +440,7 @@ static void usb_change(int dir)
     if (st == USBM_SWITCHING || st == USBM_CHECKING) bt_toast("Please wait a moment...");
     else if (st == USBM_MISSING) bt_toast("The USB add-on is not on the SD card");
     else if (st == USBM_PC)
-        nz_confirm("Is the PC cable UNPLUGGED? Devices mode puts power on the port: never connect the PC in Devices mode.",
+        nz_confirm(tr("Is the PC cable UNPLUGGED? Devices mode puts power on the port: never connect the PC in Devices mode."),
                    usb_host_answer, NULL);
     else if (usbmode_switch(st == USBM_HOST) == 0)
         bt_toast(st == USBM_HOST ? "Switching to PC connection..." : "Switching to Devices...");
@@ -452,12 +483,13 @@ static void zram_note(char *b, size_t n)
     FILE *f = fopen(zram_stat_file, "r");          /* mm_stat: stored, compressed, RAM used, ... (bytes) */
     if (!f || fscanf(f, "%lf %lf %lf", &stored, &compr, &ram) != 3) { snprintf(b, n, "On"); if (f) fclose(f); return; }
     fclose(f);
-    snprintf(b, n, "On: %.1f MB squeezed into %.1f MB of RAM", stored / 1048576, ram / 1048576);
+    snprintf(b, n, tr("On: %.1f MB squeezed into %.1f MB of RAM"), stored / 1048576, ram / 1048576);
 }
 
 static const Row rows_appearance[] = {
     { ROW_VALUE, "Theme", theme_change, theme_value, NULL },
     { ROW_VALUE, "Icons", icons_change, icons_value, NULL },
+    { ROW_VALUE, "Language", lang_change, lang_value, NULL },
 };
 static const Row rows_sound[] = {
     { ROW_VALUE, "Volume", volume_change, volume_value, NULL },
@@ -553,25 +585,30 @@ static const struct { const Row *rows; int count; } sections[SEC_COUNT] = {
 };
 
 /* ---------- drawing ---------- */
-/* change a label only when its text is different (no needless redraw) */
+static void align_start(lv_obj_t *o, int rtl);
+/* change a label only when its text is different (no needless redraw);
+ * Arabic text is joined and put right to left (i18n.h) */
 static void set_text(lv_obj_t *l, const char *text)
 {
-    if (l && strcmp(lv_label_get_text(l), text)) lv_label_set_text(l, text);
+    if (l) i18n_label(l, text);
 }
 
 static void show_values(void)
 {
-    char buf[96];
+    char buf[200];
     for (int i = 0; i < S.row_count; i++) {
         const Row *r = &S.row_defs[i];
         if (!r->value) continue;
         r->value(buf, sizeof buf);
+        const char *val = tr(buf);                   /* ("Slow", "off" ... in the language in use) */
         if (r->type == ROW_VALUE) {
-            char v[112];
-            snprintf(v, sizeof v, LV_SYMBOL_LEFT "  %s  " LV_SYMBOL_RIGHT, buf);
-            set_text(S.vals[i], v);
+            /* "<  value  >": the arrows stay on the left and the right (LEFT = less) */
+            i18n_label_framed(S.vals[i], LV_SYMBOL_LEFT "  ", val, "  " LV_SYMBOL_RIGHT);
         } else {
-            set_text(S.vals[i], buf);
+            set_text(S.vals[i], val);
+            /* a whole-row line starts where its own words start (an English one on the left) */
+            lv_align_t want = artext_has_arabic(val) ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID;
+            if (!r->label[0] && lv_obj_get_style_align(S.vals[i], 0) != want) align_start(S.vals[i], want == LV_ALIGN_RIGHT_MID);
         }
     }
 }
@@ -629,8 +666,11 @@ static void build_theme_cards(lv_obj_t *parent)
             lv_obj_set_style_border_color(tile, th_color(t->accent), 0);
         }
         lv_obj_t *nm = lv_label_create(c);
-        lv_label_set_text(nm, t->name);
-        lv_obj_set_style_text_font(nm, t->font_small, 0);
+        const char *name = tr(t->name);
+        lv_obj_set_style_text_font(nm, artext_font_for(t->font_small, name), 0);   /* (+ Arabic letters) */
+        char *drawn = artext_has_arabic(name) ? artext_layout(name, lv_obj_get_style_text_font(nm, 0), 0, 0, 1) : NULL;
+        lv_label_set_text(nm, drawn ? drawn : name);
+        free(drawn);
         lv_obj_set_style_text_color(nm, th_color(t->text), 0);
         lv_obj_align(nm, LV_ALIGN_BOTTOM_MID, 0, -6);
         if (t->retro) {               /* Retro Blue: sky, a green hill, the blue taskbar + green start */
@@ -667,14 +707,33 @@ static void arrow_clicked(lv_event_t *e);
 static void bt_clear_page(void);
 static void bt_add_hints(const char *const pairs[], int count);
 
+/* a label at the start of a row: the left (English) or the right (Arabic) */
+static void align_start(lv_obj_t *o, int rtl) { lv_obj_align(o, rtl ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, rtl ? -10 : 10, 0); }
+static void align_end(lv_obj_t *o, int rtl) { lv_obj_align(o, rtl ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, rtl ? 10 : -10, 0); }
+
+/* a label with a line of help that fills the panel's width and wraps */
+static lv_obj_t *wrap_label(const char *text, int pad_top)
+{
+    lv_obj_t *l = th_label(S.panel, "", TS_SMALL);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(l, LV_PCT(100));
+    lv_obj_set_style_pad_top(l, pad_top, 0);
+    set_text(l, text);                                /* (after the width: Arabic wraps itself) */
+    return l;
+}
+
 static void build_panel(void)
 {
+    int rtl = i18n_rtl();
     bt_clear_page();
     lv_obj_clean(S.panel);
     S.row_defs = sections[S.sec].rows;
     S.row_count = sections[S.sec].count;
     if (S.row >= S.row_count) S.row = 0;
-    lv_obj_t *h = th_label(S.panel, sec_names[S.sec], TS_HEADING);
+    /* Arabic: everything in the panel from the right (the heading, the hints) */
+    lv_obj_set_style_flex_cross_place(S.panel, rtl ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START, 0);
+    lv_obj_t *h = th_label(S.panel, "", TS_HEADING);
+    set_text(h, tr(sec_names[S.sec]));
     lv_obj_set_style_pad_bottom(h, 8, 0);
     for (int i = 0; i < S.row_count; i++) {
         const Row *r = &S.row_defs[i];
@@ -683,17 +742,18 @@ static void build_panel(void)
         lv_obj_set_size(row, LV_PCT(100), 38);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(row, row_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        lv_obj_t *l = lv_label_create(row);
-        lv_label_set_text(l, r->label);
-        lv_obj_align(l, LV_ALIGN_LEFT_MID, 10, 0);
-        if (r->type == ROW_BUTTON) {
-            lv_label_set_text_fmt(l, "%s  " LV_SYMBOL_RIGHT, r->label);
+        lv_obj_t *l = S.labels[i] = lv_label_create(row);
+        set_text(l, tr(r->label));
+        align_start(l, rtl);
+        if (r->type == ROW_BUTTON) {                    /* "Power off  >" (Arabic: "<  ...", the arrow on the left) */
+            if (rtl) i18n_label_framed(l, LV_SYMBOL_LEFT "  ", tr(r->label), "");
+            else i18n_label_framed(l, "", tr(r->label), "  " LV_SYMBOL_RIGHT);
             S.vals[i] = NULL;
             continue;
         }
         S.vals[i] = lv_label_create(row);               /* the value (text colour from the row) */
-        if (r->label[0]) lv_obj_align(S.vals[i], LV_ALIGN_RIGHT_MID, -10, 0);
-        else lv_obj_align(S.vals[i], LV_ALIGN_LEFT_MID, 10, 0);   /* no label: a long line has the whole row */
+        if (r->label[0]) align_end(S.vals[i], rtl);
+        else align_start(S.vals[i], rtl);               /* no label: a long line has the whole row */
         if (r->type == ROW_VALUE) {
             lv_obj_add_flag(S.vals[i], LV_OBJ_FLAG_CLICKABLE);
             lv_obj_add_event_cb(S.vals[i], arrow_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)i);
@@ -701,28 +761,18 @@ static void build_panel(void)
     }
     if (S.sec == SEC_APPEARANCE) build_theme_cards(S.panel);
     if (S.sec == SEC_TIME || S.sec == SEC_CLAUDE) {    /* the time / the remote warning */
-        lv_obj_t *note = th_label(S.panel, S.sec == SEC_TIME ?
+        lv_obj_t *note = wrap_label(tr(S.sec == SEC_TIME ?
                                   "The console has no clock battery: after switching off, the time "
                                   "continues from where it stopped. Set it here." :
                                   "Only keys listed in /root/.ssh/authorized_keys can log in (no passwords). "
-                                  "From the PC: ssh nzeus-deck over the USB cable.", TS_SMALL);
-        lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
-        lv_obj_set_width(note, LV_PCT(100));
-        lv_obj_set_style_pad_top(note, 6, 0);
+                                  "From the PC: ssh nzeus-deck over the USB cable."), 6);
         if (S.sec == SEC_CLAUDE) S.extra = note;       /* (so tests can read it) */
     }
-    if (S.sec == SEC_GAMES) {
-        S.extra = th_label(S.panel, "Copy your own games and BIOS files to the SD card (USB cable or the "
-                                    "Files app). The App Store never downloads games or BIOS files.", TS_SMALL);
-        lv_label_set_long_mode(S.extra, LV_LABEL_LONG_WRAP);
-        lv_obj_set_width(S.extra, LV_PCT(100));
-        lv_obj_set_style_pad_top(S.extra, 6, 0);
-    }
+    if (S.sec == SEC_GAMES)
+        S.extra = wrap_label(tr("Copy your own games and BIOS files to the SD card (USB cable or the "
+                                "Files app). The App Store never downloads games or BIOS files."), 6);
     if (S.sec == SEC_BLUETOOTH || S.sec == SEC_USB) {   /* a line of help under the rows, then the hints */
-        S.extra = th_label(S.panel, "", TS_SMALL);
-        lv_label_set_long_mode(S.extra, LV_LABEL_LONG_WRAP);
-        lv_obj_set_width(S.extra, LV_PCT(100));
-        lv_obj_set_style_pad_top(S.extra, 8, 0);
+        S.extra = wrap_label("", 8);
         static const char *const hints[] = { "A", "Choose", LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, "On/off", "B", "Back" };
         static const char *const usb_hints[] = { LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, "Switch mode", "B", "Back" };
         if (S.sec == SEC_USB) bt_add_hints(usb_hints, 2);
@@ -827,12 +877,14 @@ static int kind_icon(const char *kind)
     if (!strcmp(kind, "audio")) return ICON_MUSIC;
     return ICON_ABOUT;
 }
-/* "keyboard+mouse" -> "Keyboard + mouse", "mouse" -> "Mouse" */
+/* "keyboard+mouse" -> "Keyboard + mouse", "mouse" -> "Mouse" (then in the language in use) */
 static void kind_words(const char *kind, char *b, size_t n)
 {
-    if (!strcmp(kind, "keyboard+mouse")) snprintf(b, n, "Keyboard + mouse");
-    else snprintf(b, n, "%s", kind);
-    b[0] = (char)(b[0] >= 'a' && b[0] <= 'z' ? b[0] - 32 : b[0]);
+    char en[48];
+    if (!strcmp(kind, "keyboard+mouse")) snprintf(en, sizeof en, "Keyboard + mouse");
+    else snprintf(en, sizeof en, "%s", kind);
+    en[0] = (char)(en[0] >= 'a' && en[0] <= 'z' ? en[0] - 32 : en[0]);
+    snprintf(b, n, "%s", tr(en));
 }
 
 static void bt_fill_mine(void)
@@ -841,14 +893,15 @@ static void bt_fill_mine(void)
     nzlist_clear(S.list);
     for (int i = 0; i < bt_device_count(); i++) {
         const BtDev *d = bt_device(i);
-        char kind[24], sub[64];
+        char kind[64], sub[160];
         kind_words(d->kind, kind, sizeof kind);
-        snprintf(sub, sizeof sub, "%s  -  %s", kind, d->connected ? "Connected" : "Not connected");
+        snprintf(sub, sizeof sub, "%s  -  %s", kind, tr(d->connected ? "Connected" : "Not connected"));
         nzlist_add(S.list, kind_icon(d->kind), d->name, sub, strcmp(d->type, "le") ? NULL : "LE");
     }
     if (!bt_device_count())
-        nzlist_add_hint(S.list, ICON_ABOUT, "No devices yet", "Press {accept} to find a keyboard or mouse", NULL);
+        nzlist_add_hint(S.list, ICON_ABOUT, tr("No devices yet"), tr("Press {accept} to find a keyboard or mouse"), NULL);
     if (sel > 0) nzlist_select(S.list, sel);
+    nzlist_fit(S.list);                              /* (Arabic: long lines cut with "...") */
     S.list_ver = bt_list_version();
 }
 
@@ -856,15 +909,15 @@ static void bt_fill_find(void)
 {
     int sel = nzlist_selected(S.list);
     nzlist_clear(S.list);
-    nzlist_add(S.list, ICON_WIFI, "Search again", "Put the device in pairing mode first",
-               bt_scanning() ? "searching..." : NULL);
+    nzlist_add(S.list, ICON_WIFI, tr("Search again"), tr("Put the device in pairing mode first"),
+               bt_scanning() ? tr("searching...") : NULL);
     for (int i = 0; i < bt_found_count(); i++) {
         const BtDev *d = bt_found(i);
-        char kind[24], sub[64];
+        char kind[64], sub[160];
         kind_words(d->kind, kind, sizeof kind);
-        if (!d->supported) snprintf(sub, sizeof sub, "not a keyboard/mouse (%s)", d->kind);
-        else snprintf(sub, sizeof sub, "%s%s", kind, strcmp(d->type, "le") ? "" : "  -  LE, experimental");
-        int r = nzlist_add(S.list, kind_icon(d->kind), d->name, sub, signal_word(d->rssi));
+        if (!d->supported) snprintf(sub, sizeof sub, tr("not a keyboard/mouse (%s)"), d->kind);
+        else snprintf(sub, sizeof sub, "%s%s", kind, strcmp(d->type, "le") ? "" : tr("  -  LE, experimental"));
+        int r = nzlist_add(S.list, kind_icon(d->kind), d->name, sub, tr(signal_word(d->rssi)));
         if (!d->supported && r >= 0) {               /* greyed out: muted text, faded icon */
             lv_obj_t *row = lv_obj_get_child(nzlist_obj(S.list), r);
             th_add(row, TS_MUTED);
@@ -872,6 +925,7 @@ static void bt_fill_find(void)
         }
     }
     if (sel > 0) nzlist_select(S.list, sel);
+    nzlist_fit(S.list);
     S.scan_ver = bt_scan_version();
 }
 
@@ -896,8 +950,8 @@ static void bt_menu_done(int choice, void *ctx)
     (void)ctx;
     if (choice < 0 || !S.panel || S.page != PAGE_MINE) return;
     if (choice == 1) {
-        char q[80];
-        snprintf(q, sizeof q, "Forget %s?", S.dev_name);
+        char q[160];
+        snprintf(q, sizeof q, tr("Forget %s?"), S.dev_name);
         nz_confirm(q, bt_forget_answer, NULL);
     } else if (bt_command(S.dev_connected ? "disconnect" : "connect", S.dev_addr) == 0) {
         bt_toast(S.dev_connected ? "Disconnecting..." : "Connecting... (wake the device up)");
@@ -912,7 +966,7 @@ static void bt_mine_activate(int i, void *ctx)
     snprintf(S.dev_addr, sizeof S.dev_addr, "%s", d->addr);
     snprintf(S.dev_name, sizeof S.dev_name, "%s", d->name);
     S.dev_connected = d->connected;
-    const char *items[] = { d->connected ? "Disconnect" : "Connect", "Forget" };
+    const char *items[] = { tr(d->connected ? "Disconnect" : "Connect"), tr("Forget") };
     nz_menu(d->name, items, 2, bt_menu_done, NULL);
 }
 
@@ -945,10 +999,10 @@ static void bt_number_done(const char *text, void *ctx)
     size_t len = strlen(text);
     if (len < 1 || len > 6 || strspn(text, "0123456789") != len) {
         bt_toast("Only the digits, please (up to 6)");
-        nz_prompt("Type the number the device shows", "", bt_number_done, NULL);
+        nz_prompt(tr("Type the number the device shows"), "", bt_number_done, NULL);
         return;
     }
-    if (bt_pair_answer(atol(text)) == 0) set_text(S.info, "Checking the number...");
+    if (bt_pair_answer(atol(text)) == 0) set_text(S.info, tr("Checking the number..."));
 }
 
 /* the big passkey digits ("" = hide them) */
@@ -961,29 +1015,29 @@ static void set_big(const char *digits)
 
 static void bt_pair_events(void)
 {
-    char text[120], line[64];
+    char text[120], line[160];
     int ev;
     while ((ev = bt_pair_next(text, sizeof text)) != BT_EV_NONE) {
         switch (ev) {
         case BT_EV_PASSKEY:
             set_big(text);
-            set_text(S.info, "Type this on the keyboard, then press Enter");
+            set_text(S.info, tr("Type this on the keyboard, then press Enter"));
             set_text(S.extra, "");
             break;
         case BT_EV_TYPED:
-            snprintf(line, sizeof line, "%.20s typed so far", text);
+            snprintf(line, sizeof line, tr("%.20s typed so far"), text);
             set_text(S.extra, line);
             break;
         case BT_EV_ENTER:
             set_big("");
-            set_text(S.info, "Type the number the device shows");
-            nz_prompt("Type the number the device shows", "", bt_number_done, NULL);
+            set_text(S.info, tr("Type the number the device shows"));
+            nz_prompt(tr("Type the number the device shows"), "", bt_number_done, NULL);
             break;
         case BT_EV_INFO:
             set_text(S.extra, text);
             break;
         case BT_EV_PAIRED:
-            set_text(S.info, "Paired. Connecting...");
+            set_text(S.info, tr("Paired. Connecting..."));
             break;
         case BT_EV_DONE:
             bt_toast(strcmp(text, "Connected") ? "Paired - connecting..." : "Connected - try typing!");
@@ -992,9 +1046,9 @@ static void bt_pair_events(void)
             return;
         case BT_EV_ERROR:
             set_big("");
-            set_text(S.info, "Pairing did not work");
+            set_text(S.info, tr("Pairing did not work"));
             set_text(S.extra, text);
-            set_text(S.hint_word, "Back");
+            set_text(S.hint_word, tr("Back"));
             break;
         }
     }
@@ -1016,18 +1070,20 @@ static void bt_back_clicked(lv_event_t *e) { (void)e; bt_back(); }
 
 static void bt_open_page(int page)
 {
-    char title[64];
     int from = S.page;
     bt_clear_page();
     lv_obj_clean(S.panel);
     S.page = page;
     S.row_count = 0;                                 /* (the rows are gone) */
     S.in_panel = 1;
-    snprintf(title, sizeof title, LV_SYMBOL_LEFT "  %s",
-             page == PAGE_PAIR ? "Pairing" : page == PAGE_MINE ? "My devices" : "Find devices");
-    lv_obj_t *h = th_label(S.panel, title, TS_HEADING);       /* click the title = back */
+    const char *name = tr(page == PAGE_PAIR ? "Pairing" : page == PAGE_MINE ? "My devices" : "Find devices");
+    lv_obj_set_style_flex_cross_place(S.panel, i18n_rtl() ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START, 0);
+    lv_obj_t *h = th_label(S.panel, "", TS_HEADING);          /* click the title = back */
     lv_label_set_long_mode(h, LV_LABEL_LONG_DOT);
     lv_obj_set_width(h, LV_PCT(100));
+    /* "<  My devices" (Arabic: "My devices  >" on the right, the arrow pointing back) */
+    if (i18n_rtl()) i18n_label_framed(h, "", name, "  " LV_SYMBOL_RIGHT);
+    else i18n_label_framed(h, LV_SYMBOL_LEFT "  ", name, "");
     lv_obj_add_flag(h, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(h, bt_back_clicked, LV_EVENT_CLICKED, NULL);
 
@@ -1045,7 +1101,7 @@ static void bt_open_page(int page)
         S.big = th_label(box, "", TS_BIG);          /* (hidden while it has no digits) */
         lv_obj_set_style_text_letter_space(S.big, 6, 0);
         lv_obj_add_flag(S.big, LV_OBJ_FLAG_HIDDEN);
-        S.info = th_label(box, "Waiting for the device...", TS_TEXT);
+        S.info = th_label(box, "", TS_TEXT);
         S.extra = th_label(box, "", TS_SMALL);
         for (int i = 0; i < 2; i++) {
             lv_obj_t *l = i ? S.extra : S.info;
@@ -1053,13 +1109,12 @@ static void bt_open_page(int page)
             lv_obj_set_width(l, LV_PCT(100));
             lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
         }
+        set_text(S.info, tr("Waiting for the device..."));
         static const char *const hints[] = { "B", "Cancel" };
         bt_add_hints(hints, 1);
         return;
     }
-    S.extra = th_label(S.panel, "", TS_SMALL);
-    lv_label_set_long_mode(S.extra, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(S.extra, LV_PCT(100));
+    S.extra = wrap_label("", 0);
     if (page == PAGE_FIND) {                         /* the search's progress */
         S.bar = lv_bar_create(S.panel);
         lv_obj_set_size(S.bar, LV_PCT(100), 6);
@@ -1068,6 +1123,7 @@ static void bt_open_page(int page)
         lv_obj_set_style_radius(S.bar, theme()->radius ? LV_RADIUS_CIRCLE : 0, LV_PART_INDICATOR);
     }
     S.list = nzlist_create(S.panel, 0);
+    nzlist_set_rtl(S.list, i18n_rtl());              /* (Arabic: the rows read from the right) */
     lv_obj_set_width(nzlist_obj(S.list), LV_PCT(100));
     lv_obj_set_flex_grow(nzlist_obj(S.list), 1);
     lv_obj_set_style_pad_hor(nzlist_obj(S.list), 0, 0);
@@ -1088,16 +1144,16 @@ static void bt_open_page(int page)
 /* the USB section's help: what the mode means, what to do (+ the last message) */
 static void usb_tick(void)
 {
-    char msg[400];
+    char msg[1000];
     usbmode_poll();
     show_values();
     int st = usbmode_state();
     snprintf(msg, sizeof msg, "%s%s%s", usbmode_note(), usbmode_note()[0] ? "\n" : "",
-             st == USBM_PC ? "On the PC: ssh nzeus-deck (USB network) or the serial port. "
-                             "For a Wi-Fi/Bluetooth dongle, keyboard or stick: UNPLUG the PC cable, then choose Devices."
-           : st == USBM_MISSING ? "The USB files are missing (/usr/local/lib/nzeus/deck-bin)."
-           : "Devices: plug in the OTG adapter. NEVER plug the PC in now. Back to the PC: unplug all USB devices, "
-             "choose PC connection, then connect the cable. Every power-on starts in PC mode.");
+             tr(st == USBM_PC ? "On the PC: ssh nzeus-deck (USB network) or the serial port. "
+                                "For a Wi-Fi/Bluetooth dongle, keyboard or stick: UNPLUG the PC cable, then choose Devices."
+              : st == USBM_MISSING ? "The USB files are missing (/usr/local/lib/nzeus/deck-bin)."
+              : "Devices: plug in the OTG adapter. NEVER plug the PC in now. Back to the PC: unplug all USB devices, "
+                "choose PC connection, then connect the cable. Every power-on starts in PC mode."));
     set_text(S.extra, msg);
 }
 
@@ -1105,7 +1161,7 @@ static void usb_tick(void)
 static void bt_timer(lv_timer_t *t)
 {
     (void)t;
-    char msg[120];
+    char msg[400];                                   /* (Arabic takes about twice the bytes) */
     if (S.sec == SEC_USB && S.panel && S.page == PAGE_ROWS) { usb_tick(); return; }
     if (S.sec != SEC_BLUETOOTH || !S.panel) return;
     bt_poll();
@@ -1114,17 +1170,17 @@ static void bt_timer(lv_timer_t *t)
     switch (S.page) {
     case PAGE_ROWS:
         show_values();
-        if (st == BT_STARTING) snprintf(msg, sizeof msg, "Starting Bluetooth...  %.80s", bt_start_line());
+        if (st == BT_STARTING) snprintf(msg, sizeof msg, tr("Starting Bluetooth...  %.80s"), bt_start_line());
         else if (bt_problem()[0]) snprintf(msg, sizeof msg, "%s", bt_problem());
-        else if (st == BT_NO_DONGLE) snprintf(msg, sizeof msg, "Plug the Bluetooth dongle into the USB port, then switch on again.");
-        else if (st == BT_MISSING) snprintf(msg, sizeof msg, "The Bluetooth files are missing from nzeus/bin on the SD card.");
-        else if (st == BT_ON) snprintf(msg, sizeof msg, "For keyboards and mice. LE (Bluetooth Smart) devices: experimental.");
-        else snprintf(msg, sizeof msg, "Switch on to use a Bluetooth keyboard or mouse (starting takes about 10 seconds).");
+        else if (st == BT_NO_DONGLE) snprintf(msg, sizeof msg, "%s", tr("Plug the Bluetooth dongle into the USB port, then switch on again."));
+        else if (st == BT_MISSING) snprintf(msg, sizeof msg, "%s", tr("The Bluetooth files are missing from nzeus/bin on the SD card."));
+        else if (st == BT_ON) snprintf(msg, sizeof msg, "%s", tr("For keyboards and mice. LE (Bluetooth Smart) devices: experimental."));
+        else snprintf(msg, sizeof msg, "%s", tr("Switch on to use a Bluetooth keyboard or mouse (starting takes about 10 seconds)."));
         set_text(S.extra, msg);
         break;
     case PAGE_MINE:
         if (S.list_ver != bt_list_version()) bt_fill_mine();
-        set_text(S.extra, bt_command_busy() ? "Working..." : st != BT_ON ? "Bluetooth is off: switch it on to connect." : "");
+        set_text(S.extra, tr(bt_command_busy() ? "Working..." : st != BT_ON ? "Bluetooth is off: switch it on to connect." : ""));
         break;
     case PAGE_FIND:
         if (S.scan_ver != bt_scan_version()) bt_fill_find();
@@ -1132,13 +1188,13 @@ static void bt_timer(lv_timer_t *t)
             int ms = bt_scan_elapsed_ms();
             lv_obj_clear_flag(S.bar, LV_OBJ_FLAG_HIDDEN);
             lv_bar_set_value(S.bar, ms, LV_ANIM_OFF);
-            snprintf(msg, sizeof msg, "Searching... %d of %d s  (put your keyboard in pairing mode)",
+            snprintf(msg, sizeof msg, tr("Searching... %d of %d s  (put your keyboard in pairing mode)"),
                      ms / 1000 < BT_SCAN_SECONDS ? ms / 1000 : BT_SCAN_SECONDS, BT_SCAN_SECONDS);
         } else {
             lv_obj_add_flag(S.bar, LV_OBJ_FLAG_HIDDEN);    /* the bar only while searching */
             if (bt_problem()[0]) snprintf(msg, sizeof msg, "%s", bt_problem());
-            else if (!bt_found_count()) snprintf(msg, sizeof msg, "Nothing found yet. Is the device in pairing mode?");
-            else snprintf(msg, sizeof msg, "Found %d. Grey ones are not keyboards or mice.", bt_found_count());
+            else if (!bt_found_count()) snprintf(msg, sizeof msg, "%s", tr("Nothing found yet. Is the device in pairing mode?"));
+            else snprintf(msg, sizeof msg, tr("Found %d. Grey ones are not keyboards or mice."), bt_found_count());
         }
         set_text(S.extra, msg);
         break;
@@ -1156,29 +1212,21 @@ static int bt_page_key(int k)
 }
 
 /* ---------- the app ---------- */
-static void create(NzApp *a, lv_obj_t *root)
-{
-    (void)a;
-    memset(&S, 0, sizeof S);
-    th_add(root, TS_SCREEN);
 
-    lv_obj_t *left = th_box(root, TS_PANEL);          /* the sections */
-    lv_obj_set_style_radius(left, 0, 0);
-    lv_obj_set_style_border_side(left, LV_BORDER_SIDE_RIGHT, 0);
-    lv_obj_set_style_shadow_width(left, 0, 0);
-    lv_obj_set_size(left, 190, LV_PCT(100));
-    lv_obj_set_flex_flow(left, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_all(left, 6, 0);
-    lv_obj_set_style_pad_row(left, 1, 0);
-    lv_obj_add_flag(left, LV_OBJ_FLAG_SCROLLABLE);   /* (a desktop window is shorter: it scrolls) */
+/* the sections on the left (Arabic: each reads from the right, its icon on the right) */
+static void build_sections(void)
+{
+    int rtl = i18n_rtl();
+    lv_obj_clean(S.left);
     for (int i = 0; i < SEC_COUNT; i++) {
-        lv_obj_t *b = S.secs[i] = th_box(left, TS_TEXT);
+        lv_obj_t *b = S.secs[i] = th_box(S.left, TS_TEXT);
         th_add_to(b, TS_ROW_SEL, LV_STATE_CHECKED);
         lv_obj_set_size(b, LV_PCT(100), 32);           /* 13 sections fit on the 480-pixel screen */
         lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(b, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_left(b, 8, 0);
+        lv_obj_set_flex_flow(b, rtl ? LV_FLEX_FLOW_ROW_REVERSE : LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(b, rtl ? LV_FLEX_ALIGN_END : LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        if (rtl) lv_obj_set_style_pad_right(b, 8, 0);
+        else lv_obj_set_style_pad_left(b, 8, 0);
         lv_obj_set_style_pad_column(b, 10, 0);
         if (sec_icons[i] >= 0) {
             lv_obj_t *ic = lv_img_create(b);
@@ -1190,10 +1238,38 @@ static void create(NzApp *a, lv_obj_t *root)
             lv_obj_set_style_text_align(ic, LV_TEXT_ALIGN_CENTER, 0);
         }
         lv_obj_t *l = lv_label_create(b);
-        lv_label_set_text(l, sec_names[i]);
+        set_text(l, tr(sec_names[i]));
         lv_obj_add_event_cb(b, sec_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         if (i == SEC_GAMES && !nzapps_games_app(NULL)) lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);   /* no Games app */
     }
+}
+
+/* The language changed (or, in Arabic, the theme): every word again. A
+ * Bluetooth page stays as it is (it is left with B, and then drawn anew). */
+static void words_changed(void)
+{
+    if (!S.panel) return;                             /* (Settings is not open) */
+    build_sections();
+    if (S.page == PAGE_ROWS) build_panel();
+    show_selection();
+}
+
+static void create(NzApp *a, lv_obj_t *root)
+{
+    (void)a;
+    memset(&S, 0, sizeof S);
+    th_add(root, TS_SCREEN);
+
+    lv_obj_t *left = S.left = th_box(root, TS_PANEL);   /* the sections */
+    lv_obj_set_style_radius(left, 0, 0);
+    lv_obj_set_style_border_side(left, LV_BORDER_SIDE_RIGHT, 0);
+    lv_obj_set_style_shadow_width(left, 0, 0);
+    lv_obj_set_size(left, 190, LV_PCT(100));
+    lv_obj_set_flex_flow(left, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_all(left, 6, 0);
+    lv_obj_set_style_pad_row(left, 1, 0);
+    lv_obj_add_flag(left, LV_OBJ_FLAG_SCROLLABLE);   /* (a desktop window is shorter: it scrolls) */
+    build_sections();
 
     S.panel = th_box(root, -1);                       /* the rows of the chosen section */
     lv_obj_set_size(S.panel, 640 - 190, LV_PCT(100));
@@ -1206,6 +1282,7 @@ static void create(NzApp *a, lv_obj_t *root)
     open_section(SEC_APPEARANCE);
     S.timer = lv_timer_create(refresh_timer, 1000, NULL);
     S.bt_timer = lv_timer_create(bt_timer, 250, NULL);
+    i18n_on_change(words_changed);                    /* (once: it is kept) */
 }
 
 /* the panel takes what the section list leaves (a window is narrower than the screen) */
@@ -1266,6 +1343,22 @@ const char *app_settings_bt_message(void) { return bt_msg; }
 const char *app_settings_bt_big(void) { return S.big ? lv_label_get_text(S.big) : ""; }
 const char *app_settings_bt_note(void) { return S.extra ? lv_label_get_text(S.extra) : ""; }
 const char *app_settings_row_value(int i) { return i >= 0 && i < S.row_count && S.vals[i] ? lv_label_get_text(S.vals[i]) : ""; }
+/* the words as given (Arabic in reading order, not in drawing order): row i's name and value, section i's name */
+const char *app_settings_row_label_text(int i) { return i >= 0 && i < S.row_count && S.labels[i] ? i18n_label_text(S.labels[i]) : ""; }
+const char *app_settings_row_value_text(int i) { return i >= 0 && i < S.row_count && S.vals[i] ? i18n_label_text(S.vals[i]) : ""; }
+const char *app_settings_section_text(int i)
+{
+    lv_obj_t *b = i >= 0 && i < SEC_COUNT ? S.secs[i] : NULL;
+    return b ? i18n_label_text(lv_obj_get_child(b, 1)) : "";
+}
+/* row i's parts (tests: where they are on the screen): 0 the row, 1 its name, 2 its value */
+lv_obj_t *app_settings_row_part(int i, int part)
+{
+    if (i < 0 || i >= S.row_count) return NULL;
+    return part == 0 ? S.rows[i] : part == 1 ? S.labels[i] : S.vals[i];
+}
+lv_obj_t *app_settings_section_obj(int i) { return i >= 0 && i < SEC_COUNT ? S.secs[i] : NULL; }
+lv_obj_t *app_settings_note(void) { return S.extra; }
 int app_settings_bt_rows(void) { return S.list ? nzlist_count(S.list) : 0; }
 int app_settings_bt_row_greyed(int i)              /* drawn in the theme's muted colour? */
 {

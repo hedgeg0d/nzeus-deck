@@ -6,7 +6,7 @@
 #include <unistd.h>
 #include "settings.h"
 
-#define MAX_KEYS 48
+#define MAX_KEYS 64             /* (48 was nearly full: a new key such as language= was then not kept) */
 #define KEY_LEN  32
 #define VAL_LEN  96
 

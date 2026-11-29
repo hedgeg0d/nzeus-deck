@@ -24,6 +24,8 @@ THIRD_FILES="$THIRD_FILES libmad/bit.c libmad/fixed.c libmad/frame.c libmad/huff
 UI_FILES="$UI_FILES usbmode.c"
 # Arabic text on labels (WhatsApp, list rows) and the WhatsApp app (talks to the PC's bridge)
 UI_FILES="$UI_FILES artext.c app_whatsapp.c"
+# NZEUS's own menus in English or Arabic (Settings > Appearance > Language): the words table
+UI_FILES="$UI_FILES i18n.c"
 # emoji pictures inside text (artext.c puts them in the font chain)
 UI_FILES="$UI_FILES emoji.c"
 # the icon packs (Glossy / Flat pictures; Settings > Appearance > Icons)

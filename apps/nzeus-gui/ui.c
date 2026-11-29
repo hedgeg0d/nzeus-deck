@@ -9,6 +9,7 @@
 #include "desktop.h"
 #include "display.h"
 #include "nzui.h"
+#include "i18n.h"
 #include "theme.h"
 #include "settings.h"
 #include "shot.h"
@@ -65,18 +66,22 @@ static lv_obj_t *make_cursor(void)
 /* --- toast: a short message near the bottom, above everything --- */
 static lv_obj_t *toast;
 static lv_timer_t *toast_timer;
+static char toast_msg[400];                      /* the last message, in reading order (tests) */
 
 static void hide_toast(lv_timer_t *t) { (void)t; lv_obj_add_flag(toast, LV_OBJ_FLAG_HIDDEN); toast_timer = NULL; }
 
 void ui_toast(const char *message)
 {
-    lv_label_set_text(toast, message);
+    message = tr(message);                       /* (Arabic when it is chosen: i18n.h) */
+    snprintf(toast_msg, sizeof toast_msg, "%s", message);
     /* a long message wraps onto more lines instead of running off the screen */
     lv_obj_set_width(toast, LV_SIZE_CONTENT);
+    i18n_label(toast, message);
     lv_obj_update_layout(toast);
     if (lv_obj_get_width(toast) > NZ_W - 40) {
         lv_label_set_long_mode(toast, LV_LABEL_LONG_WRAP);
         lv_obj_set_width(toast, NZ_W - 40);
+        i18n_label(toast, message);              /* (Arabic: cut into lines of the new width) */
     }
     lv_obj_clear_flag(toast, LV_OBJ_FLAG_HIDDEN);
     lv_obj_align(toast, LV_ALIGN_BOTTOM_MID, 0, -44);
@@ -92,7 +97,7 @@ void ui_toast_hide(void)
 }
 
 void ui_pointer_pos(int *x, int *y) { *x = ptr_x; *y = ptr_y; }
-const char *ui_toast_text(void) { return toast ? lv_label_get_text(toast) : ""; }   /* (for tests) */
+const char *ui_toast_text(void) { return toast_msg; }   /* (for tests) */
 
 /* --- modes --- */
 int ui_mode(void) { return mode; }
@@ -126,8 +131,8 @@ int ui_open_app(int app)
 {
     if (apps_open(app)) return 1;                  /* a built-in NZEUS app */
     if (open_fn && open_fn(app)) return 1;         /* an outside program (core.c) */
-    char msg[64];
-    snprintf(msg, sizeof msg, "%s is coming soon", home_app_name(app));
+    char msg[160];
+    snprintf(msg, sizeof msg, tr("%s is coming soon"), tr(home_app_name(app)));
     ui_toast(msg);
     return 0;
 }
@@ -286,7 +291,7 @@ static void flash_end(lv_timer_t *t) { (void)t; if (flash) lv_obj_del(flash); fl
 
 static void shot_now(void)
 {
-    char name[64], msg[96];
+    char name[64], msg[160];
     if (shot_take(name, sizeof name) != 0) { ui_toast("Could not save the screenshot"); return; }
     if (!flash) {                                    /* (the picture is saved first: no flash in it) */
         flash = lv_obj_create(lv_layer_sys());
@@ -298,7 +303,7 @@ static void shot_now(void)
         lv_timer_t *t = lv_timer_create(flash_end, 150, NULL);
         lv_timer_set_repeat_count(t, 1);
     }
-    snprintf(msg, sizeof msg, "Screenshot saved: shots/%s", name);
+    snprintf(msg, sizeof msg, tr("Screenshot saved: shots/%s"), name);
     ui_toast(msg);
 }
 

@@ -1239,6 +1239,402 @@ static void test_accept_controls(void)
           "Controls: B switches the setting back to A in place");
 }
 
+/* ---- Arabic menus (i18n.c): Settings > Appearance > Language ----
+ * The words of Home, the Tools list, Settings, the App Store, the power menu
+ * and the common pop-ups come from one table (English -> Arabic). These tests
+ * check the table itself (every format keeps its %s/%d, every letter is in the
+ * fonts, every tr("...") in the code has its Arabic), then switch to Arabic the
+ * way a user does, look at each screen (joined letters, right to left, nothing
+ * past the edge of its row or of the 640 x 480 screen) and switch back. */
+#include <ctype.h>
+#include "i18n.h"
+#include "artext.h"
+#include "carreport_int.h"                /* rp_shape_arabic: the joined letters the fonts must have */
+const char *app_settings_row_label_text(int i);
+const char *app_settings_row_value_text(int i);
+const char *app_settings_section_text(int i);
+lv_obj_t *app_settings_row_part(int i, int part);
+lv_obj_t *app_settings_section_obj(int i);
+lv_obj_t *app_settings_note(void);
+const char *app_appstore_title(void);
+const char *app_appstore_text(void);
+int app_appstore_state(void);
+int app_appstore_rows(void);
+
+/* the printf signs of a format, in order ("%s %d %.1f" -> "sdf"); "%%" counts too */
+static void format_signs(const char *f, char *out, size_t n)
+{
+    size_t k = 0;
+    for (; *f; f++) {
+        if (*f != '%') continue;
+        f++;
+        while (*f && strchr("0123456789.-+ #l", *f)) f++;   /* flags, width, precision, long */
+        if (*f && k + 1 < n) out[k++] = *f;
+        if (!*f) break;
+    }
+    out[k] = 0;
+}
+
+/* is every letter of this text (after joining) in font f or the fonts after it? */
+static int font_has_all(const lv_font_t *f, const char *text, uint32_t *missing)
+{
+    static char shaped[4096];
+    if (rp_shape_arabic(text, shaped, sizeof shaped) < 0) return 0;
+    uint32_t k = 0, c;
+    while ((c = _lv_txt_encoded_next(shaped, &k)) != 0) {
+        lv_font_glyph_dsc_t g;
+        if (c == '\n' || c == 0x200E || c == 0x200F) continue;       /* (direction marks are never drawn) */
+        if (!lv_font_get_glyph_dsc(f, &g, c, 0)) { *missing = c; return 0; }
+    }
+    return 1;
+}
+
+/* the English of the table, as a set */
+static int in_table(const char *en)
+{
+    for (int i = 0; i < i18n_count(); i++) if (!strcmp(i18n_english(i), en)) return 1;
+    return 0;
+}
+
+/* every tr("...") in the GUI's code: has the table its Arabic? Returns how
+ * many have not (the first one into `first`) */
+static int untranslated_literals(char *first, size_t n, int *seen)
+{
+    int missing = 0;
+    *seen = 0;
+    first[0] = 0;
+    DIR *d = opendir(NZ_REPO "/apps/nzeus-gui");
+    struct dirent *de;
+    while (d && (de = readdir(d)) != NULL) {
+        size_t len = strlen(de->d_name);
+        if (len < 3 || strcmp(de->d_name + len - 2, ".c") || !strcmp(de->d_name, "i18n.c")) continue;
+        char path[600];
+        snprintf(path, sizeof path, NZ_REPO "/apps/nzeus-gui/%s", de->d_name);
+        FILE *f = fopen(path, "rb");
+        if (!f) continue;
+        fseek(f, 0, SEEK_END);
+        long size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        char *src = malloc((size_t)size + 1);
+        if (!src) { fclose(f); continue; }
+        size = (long)fread(src, 1, (size_t)size, f);
+        src[size] = 0;
+        fclose(f);
+        for (char *p = src; (p = strstr(p, "tr(\"")) != NULL; p++) {
+            if (p > src && (isalnum((unsigned char)p[-1]) || p[-1] == '_')) continue;   /* (str(" ...) */
+            char key[1024];
+            size_t k = 0;
+            const char *q = p + 3;
+            while (*q == '"') {                     /* "one" "two": C joins them into one text */
+                q++;
+                while (*q && *q != '"') {
+                    char c = *q++;
+                    if (c == '\\') { c = *q++; if (c == 'n') c = '\n'; }   /* \n, \", \\ */
+                    if (k + 1 < sizeof key) key[k++] = c;
+                }
+                if (*q) q++;
+                while (*q == ' ' || *q == '\n' || *q == '\r' || *q == '\t') q++;
+            }
+            key[k] = 0;
+            (*seen)++;
+            if (!in_table(key)) {
+                missing++;
+                if (!first[0]) snprintf(first, n, "%s: \"%.80s\"", de->d_name, key);
+            }
+        }
+        free(src);
+    }
+    if (d) closedir(d);
+    return missing;
+}
+
+static lv_area_t area_of(lv_obj_t *o)
+{
+    lv_area_t a = { 0, 0, -1, -1 };
+    if (o) { lv_obj_update_layout(o); lv_obj_get_coords(o, &a); }
+    return a;
+}
+
+/* the first and the last character drawn on a label (left and right on the screen) */
+static uint32_t first_char(lv_obj_t *l)
+{
+    uint32_t k = 0;
+    return l ? _lv_txt_encoded_next(lv_label_get_text(l), &k) : 0;
+}
+static uint32_t last_char(lv_obj_t *l)
+{
+    uint32_t k = 0, c, last = 0;
+    const char *t = l ? lv_label_get_text(l) : "";
+    while ((c = _lv_txt_encoded_next(t, &k)) != 0) last = c;
+    return last;
+}
+#define SYM_LEFT  0xF053                      /* LV_SYMBOL_LEFT, LV_SYMBOL_RIGHT */
+#define SYM_RIGHT 0xF054
+
+/* a label shows Arabic joined (no loose letters) */
+static int shows_joined(lv_obj_t *l)
+{
+    const char *t = l ? lv_label_get_text(l) : "";
+    return arabic_count(t, 1) > 0 && arabic_count(t, 0) == 0;
+}
+
+/* Settings' rows of the section shown: names and values inside their row,
+ * the name on the right, the value on its left, not touching (1 = all fine) */
+static int settings_rows_fit(char *bad, size_t n)
+{
+    for (int i = 0; i < 8; i++) {
+        lv_obj_t *row = app_settings_row_part(i, 0), *l = app_settings_row_part(i, 1), *v = app_settings_row_part(i, 2);
+        if (!row) break;
+        lv_area_t R = area_of(row), L = area_of(l), V = area_of(v);
+        int has_label = l && lv_label_get_text(l)[0];
+        int ok = R.x2 < 640 && R.x1 >= 0;
+        if (has_label) ok &= L.x1 >= R.x1 && L.x2 <= R.x2 && R.x2 - L.x2 <= 16;     /* the name: at the right */
+        if (has_label && v && lv_label_get_text(v)[0]) ok &= V.x1 >= R.x1 && V.x2 < L.x1 - 4;   /* the value: left of it */
+        if (!has_label && v && artext_has_arabic(app_settings_row_value_text(i)))   /* a whole-row line */
+            ok &= V.x1 >= R.x1 && V.x2 <= R.x2;
+        if (!ok) { snprintf(bad, n, "row %d (%s)", i, app_settings_row_label_text(i)); return 0; }
+    }
+    return 1;
+}
+
+static void test_arabic(const char *pics)
+{
+    char why[200];
+    /* ---- the table ---- */
+    {
+        int dupes = 0, formats = 0, arabic = 0;
+        char first_format[200] = "";
+        for (int i = 0; i < i18n_count(); i++) {
+            char a[32], b[32];
+            for (int j = 0; j < i; j++) dupes += !strcmp(i18n_english(i), i18n_english(j));
+            format_signs(i18n_english(i), a, sizeof a);
+            format_signs(i18n_arabic(i), b, sizeof b);
+            if (strcmp(a, b)) { formats++; if (!first_format[0]) snprintf(first_format, sizeof first_format, "%.60s", i18n_english(i)); }
+            arabic += artext_has_arabic(i18n_arabic(i)) && !artext_has_arabic(i18n_english(i));
+        }
+        printf("      Arabic words: %d in the table\n", i18n_count());
+        check(i18n_count() > 300 && dupes == 0 && arabic == i18n_count(),
+              "Arabic: the table has 300+ entries, each English once, each with Arabic letters");
+        snprintf(why, sizeof why, "Arabic: every translated format keeps its %%s/%%d in the same order (first different: %s)",
+                 first_format[0] ? first_format : "none");
+        check(formats == 0, why);
+        /* every letter in the fonts the menus use: the themes' small, body and heading fonts + Arabic */
+        int all = 1;
+        uint32_t missing = 0;
+        char where[160] = "";
+        const int themes_to_check[] = { TH_ORIGINAL, TH_GREEN_CRT };
+        for (int t = 0; t < 2; t++) {
+            const NzTheme *th = theme_get(themes_to_check[t]);
+            const lv_font_t *fonts[] = { th->font_small, th->font_body, th->font_heading };
+            for (int f = 0; f < 3; f++)
+                for (int i = 0; i < i18n_count() && all; i++)
+                    if (!font_has_all(artext_font(fonts[f]), i18n_arabic(i), &missing)) {
+                        all = 0;
+                        snprintf(where, sizeof where, "U+%04X in \"%.40s\" (%s)", (unsigned)missing, i18n_english(i), th->name);
+                    }
+        }
+        snprintf(why, sizeof why, "Arabic: every letter of every translation is in the menu fonts (joined forms too)%s%s",
+                 where[0] ? ": missing " : "", where);
+        check(all, why);
+        char first[200];
+        int seen = 0, untranslated = untranslated_literals(first, sizeof first, &seen);
+        printf("      tr(\"...\") in the code: %d\n", seen);
+        snprintf(why, sizeof why, "Arabic: every tr(\"...\") in the code has its Arabic in i18n.c%s%s",
+                 untranslated ? ", missing: " : "", untranslated ? first : "");
+        check(seen > 100 && untranslated == 0, why);
+    }
+
+    /* ---- start: Home, English (no Settings or App Store open) ---- */
+    NzApp *sa = apps_get(APP_SETTINGS), *st = apps_get(APP_APPSTORE);
+    if (sa && sa->root) apps_close(sa);
+    if (st && st->root) apps_close(st);
+    if (nzui_active()) nzui_key(NZ_KEY_B);
+    ui_set_mode(UI_HANDHELD);
+    frames(3);
+    check(i18n_lang() == LANG_EN && !strcmp(tr("Settings"), "Settings") && !strcmp(home_tile_name(11), "Settings") &&
+          !strcmp(tr("no such words"), "no such words"),
+          "Language: English to start with (tr gives the English back)");
+
+    /* ---- Settings > Appearance > Language: RIGHT = العربية ---- */
+    ui_open_app(APP_SETTINGS); frames(3);
+    tap(13);                                          /* A: the rows */
+    tap(3); tap(3);                                   /* DOWN x2: Language */
+    if (!app_settings_in_panel())
+        printf("      (Settings did not take A: mode %d, in front %d, pop-up %d)\n", ui_mode(),
+               apps_focused() ? apps_focused()->id : -1, nzui_active());
+    check(app_settings_in_panel() && !strcmp(app_settings_row_label_text(2), "Language") && strstr(app_settings_row_value(2), "English"),
+          "Settings > Appearance: a Language row (English)");
+    tap(5); frames(3);                                /* RIGHT: Arabic */
+    check(i18n_lang() == LANG_AR && file_contains(NZ_SDCARD "/nzeus/settings.ini", "language=ar") &&
+          !strcmp(tr("Settings"), "الإعدادات"),
+          "Language: RIGHT on the row switches to Arabic, saved as language=ar");
+    lv_obj_t *bar = lv_obj_get_child(sa->host, 0), *title = lv_obj_get_child(bar, 1);
+    check(!strcmp(i18n_label_text(title), "الإعدادات") && shows_joined(title) &&
+          area_of(title).x2 > 560 && area_of(lv_obj_get_child(bar, 0)).x1 > 600,
+          "Language: the title bar at once in Arabic (joined letters), on the right with its icon");
+    check(!strcmp(app_settings_section_text(0), "المظهر") && !strcmp(app_settings_section_text(7), "Wi-Fi") &&
+          !strcmp(app_settings_row_label_text(0), "السمة") && !strcmp(app_settings_row_label_text(2), "اللغة") &&
+          strstr(app_settings_row_value_text(2), "العربية") && strstr(app_settings_row_value_text(0), "الأصلية") &&
+          shows_joined(app_settings_row_part(0, 1)),
+          "Settings in Arabic at once: sections, rows and values (Wi-Fi keeps its name)");
+    {
+        int fit = 1;
+        for (int i = 0; i < 13; i++) {                /* the sections: icon and name on the right, inside the box */
+            lv_obj_t *b = app_settings_section_obj(i);
+            lv_area_t B = area_of(b), I = area_of(lv_obj_get_child(b, 0)), L = area_of(lv_obj_get_child(b, 1));
+            fit &= I.x2 <= B.x2 && I.x1 > L.x2 && L.x1 >= B.x1 && B.x2 - I.x2 <= 12;
+        }
+        check(fit, "Settings in Arabic: every section reads from the right (icon, then the name), nothing cut off");
+    }
+    check(settings_rows_fit(why, sizeof why), "Settings > Appearance in Arabic: names on the right, values on their left, inside the rows");
+    check(first_char(app_settings_row_part(0, 2)) == SYM_LEFT && last_char(app_settings_row_part(0, 2)) == SYM_RIGHT &&
+          first_char(app_settings_row_part(2, 2)) == SYM_LEFT && last_char(app_settings_row_part(2, 2)) == SYM_RIGHT,
+          "Settings in Arabic: a value's arrows stay < on the left and > on the right (LEFT = less, as in English)");
+    save("arabic_settings_appearance");
+    /* every section: rows inside the screen, names and values not touching */
+    tap(14);                                          /* B: the sections */
+    {
+        int fit = 1;
+        char bad[300] = "";
+        static const char *const shots[13] = { NULL, "arabic_settings_sound", NULL, "arabic_settings_time", "arabic_settings_controls",
+                                               "arabic_settings_storage", NULL, "arabic_settings_wifi", "arabic_settings_bluetooth",
+                                               "arabic_settings_usb", "arabic_settings_remote", "arabic_settings_about", "arabic_settings_power" };
+        for (int s = 1; s < 13; s++) {
+            tap(3); frames(3);                        /* DOWN: the next section */
+            if (!settings_rows_fit(why, sizeof why) && fit) {
+                fit = 0;
+                snprintf(bad, sizeof bad, "%s: %s", app_settings_section_text(s), why);
+            }
+            if (s == 3)                               /* Date & time: the Day ("السبت 14") inside its arrows */
+                fit &= first_char(app_settings_row_part(1, 2)) == SYM_LEFT && last_char(app_settings_row_part(1, 2)) == SYM_RIGHT;
+            if (s == 12)                              /* Power: the buttons' arrow on the left, pointing left */
+                fit &= first_char(app_settings_row_part(0, 1)) == SYM_LEFT && strstr(app_settings_row_label_text(0), "NZEUS Deck");
+            if (shots[s]) { ui_toast_hide(); frames(2); save(shots[s]); }
+        }
+        snprintf(why, sizeof why, "Settings in Arabic: every section's rows fit (name right, value left)%s%s", bad[0] ? " - not: " : "", bad);
+        check(fit, why);
+        tap(2); tap(2); frames(3);                    /* UP x2: Remote access, its note */
+        lv_obj_t *note = app_settings_note();
+        check(note && shows_joined(note) && strstr(i18n_label_text(note), "ssh nzeus-deck") &&
+              area_of(note).x2 <= 640 && lv_obj_get_style_text_align(note, 0) == LV_TEXT_ALIGN_RIGHT,
+              "Settings > Remote access in Arabic: the note wraps right to left, the command kept as it is");
+        tap(3); tap(3); frames(2);                    /* DOWN x2: Power */
+    }
+    tap(13); tap(13); frames(3);                      /* A: rows, A: Restart NZEUS Deck */
+    check(nzui_active() && !strcmp(i18n_label_text(nz_popup_title()), "إعادة تشغيل NZEUS Deck؟") && shows_joined(nz_popup_title()),
+          "Settings > Power in Arabic: the question is Arabic (the name NZEUS Deck kept)");
+    save("arabic_confirm");
+    tap(14); frames(2);                               /* B: no */
+    tap(14); tap(14); frames(3);                      /* B: sections, B: Home */
+
+    /* ---- Home ---- */
+    {
+        int names_ok = !strcmp(home_tile_name(0), "الطرفية") && !strcmp(home_tile_name(1), "الملفات") &&
+                       !strcmp(home_tile_name(3), "Python") && !strcmp(home_tile_name(7), "Arduino") &&
+                       !strcmp(home_tile_name(8), "Claude") && !strcmp(home_tile_name(10), "ألعاب كلاسيكية") &&
+                       !strcmp(home_tile_name(11), "الإعدادات");
+        int fit = 1, joined = 1;
+        for (int i = 0; i < 12; i++) {
+            lv_obj_t *t = home_tile_obj(i), *nm = t ? lv_obj_get_child(t, 1) : NULL;
+            lv_area_t T = area_of(t), N = area_of(nm);
+            fit &= nm && N.x1 >= T.x1 + 2 && N.x2 <= T.x2 - 2 && N.y2 <= T.y2;
+            if (i != 3 && i != 7 && i != 8) joined &= shows_joined(nm);
+        }
+        check(names_ok && joined, "Home in Arabic: the tiles' names (Python, Arduino and Claude kept), letters joined");
+        check(fit, "Home in Arabic: every name fits inside its tile");
+        lv_obj_t *h = home_hint_row();
+        lv_area_t H = area_of(h);
+        check(h && lv_obj_get_style_flex_flow(h, 0) == LV_FLEX_FLOW_ROW_REVERSE &&
+              !strcmp(i18n_label_text(lv_obj_get_child(h, 1)), "تنقل") &&
+              area_of(lv_obj_get_child(h, 0)).x1 > area_of(lv_obj_get_child(h, 2)).x2 && H.x1 >= 0 && H.x2 < 640,
+              "Home in Arabic: the hint bar reads from the right (D-pad first), and fits the screen");
+        ui_toast_hide(); frames(3);
+        save("arabic_home");
+    }
+    /* the Tools list (Y) */
+    home_key(NZ_KEY_Y); frames(3);
+    {
+        lv_obj_t *r0 = nz_menu_row_label(0), *row0 = r0 ? lv_obj_get_parent(r0) : NULL;
+        check(nzui_active() && !strcmp(i18n_label_text(nz_popup_title()), "الأدوات") &&
+              !strcmp(i18n_label_text(r0), "مدير المهام") && !strcmp(i18n_label_text(nz_menu_row_label(11)), "المتجر") &&
+              !strcmp(i18n_label_text(nz_menu_row_label(9)), "ماسح Bluetooth") &&
+              area_of(r0).x2 > area_of(row0).x2 - 50 && shows_joined(r0),
+              "Tools list in Arabic: its title and rows, read from the right (picture on the right)");
+        save("arabic_tools_menu");
+        tap(14); frames(2);
+    }
+    /* the power menu */
+    nz_power_menu(); frames(2);
+    check(nzui_active() && !strcmp(i18n_label_text(nz_popup_title()), "الطاقة") &&
+          !strcmp(i18n_label_text(nz_menu_row_label(0)), "إيقاف التشغيل") &&
+          !strcmp(i18n_label_text(nz_menu_row_label(1)), "إعادة التشغيل") &&
+          area_of(nz_menu_row_label(0)).x2 <= area_of(lv_obj_get_parent(nz_menu_row_label(0))).x2,
+          "Power menu in Arabic: Shutdown and Reboot in Arabic, inside their tiles");
+    save("arabic_power_menu");
+    tap(14); frames(2);
+    /* messages */
+    ui_toast("Desktop mode");
+    check(!strcmp(ui_toast_text(), "وضع سطح المكتب"), "Messages in Arabic: a toast is translated (\"Desktop mode\")");
+    ui_toast("Is the PC cable UNPLUGGED? Devices mode puts power on the port: never connect the PC in Devices mode.");
+    frames(2);
+    save("arabic_toast_long");
+    ui_toast_hide();
+
+    /* ---- the App Store ---- */
+    {
+        char cat[600], old_cat[600];
+        snprintf(old_cat, sizeof old_cat, "%s", getenv("NZ_APPSTORE_CATALOG") ? getenv("NZ_APPSTORE_CATALOG") : "");
+        snprintf(cat, sizeof cat, "%s/../appstore_catalog.tsv", pics);
+        setenv("NZ_APPSTORE_CATALOG", cat, 1);
+        mkdir(NZ_DIR "/appstore", 0755);
+        ui_open_app(APP_APPSTORE); frames(5);
+        check(app_appstore_state() == 0 && strstr(app_appstore_title(), "البرامج") && app_appstore_rows() > 0,
+              "App Store in Arabic: the bar says the category and how many programs");
+        save("arabic_appstore_list");
+        tap(5); tap(13); frames(3);                   /* RIGHT: the programs, A: details */
+        check(app_appstore_state() == 1 && strstr(app_appstore_text(), "الحجم") && strstr(app_appstore_text(), "الإصدار"),
+              "App Store in Arabic: a program's page (its Debian summary stays English)");
+        save("arabic_appstore_details");
+        tap(14); frames(2); tap(14); frames(3);       /* B: the list, B: close */
+        if (old_cat[0]) setenv("NZ_APPSTORE_CATALOG", old_cat, 1);
+    }
+
+    /* ---- a new theme while Arabic: the words drawn again with its fonts ---- */
+    int theme_was = theme_index();
+    theme_set(TH_GREEN_CRT); frames(3);
+    {
+        lv_obj_t *nm = lv_obj_get_child(home_tile_obj(0), 1);
+        const lv_font_t *f = nm ? lv_obj_get_style_text_font(nm, 0) : NULL;
+        check(f && f->dsc == theme()->font_body->dsc && f->fallback && shows_joined(nm),
+              "Arabic + a new theme (Green CRT): the names are drawn again in the new theme's font");
+        ui_toast_hide(); frames(3);
+        save("arabic_home_green_crt");
+    }
+    theme_set(theme_was); frames(3);                  /* (the theme it had) */
+
+    /* ---- back to English the same way ---- */
+    ui_open_app(APP_SETTINGS); frames(3);
+    tap(13); tap(3); tap(3);                          /* A: rows, DOWN x2: Language */
+    tap(5); frames(3);                                /* RIGHT: English */
+    bar = lv_obj_get_child(sa->host, 0); title = lv_obj_get_child(bar, 1);
+    check(i18n_lang() == LANG_EN && file_contains(NZ_SDCARD "/nzeus/settings.ini", "language=en") &&
+          !strcmp(app_settings_section_text(0), "Appearance") && !strcmp(app_settings_row_label_text(2), "Language") &&
+          strstr(app_settings_row_value(2), "English") && !strcmp(lv_label_get_text(title), "Settings") &&
+          area_of(title).x1 < 60 && arabic_count(lv_label_get_text(app_settings_row_part(0, 1)), 1) == 0,
+          "Language: back to English the same way (Settings, its title bar on the left again)");
+    save("arabic_back_to_english_settings");
+    tap(14); tap(14); frames(3);                      /* B, B: Home */
+    {
+        lv_obj_t *nm = lv_obj_get_child(home_tile_obj(0), 1), *h = home_hint_row();
+        check(!strcmp(home_tile_name(0), "Terminal") && !strcmp(lv_label_get_text(nm), "Terminal") &&
+              lv_obj_get_style_text_font(nm, 0) == theme()->font_body &&
+              lv_obj_get_style_flex_flow(h, 0) == LV_FLEX_FLOW_ROW && !strcmp(lv_label_get_text(lv_obj_get_child(h, 1)), "Move"),
+              "Language: Home is English again (its own font, hints from the left)");
+        ui_toast_hide(); frames(3);
+        save("arabic_back_to_english_home");
+    }
+}
+
 int main(int argc, char **argv)
 {
     /* glibc keeps a few freed blocks in a per-thread cache that still counts
@@ -1349,6 +1745,13 @@ int main(int argc, char **argv)
             retro_deinit();
             return failures ? 1 : 0;
         }
+    }
+    if (getenv("NZ_ARABIC_ONLY")) {                   /* (only the Arabic menus' tests: quick to run) */
+        test_arabic(pics);
+        printf("%s\n", failures ? "ARABIC TESTS FAILED" : "ARABIC TESTS PASSED");
+        void retro_deinit(void);
+        retro_deinit();
+        return failures ? 1 : 0;
     }
     if (getenv("NZ_PDF_READER_ONLY")) {
         pdf_reader_test();
@@ -6924,6 +7327,11 @@ int main(int argc, char **argv)
     if (system("echo 0x1002 > /tmp/fake_sys/sys/class/net/wlan0/flags") != 0) {}
     check(wifi_scan_start() == -1, "Wi-Fi: a scan is refused while wlan0 is switched off");
     if (system("echo 0x1003 > /tmp/fake_sys/sys/class/net/wlan0/flags") != 0) {}
+
+    /* the menus in Arabic (Settings > Appearance > Language), and back to English.
+     * (Here, while the core still reads the buttons: the Restart NZEUS Deck test
+     *  further down makes it quit, and then taps no longer reach the screens.) */
+    test_arabic(pics);
 
     /* ---- the built-in Settings app ---- */
     tap(3); tap(3); tap(5); tap(5);                  /* Files -> DOWN, DOWN, RIGHT, RIGHT: Settings */
