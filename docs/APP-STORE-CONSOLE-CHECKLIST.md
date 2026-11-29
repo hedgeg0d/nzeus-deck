@@ -48,7 +48,14 @@ Use a card you don't mind wiping for steps 8 and 9.
     bar to move, and hold the power button until the console switches off. Switch
     it on again and open the App Store. It must offer **Repair**. Run it. Then
     install the same program again: it must work.
-11. **Collect the logs.** Run `collect-logs.bat` on the PC and keep the folder with
+11. **Run install.bat again.** With a few programs installed (and Retro Games,
+    if you have it), put the card in the PC and run `install.bat` again. Start
+    the console, connect Wi-Fi and open the App Store. It must ask **Install your
+    N programs again?** and name the Debian programs (not Retro Games: it is kept).
+    Press **B**: the list. Close and open the store: it asks again. Press **A**:
+    they install one after the other and their Home tiles come back. Your games,
+    saves and settings must still be there.
+12. **Collect the logs.** Run `collect-logs.bat` on the PC and keep the folder with
     your notes.
 
 When all steps pass, tell the programs you tried: add them to

@@ -1,5 +1,5 @@
 #!/bin/sh
-# nzeus-apps.sh status | plan NAME | install NAME | plan-remove NAME | remove NAME | repair
+# nzeus-apps.sh status | plan NAME | install NAME | plan-remove NAME | remove NAME | repair | forget-lost
 # The App Store's helper. It runs as root, because the Deck does. The App Store
 # (apps/nzeus-gui/appstore.c) never builds an apt command line itself: it calls
 # this script with ONE program name, and reads the lines it prints:
@@ -8,7 +8,10 @@
 #                 too when an NZEUS app has a newer pinned version),
 #                 OLD name (one the store installed that this list no longer has:
 #                 it can still be removed), BROKEN (an install was interrupted). When no job is running it
-#                 also forgets programs that were removed some other way (Terminal)
+#                 also forgets programs that were removed some other way (Terminal).
+#                 LOST name: one a NEW SYSTEM took away (install.bat writes a fresh
+#                 system image; see "a new system" below), for the store to offer
+#                 again. Only names the lists still have, and not installed now.
 #   plan NAME     DOWNLOAD kb, SPACE kb, EXTRA n   (no program is installed, but it is
 #                 not free of side effects: it takes the lock, may set the clock, may
 #                 download Debian's list of programs, and may print STEP lists)
@@ -17,6 +20,7 @@
 #   plan-remove NAME  EXTRA n, ALSO name ... (what else a removal takes with it)
 #   remove NAME   DONE (its Home tile goes too)
 #   repair        DONE
+#   forget-lost   DONE (the owner said "don't ask again": no more LOST lines)
 #   any problem   one line "error <plain reason>", and exit status 1
 #
 # Safety rules (see docs/specs/2026-11-28-app-store-design.md, 6.4):
@@ -62,6 +66,15 @@ DPKG_UPDATES=${NZ_APPS_DPKG_UPDATES:-/var/lib/dpkg/updates}  # dpkg's journal (f
 ARCHIVES=${NZ_APPS_ARCHIVES:-/var/cache/apt/archives}         # the downloaded .deb files
 PLANNED=$APPDIR/planned.txt                       # "NAME DL SP EX" from the last plan
 GONE=$APPDIR/gone.txt                             # (status: programs removed some other way)
+# A new system: install.bat writes a fresh system image (nzroot.img) but keeps
+# the data image (nzdata.img = /data, where these files are). The programs apt
+# put into the old image are gone then, while installed.txt still names them.
+# The image's own name tag tells a new system from a removal in the Terminal.
+SYSTEM_ID=${NZ_APPS_SYSTEM_ID:-/etc/nzeus-rootfs-release}  # (its NZEUS_ROOTFS_BUILT= line is new in every image)
+SEEN_ID=$APPDIR/system-id.txt                     # the system the store saw last
+REINSTALL=$APPDIR/reinstall.txt                   # programs a new system took away (offered again)
+LOST=$APPDIR/lost.txt                             # (status: the ones found this time)
+newsys=0                                          # (status: 1 = a new system since the last look)
 NZAPPS_LIST=${NZ_APPS_NZAPPS:-/usr/local/lib/nzeus/appstore/nzeus-apps.tsv}   # NZEUS apps (section 13)
 # Where NZEUS apps and games live (docs/GAMES-APPS.md; the Deck's copy of these
 # is at the top of apps/nzeus-gui/nzapps.c: change both together)
@@ -494,8 +507,10 @@ dpkg_broken() {
     ls -A "$DPKG_UPDATES" 2>/dev/null | grep -q '^[0-9][0-9]*$'
 }
 
-# record NAME in installed.txt once (temp file + rename: never half-written)
+# record NAME in installed.txt once (temp file + rename: never half-written).
+# It is installed again, so it comes off the list a new system took away.
 record_installed() {
+    lost_forget "$1"
     grep -Fxq -- "$1" "$INSTALLED" 2>/dev/null && return 0
     { cat "$INSTALLED" 2>/dev/null; echo "$1"; } > "$INSTALLED.tmp" && mv -f "$INSTALLED.tmp" "$INSTALLED"
 }
@@ -506,6 +521,60 @@ forget_installed() {
     grep -Fxv -f "$1" "$INSTALLED" > "$INSTALLED.tmp"
     # (grep: 0 = some left, 1 = none left, 2 = it failed: then keep the old file)
     if test $? -le 1; then mv -f "$INSTALLED.tmp" "$INSTALLED"; else rm -f "$INSTALLED.tmp"; fi
+}
+
+# ---------------------------------------------------------------- a new system
+
+# the system image's name tag: its NZEUS_ROOTFS_BUILT= line ("" = can't tell)
+system_id() {
+    grep -m 1 '^NZEUS_ROOTFS_BUILT=' "$SYSTEM_ID" 2>/dev/null
+}
+
+# Is this another system image than the one the store saw last? A store that
+# never noted one (made by an older version of this helper) counts as new too:
+# then missing programs are offered again rather than forgotten (the owner can
+# still say no). A system without a name tag is never new.
+is_new_system() {
+    now=$(system_id)
+    test -n "$now" || return 1
+    test "$(cat "$SEEN_ID" 2>/dev/null)" != "$now"
+}
+
+# note this system as the one the store has seen (temp file + rename)
+remember_system() {
+    now=$(system_id)
+    test -n "$now" || return 0
+    echo "$now" > "$SEEN_ID.tmp" && mv -f "$SEEN_ID.tmp" "$SEEN_ID"
+}
+
+# add the names in file $1 to reinstall.txt, each once, in order (temp file +
+# rename; a reinstall.txt that can't be read is left alone)
+lost_add() {
+    if ( if test -e "$REINSTALL"; then cat "$REINSTALL" || exit 1; fi; cat "$1" ) > "$REINSTALL.all" &&
+       awk 'NF && !seen[$0]++' "$REINSTALL.all" > "$REINSTALL.tmp"; then
+        mv -f "$REINSTALL.tmp" "$REINSTALL"
+    else
+        rm -f "$REINSTALL.tmp"
+    fi
+    rm -f "$REINSTALL.all"
+}
+
+# status: NAME is not on the system any more. After a new system it is kept
+# for the offer (LOST); otherwise it was removed some other way (GONE: forgotten)
+went_away() {
+    if test "$newsys" = 1; then echo "$1" >> "$LOST"; else echo "$1" >> "$GONE"; fi
+}
+
+# take NAME off reinstall.txt (it is installed again)
+lost_forget() {
+    grep -Fxq -- "$1" "$REINSTALL" 2>/dev/null || return 0
+    grep -Fxv -- "$1" "$REINSTALL" > "$REINSTALL.tmp"
+    # (grep: 0 = some left, 1 = none left, 2 = it failed: then keep the old file)
+    case $? in
+        0) mv -f "$REINSTALL.tmp" "$REINSTALL" ;;
+        1) rm -f "$REINSTALL.tmp" "$REINSTALL" ;;
+        *) rm -f "$REINSTALL.tmp" ;;
+    esac
 }
 
 # is NAME a program (kind "prog" in the catalog), not a Python library?
@@ -774,11 +843,14 @@ status)
         # now), and only when dpkg answers properly: a dpkg-query that fails (or a
         # damaged dpkg list after a power cut) must never make programs look removed
         tidy=0
+        newsys=0                                  # 1 = a new system image since the last look
         if take_lock; then
             if is_installed dpkg; then
                 tidy=1
                 : > "$GONE"
+                : > "$LOST"
                 rm -f "$GONE.unsure"
+                is_new_system && newsys=1
             else
                 drop_lock
                 trap - 0 INT TERM
@@ -796,7 +868,7 @@ status)
                         say "NEWER $n"            # the owner pinned another version: offer the update
                     fi
                 elif test "$tidy" = 1; then
-                    echo "$n" >> "$GONE"          # its folder was deleted some other way
+                    went_away "$n"                # its folder is gone
                 fi
                 continue
             fi
@@ -805,22 +877,42 @@ status)
                 if in_catalog "$n"; then say "INSTALLED $n"; else say "OLD $n"; fi
             elif test "$tidy" = 1; then
                 case "$QRC:$ST" in
-                    # removed some other way (e.g. apt in the Terminal): forget it
-                    1:|0:*" not-installed"|0:*" config-files") echo "$n" >> "$GONE" ;;
+                    # not on the system: removed some other way (e.g. apt in the
+                    # Terminal), or a new system took it away
+                    1:|0:*" not-installed"|0:*" config-files") went_away "$n" ;;
                     0:*) ;;                       # half-installed: kept (Repair finishes it)
                     *) : > "$GONE.unsure" ;;      # no answer from dpkg: tidy nothing this time
                 esac
             fi
         done
         if test "$tidy" = 1; then
-            if test -s "$GONE" && ! test -e "$GONE.unsure"; then
-                forget_installed "$GONE"
-                home_forget "$GONE"
+            if ! test -e "$GONE.unsure"; then
+                # what a new system took away is kept for the offer FIRST (a power
+                # cut in between then only means the same names are found again)
+                if test -s "$LOST"; then
+                    lost_add "$LOST"
+                    cat "$LOST" >> "$GONE"        # (and it is not installed any more)
+                fi
+                if test -s "$GONE"; then
+                    forget_installed "$GONE"
+                    home_forget "$GONE"
+                fi
+                remember_system                   # (only once all of that is done)
             fi
-            rm -f "$GONE" "$GONE.unsure"
+            rm -f "$GONE" "$GONE.unsure" "$LOST"
             drop_lock
             trap - 0 INT TERM
         fi
+    fi
+    # what a new system took away, for the store's "Install your programs again?"
+    # (skipped: one installed again already, and one the lists no longer have)
+    if test -s "$REINSTALL"; then
+        while read -r n; do
+            valid_name "$n" || continue
+            grep -Fxq -- "$n" "$INSTALLED" 2>/dev/null && continue
+            in_catalog "$n" || is_nzapp "$n" || continue
+            say "LOST $n"
+        done < "$REINSTALL"
     fi
     if dpkg_broken; then say "BROKEN"; fi
     ;;
@@ -922,6 +1014,13 @@ repair)
     rm -f "$APPDIR/removing.txt"
     say "DONE"
     ;;
+forget-lost)
+    # "Don't ask again": the programs a new system took away are not offered any
+    # more (each one can still be installed from the store as usual)
+    take_lock || fail "Another install or update is running. Please wait until it is done."
+    rm -f "$REINSTALL" || fail "Cannot write to the nzeus folder."
+    say "DONE"
+    ;;
 *)
-    echo "usage: nzeus-apps.sh status|plan NAME|install NAME|plan-remove NAME|remove NAME|repair"; exit 2 ;;
+    echo "usage: nzeus-apps.sh status|plan NAME|install NAME|plan-remove NAME|remove NAME|repair|forget-lost"; exit 2 ;;
 esac

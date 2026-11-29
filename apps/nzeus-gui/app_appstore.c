@@ -12,7 +12,10 @@
  * The list of programs comes from appstore.c (catalog.tsv). The real work is
  * done by NZ_DIR/bin/nzeus-apps.sh (core/deck-modern), which prints lines:
  *   status        INSTALLED name ..., and BROKEN if an install was cut off
- *                 (it also forgets programs removed some other way)
+ *                 (it also forgets programs removed some other way);
+ *                 LOST name ...: programs a new system took away (install.bat
+ *                 run again): the store offers "Install your N programs again?"
+ *   forget-lost   DONE (the owner said "Don't ask again")
  *   plan NAME     STEP lists (maybe), DOWNLOAD kb, SPACE kb, EXTRA n
  *   plan-remove NAME  EXTRA n, ALSO name ... (what else a removal takes)
  *   install NAME  STEP lists|download|install, PROGRESS percent (per step), DONE
@@ -54,6 +57,7 @@
 #define JOB_INFO    STORE_DIR "/job.txt"     /* which job: "install NAME", "remove NAME" or "repair" */
 #define STATUS_LOG  "/tmp/nzeus-apps-status.log"
 #define PLAN_LOG    "/tmp/nzeus-apps-plan.log"
+#define FORGET_LOG  "/tmp/nzeus-apps-forget.log"
 #define LOCK_DIR    "/run/nzeus-apps.lock"   /* the helper's lock (NZ_APPS_LOCK changes it, for tests) */
 #define PAGE        100                      /* program rows on screen at a time */
 #define LOW_BATTERY 30                       /* below this (and not charging): ask first */
@@ -61,14 +65,18 @@
 #define LEFT_W      240                      /* the categories' width (with their pictures) */
 
 enum { ST_LIST, ST_DETAILS, ST_CHECKING, ST_INSTALLING, ST_REMOVING, ST_DONE,
-       ST_ERROR, ST_BROKEN, ST_REPAIRING, ST_NO_CATALOG };
+       ST_ERROR, ST_BROKEN, ST_REPAIRING, ST_NO_CATALOG,
+       ST_REINSTALL };                       /* "Install your N programs again?" (after install.bat) */
 enum { JOB_NONE, JOB_INSTALL, JOB_REMOVE, JOB_REPAIR };
 enum { STEP_NONE, STEP_LISTS, STEP_DOWNLOAD, STEP_INSTALL };
 
 /* install / remove / repair: keeps running when the app is closed */
 static BgJob job;
+/* "Don't ask again" (nzeus-apps.sh forget-lost): quick, and left to finish when the store closes */
+static BgJob forget_job;
 
 #define PARTS_MAX 16
+#define QUEUE_MAX 64                         /* programs one "Install all" / "Install again" job takes */
 
 static struct {
     int state;
@@ -94,11 +102,19 @@ static struct {
     int parts_for;                       /* the program the parts rows were made for (-1 = none yet) */
     int all_row;                         /* the "Install all" row (-1 = none), part_row0: the first part's row */
     int part_row0;
-    int queue[PARTS_MAX], queue_total, queue_done;   /* "Install all": the parts, how many, how many done */
+    int queue[QUEUE_MAX], queue_total, queue_done;   /* "Install all": the parts, how many, how many done */
+    /* after install.bat: the programs a new system took away (status LOST) */
+    int lost[QUEUE_MAX], nlost;          /* catalog numbers, in the helper's order */
+    int lost_offered;                    /* 1 = asked once since the store opened */
+    int reinstall;                       /* 1 = the queue is "Install again" (it goes on past a failure) */
+    int failed;                          /* ... how many of it could not be installed */
+    char failed_names[200], failed_why[200];   /* ... which, and the first one's reason */
 } S;
 
 static void show(void);
 static int all_row_chosen(void);
+static void reinstall_next(int done);
+static void to_list(void);
 
 /* ---------------------------------------------------------------- small helpers */
 
@@ -276,6 +292,7 @@ static void finish_job(void)
 {
     int done = read_job_log();
     read_job_info();
+    if (S.reinstall && S.kind == JOB_INSTALL && S.queue_total > 0) { reinstall_next(done); return; }
     if (S.kind == JOB_NONE) S.state = ST_LIST;       /* not the store's own job: just look again */
     else if (!done || S.error[0]) {
         if (!S.error[0]) set_error("It stopped without an answer. Details are in nzeus/appstore/last.log.");
@@ -458,6 +475,7 @@ static void set_hint(void)
     static const char *const h_old[] = { "Y", "Remove", "B", "Back" };
     static const char *const h_update[] = { "A", "Update", "Y", "Remove", "B", "Back" };
     static const char *const h_all[] = { "A", "Install all", "B", "Back" };
+    static const char *const h_again[] = { "A", "Install again", "Y", "Don't ask again", "B", "Not now" };
     const char *const *h = h_back;
     int n = 1;
     const AsEntry *e = as_get(S.prog);
@@ -476,9 +494,10 @@ static void set_hint(void)
     case ST_CHECKING: h = h_check; n = 1; break;
     case ST_INSTALLING: case ST_REMOVING: case ST_REPAIRING: n = 0; break;   /* (no button does anything) */
     case ST_DONE:
-        if (S.kind == JOB_INSTALL && e) { h = e->is_lib ? h_python : h_open; n = 2; }
+        if (S.kind == JOB_INSTALL && e && !S.reinstall) { h = e->is_lib ? h_python : h_open; n = 2; }
         break;
     case ST_BROKEN: h = h_repair; n = 2; break;
+    case ST_REINSTALL: h = h_again; n = 3; break;
     default: break;
     }
     if (S.hint) lv_obj_del(S.hint);
@@ -558,6 +577,131 @@ static void show_parts(const AsEntry *pg)
     S.parts_for = as_find(pg->name);
     S.prog = sel >= S.part_row0 ? parts[sel - S.part_row0] : as_find(pg->name);
     lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
+/* ---------------------------------------------------------------- install again (after install.bat) */
+/* install.bat writes a fresh system image, and the programs apt put into the old
+ * one go with it. The helper notices (a new system) and lists them in its status
+ * (LOST name); the store then asks once each time it opens:
+ * A = Install again (all of them, one after the other), Y = Don't ask again,
+ * B = Not now. */
+
+/* the LOST lines into S.lost: only programs this list still has, not
+ * installed now, each once */
+static void read_lost(const char *text)
+{
+    S.nlost = 0;
+    for (const char *p = text; p && *p;) {
+        size_t len = strcspn(p, "\r\n");
+        if (len > 5 && len < 100 && !strncmp(p, "LOST ", 5)) {
+            char name[100];
+            memcpy(name, p + 5, len - 5);
+            name[len - 5] = '\0';
+            int i = as_find(name), twice = 0;
+            for (int k = 0; k < S.nlost; k++) if (S.lost[k] == i) twice = 1;
+            const AsEntry *e = as_get(i);
+            if (e && !e->old && !e->installed && safe_name(name) && !twice && S.nlost < QUEUE_MAX)
+                S.lost[S.nlost++] = i;
+        }
+        p += len;
+        while (*p == '\r' || *p == '\n') p++;
+    }
+}
+
+/* their names for people: "bastet, htop, Retro Games" (", ..." when too long) */
+static void lost_names(char *out, size_t n)
+{
+    size_t k = 0;
+    out[0] = '\0';
+    for (int i = 0; i < S.nlost; i++) {
+        char label[64];
+        const AsEntry *e = as_get(S.lost[i]);
+        if (e->nzapp) app_label(e, label, sizeof label);    /* (an NZEUS app: its short name) */
+        else snprintf(label, sizeof label, "%s", e->name);
+        if (k + strlen(label) + 2 + 6 >= n) { snprintf(out + k, n - k, ", ..."); return; }
+        k += (size_t)snprintf(out + k, n - k, "%s%s", i ? ", " : "", label);
+    }
+}
+
+/* their download size, all together */
+static long lost_kb(void)
+{
+    long kb = 0;
+    for (int i = 0; i < S.nlost; i++) kb += as_get(S.lost[i])->size_kb;
+    return kb;
+}
+
+/* install them one after the other (like "Install all", but it goes on past
+ * one that fails: a program Debian no longer has must not stop the others) */
+static void reinstall_start(void)
+{
+    if (!S.nlost) return;
+    memcpy(S.queue, S.lost, (size_t)S.nlost * sizeof S.queue[0]);
+    S.queue_total = S.nlost;
+    S.queue_done = 0;
+    S.reinstall = 1;
+    S.failed = 0;
+    S.failed_names[0] = S.failed_why[0] = '\0';
+    S.detail = -1;
+    start_job(JOB_INSTALL, as_get(S.queue[0])->name);
+}
+
+static void reinstall_battery_answer(int yes, void *ctx)
+{
+    (void)ctx;
+    if (yes && S.timer && S.state == ST_REINSTALL) reinstall_start();
+}
+
+/* A on the question (the battery first, as for one program) */
+static void ask_reinstall(void)
+{
+    int pct = hw_battery_percent();
+    if (pct >= 0 && pct < LOW_BATTERY && !hw_battery_charging())
+        nz_confirm("Battery is low. Plug in the charger before installing.\nInstall anyway?", reinstall_battery_answer, NULL);
+    else reinstall_start();
+}
+
+/* Y on the question: the helper empties its list (each program can still be
+ * installed from the store as usual) */
+static void forget_lost(void)
+{
+    bgjob_poll(&forget_job);                         /* (an earlier one has ended by now) */
+    if (bgjob_start(&forget_job, "sh " APPS_SH " forget-lost", FORGET_LOG) != 0) {
+        ui_toast("Could not start the App Store helper");
+        return;
+    }
+    S.nlost = 0;
+    ui_toast("The App Store won't ask again");
+    to_list();
+}
+
+/* one program of "Install again" has ended (done: it said DONE). A failure is
+ * noted and the next one goes on; after the last one, what came of it */
+static void reinstall_next(int done)
+{
+    const AsEntry *e = as_get(S.queue[S.queue_done]);
+    if (!done || S.error[0]) {
+        size_t k = strlen(S.failed_names);
+        if (k + strlen(S.name) + 3 < sizeof S.failed_names)
+            snprintf(S.failed_names + k, sizeof S.failed_names - k, "%s%s", k ? ", " : "", S.name);
+        if (!S.failed_why[0])                        /* (the first reason: often the same for all) */
+            snprintf(S.failed_why, sizeof S.failed_why, "%s",
+                     S.error[0] ? S.error : "It stopped without an answer. Details are in nzeus/appstore/last.log.");
+        S.failed++;
+    } else {
+        as_home_load();                              /* (its tile, as after any install) */
+        if (e && !e->nzapp) as_home_add(S.name);
+        home_refresh();
+    }
+    remove(JOB_INFO);
+    if (S.queue_done + 1 < S.queue_total) {
+        S.queue_done++;
+        start_job(JOB_INSTALL, as_get(S.queue[S.queue_done])->name);
+        return;
+    }
+    S.state = ST_DONE;
+    S.prog = -1;
+    start_status();                                  /* what is installed now (and what is still missing) */
 }
 
 /* the details page's text */
@@ -673,8 +817,32 @@ static void show(void)
         lv_label_set_text(S.title, "Repairing...");
         lv_label_set_text(S.body, "Finishing the interrupted install. Please wait until it is done.");
         break;
+    case ST_REINSTALL: {                             /* (after install.bat: see "install again") */
+        char names[300], size[24];
+        lost_names(names, sizeof names);
+        size_text(lost_kb(), size, sizeof size);
+        lv_label_set_text_fmt(S.title, "Install your %d program%s again?", S.nlost, S.nlost == 1 ? "" : "s");
+        snprintf(s, sizeof s, "NZEUS Deck was installed again (install.bat), which takes away the programs "
+                              "added from the App Store: %s.\n\n"
+                              "The App Store can put them back, one after the other: about %s to download. "
+                              "It needs Wi-Fi. Keep the charger in.\n\n"
+                              "Your games, saves and settings were kept.", names, size);
+        nz_button_text(S.body, s);
+        break;
+    }
     case ST_DONE:
-        if (S.kind == JOB_REMOVE) {
+        if (S.reinstall) {                           /* "Install again": how many came back */
+            int ok = S.queue_total - S.failed;
+            if (!S.failed) {
+                lv_label_set_text_fmt(S.title, "Installed again: %d program%s", ok, ok == 1 ? "" : "s");
+                lv_label_set_text(S.body, "They are back, and so are their Home screen tiles.");
+            } else {
+                lv_label_set_text_fmt(S.title, "Installed again: %d of %d programs", ok, S.queue_total);
+                snprintf(s, sizeof s, "Could not install: %s\n\n%s\n\nThe App Store offers %s again the next time it opens.",
+                         S.failed_names, S.failed_why, S.failed == 1 ? "it" : "them");
+                nz_button_text(S.body, s);
+            }
+        } else if (S.kind == JOB_REMOVE) {
             lv_label_set_text_fmt(S.title, "Removed: %s", S.name);
             lv_label_set_text(S.body, "Its Home screen tile is gone too.");
         } else if (S.queue_total > 1 && as_get(S.detail)) {
@@ -738,6 +906,7 @@ static void to_list(void)
 {
     int parts[PARTS_MAX];
     S.queue_total = S.queue_done = 0;
+    S.reinstall = 0;
     if (S.broken && !job_running()) S.state = ST_BROKEN;   /* repair first */
     else if (S.detail >= 0 && parts_of(as_get(S.detail), parts)) S.state = ST_DETAILS;
     else { S.state = ST_LIST; S.detail = -1; }
@@ -751,9 +920,11 @@ static void status_done(void)
     char *text = read_text(STATUS_LOG);
     S.status_seen = 1;
     if (!text) return;
+    S.nlost = 0;
     if (S.status_job.exit_code == 0) {               /* (a failed status says nothing about what's installed) */
         as_set_installed_from_status(text);
         S.broken = has_line(text, "BROKEN");
+        read_lost(text);                             /* (what a new system took away) */
     }
     free(text);
     /* status may have forgotten programs removed some other way (Terminal):
@@ -765,6 +936,13 @@ static void status_done(void)
         /* status takes no lock: while a job runs, wait for it instead of repairing */
         if (job_running()) follow_job();
         else S.state = ST_BROKEN;
+    }
+    /* after install.bat: "Install your N programs again?", once each time the
+     * store opens (never over a repair, a job, or a question already open) */
+    if (!S.broken && S.nlost && !S.lost_offered && (S.state == ST_LIST || S.state == ST_DETAILS) &&
+        !job_running() && !nzui_active()) {
+        S.lost_offered = 1;
+        S.state = ST_REINSTALL;
     }
     show();
 }
@@ -977,6 +1155,7 @@ static int plan_says_lists(void)
 static void tick(lv_timer_t *t)
 {
     (void)t;
+    if (bgjob_running(&forget_job)) bgjob_poll(&forget_job);    /* ("Don't ask again": nothing to show) */
     if (bgjob_running(&S.status_job) && bgjob_poll(&S.status_job) == 0) status_done();
     if (S.state == ST_CHECKING) {
         if (bgjob_poll(&S.plan_job) == 0) plan_done();
@@ -1179,7 +1358,16 @@ static int key(NzApp *a, int k)
                      S.state == ST_REPAIRING ? "Repairing - please wait until it is done" :
                                                "Installing - please wait until it is done");
         return 1;
+    case ST_REINSTALL:
+        if (k == NZ_KEY_A) ask_reinstall();          /* Install again */
+        else if (k == NZ_KEY_Y) forget_lost();       /* Don't ask again */
+        else if (k == NZ_KEY_B) to_list();           /* Not now (asked again the next time the store opens) */
+        return 1;
     case ST_DONE:
+        if (S.reinstall) {                           /* (after "Install again": just back to the list) */
+            if (k == NZ_KEY_A || k == NZ_KEY_B) to_list();
+            return 1;
+        }
         if (k == NZ_KEY_A && S.kind == JOB_INSTALL && e) {
             /* a part of an app (an emulator): A opens the app it belongs to */
             const AsEntry *parent = as_get(S.detail);

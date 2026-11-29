@@ -13,7 +13,9 @@ Bug report logs:    double-click collect-logs.bat
 Mac / Linux:        see more\INSTALL.md
 
 Your games stay on the card, unless it is too full: then install.bat asks
-whether to delete the games to make room. The console's flash chip is never written, so
+whether to delete the games to make room. Running install.bat again removes the
+programs you added from the App Store; the next time you open the App Store, it
+offers to install them again. The console's flash chip is never written, so
 uninstall.bat always brings the console's own system back.
 
 This is a research project from NZEUS LAB, not a product: use it at your own

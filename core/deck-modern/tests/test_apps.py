@@ -179,6 +179,7 @@ class Apps(unittest.TestCase):
             NZ_APPS_ZRAM=str(root / "no-zram-service"),
             NZ_APPS_DPKG_UPDATES=str(root / "dpkg-updates"),
             NZ_APPS_ARCHIVES=str(root / "archives"),
+            NZ_APPS_SYSTEM_ID=str(root / "nzeus-rootfs-release"),   # (none yet: see new_system)
             REAL_GREP=shutil.which("grep"),
         )
         (root / "swaps").write_text("/dev/zram0 partition 1\n")
@@ -923,6 +924,171 @@ class Apps(unittest.TestCase):
         self.run_apps("status")
         self.assertEqual(self.installed(), ["ninvaders", "nethack-console"])
 
+    # ---- a new system (install.bat run again): the programs are offered again
+    def new_system(self, built):
+        """The system image's name tag (/etc/nzeus-rootfs-release), as apply-overlay.sh writes it."""
+        (self.root / "nzeus-rootfs-release").write_text(
+            f"NZEUS_ROOTFS=1\nNZEUS_ROOTFS_LAYOUT=1\nNZEUS_ROOTFS_FLAVOUR=debian\nNZEUS_ROOTFS_BUILT={built}\n",
+            newline="\n")
+
+    def reinstall_list(self):
+        path = self.appdir / "reinstall.txt"
+        return path.read_text().split() if path.exists() else []
+
+    def lost(self, stdout):
+        return [line[5:] for line in stdout.split("\n") if line.startswith("LOST ")]
+
+    def test_a_new_system_keeps_missing_programs_for_the_offer(self):
+        # the store has seen system A; ninvaders and nethack-console were installed
+        self.new_system("2026-11-29T10:00:00Z")
+        self.set_installed("ninvaders", "nethack-console", "python3-serial")
+        (self.appdir / "home.txt").write_text("ninvaders\nnethack-console\n", newline="\n")
+        self.say_fake("installed-pkgs.txt", "ninvaders\nnethack-console\npython3-serial\n")
+        self.assertEqual(self.lost(self.run_apps("status").stdout), [])
+        self.assertEqual((self.appdir / "system-id.txt").read_text(), "NZEUS_ROOTFS_BUILT=2026-11-29T10:00:00Z\n")
+        # install.bat again: system B, and apt's programs are gone with the old image
+        self.new_system("2026-12-01T08:00:00Z")
+        self.say_fake("installed-pkgs.txt", "")
+        result = self.run_apps("status")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.stdout.split("\n"),
+                         ["LOST ninvaders", "LOST nethack-console", "LOST python3-serial", ""])
+        self.assertEqual(self.installed(), [], "they are not installed any more")
+        self.assertEqual(self.home(), "", "their Home tiles go until they are back")
+        self.assertEqual(self.reinstall_list(), ["ninvaders", "nethack-console", "python3-serial"])
+        self.assertEqual((self.appdir / "system-id.txt").read_text(), "NZEUS_ROOTFS_BUILT=2026-12-01T08:00:00Z\n")
+        self.assertFalse((self.appdir / "lost.txt").exists())
+        self.assertFalse((self.root / "apps.lock").exists())
+        # asked again each time (until installed or "don't ask again")
+        self.assertEqual(self.lost(self.run_apps("status").stdout), ["ninvaders", "nethack-console", "python3-serial"])
+        # one installed again: off the list (its tile comes back with it)
+        result = self.run_apps("install", "ninvaders")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.say_fake("installed-pkgs.txt", "ninvaders\n")
+        self.assertEqual(self.reinstall_list(), ["nethack-console", "python3-serial"])
+        self.assertEqual(self.home(), "ninvaders\n")
+        result = self.run_apps("status")
+        self.assertEqual(result.stdout.split("\n"),
+                         ["INSTALLED ninvaders", "LOST nethack-console", "LOST python3-serial", ""])
+        # the same system later: a program removed in the Terminal is forgotten as before
+        self.say_fake("installed-pkgs.txt", "")
+        self.assertEqual(self.lost(self.run_apps("status").stdout), ["nethack-console", "python3-serial"])
+        self.assertEqual(self.installed(), [])
+        self.assertEqual(self.reinstall_list(), ["nethack-console", "python3-serial"])
+
+    def test_the_last_one_installed_again_empties_the_list(self):
+        self.new_system("B")
+        (self.appdir / "reinstall.txt").write_text("ninvaders\n", newline="\n")
+        self.assertEqual(self.run_apps("install", "ninvaders").returncode, 0)
+        self.assertFalse((self.appdir / "reinstall.txt").exists())
+        self.say_fake("installed-pkgs.txt", "ninvaders\n")    # (apt put it on the system)
+        self.assertEqual(self.run_apps("status").stdout, "INSTALLED ninvaders\n")
+
+    def test_a_removal_in_the_terminal_is_not_a_new_system(self):
+        self.new_system("A")
+        (self.appdir / "system-id.txt").write_text("NZEUS_ROOTFS_BUILT=A\n", newline="\n")
+        self.set_installed("ninvaders", "nethack-console")
+        self.say_fake("installed-pkgs.txt", "ninvaders\n")
+        result = self.run_apps("status")
+        self.assertEqual(result.stdout.split("\n"), ["INSTALLED ninvaders", ""])
+        self.assertEqual(self.installed(), ["ninvaders"])
+        self.assertEqual(self.reinstall_list(), [])
+
+    def test_a_system_without_a_name_tag_is_never_new(self):
+        # (no /etc/nzeus-rootfs-release, or no BUILT line in it: as before, forgotten)
+        self.set_installed("ninvaders", "nethack-console")
+        self.say_fake("installed-pkgs.txt", "ninvaders\n")
+        self.assertEqual(self.lost(self.run_apps("status").stdout), [])
+        self.assertEqual(self.installed(), ["ninvaders"])
+        (self.root / "nzeus-rootfs-release").write_text("NZEUS_ROOTFS=1\n", newline="\n")
+        self.set_installed("ninvaders", "nethack-console")
+        self.assertEqual(self.lost(self.run_apps("status").stdout), [])
+        self.assertEqual(self.reinstall_list(), [])
+        self.assertFalse((self.appdir / "system-id.txt").exists())
+        # ... also after a system that had one (the tag can't be read: not "new")
+        (self.appdir / "system-id.txt").write_text("NZEUS_ROOTFS_BUILT=A\n", newline="\n")
+        (self.root / "nzeus-rootfs-release").unlink()
+        self.set_installed("ninvaders", "nethack-console")
+        self.assertEqual(self.lost(self.run_apps("status").stdout), [])
+        self.assertEqual(self.installed(), ["ninvaders"])
+        self.assertEqual((self.appdir / "system-id.txt").read_text(), "NZEUS_ROOTFS_BUILT=A\n")
+
+    def test_a_store_that_never_noted_its_system_counts_as_new(self):
+        # an older helper (1.0 beta 4) never wrote system-id.txt: a card updated from it
+        # with install.bat must get the offer too
+        self.new_system("B")
+        self.set_installed("ninvaders", "nethack-console")
+        self.say_fake("installed-pkgs.txt", "ninvaders\n")
+        result = self.run_apps("status")
+        self.assertEqual(result.stdout.split("\n"), ["INSTALLED ninvaders", "LOST nethack-console", ""])
+        self.assertEqual(self.installed(), ["ninvaders"])
+
+    def test_a_new_system_skips_programs_the_lists_no_longer_have(self):
+        self.new_system("B")
+        self.set_installed("ninvaders", "atanks")             # atanks: no longer in the list
+        self.say_fake("installed-pkgs.txt", "")
+        result = self.run_apps("status")
+        self.assertEqual(result.stdout.split("\n"), ["LOST ninvaders", ""])
+        self.assertEqual(self.reinstall_list(), ["ninvaders", "atanks"])
+        # one that is installed again (by any way the store knows) is not offered
+        self.set_installed("ninvaders")
+        self.say_fake("installed-pkgs.txt", "ninvaders\n")
+        self.assertEqual(self.run_apps("status").stdout, "INSTALLED ninvaders\n")
+        self.set_installed()
+        self.say_fake("installed-pkgs.txt", "")
+        # a damaged line never goes anywhere
+        (self.appdir / "reinstall.txt").write_text("bad;name\nninvaders\n\n-x\n", newline="\n")
+        self.assertEqual(self.lost(self.run_apps("status").stdout), ["ninvaders"])
+
+    def test_a_new_system_is_not_tidied_when_dpkg_has_no_answer(self):
+        self.new_system("B")
+        (self.appdir / "system-id.txt").write_text("NZEUS_ROOTFS_BUILT=A\n", newline="\n")
+        self.set_installed("ninvaders", "nethack-console")
+        self.say_fake("installed-pkgs.txt", "")
+        self.say_fake("query-fails.txt", "nethack-console\n")  # one name without an answer
+        self.assertEqual(self.lost(self.run_apps("status").stdout), [])
+        self.assertEqual(self.installed(), ["ninvaders", "nethack-console"])
+        self.assertEqual((self.appdir / "system-id.txt").read_text(), "NZEUS_ROOTFS_BUILT=A\n",
+                         "still the old system: the next look finds the new one again")
+        (self.fake / "query-fails.txt").unlink()
+        self.assertEqual(self.lost(self.run_apps("status").stdout), ["ninvaders", "nethack-console"])
+
+    def test_a_new_system_waits_while_a_job_runs(self):
+        self.new_system("B")
+        self.set_installed("ninvaders")
+        self.say_fake("installed-pkgs.txt", "")
+        lock = self.root / "apps.lock"
+        lock.mkdir()
+        (lock / "pid").write_text(str(os.getpid()))
+        self.assertEqual(self.run_apps("status").stdout, "")
+        self.assertEqual(self.installed(), ["ninvaders"])
+        self.assertFalse((self.appdir / "system-id.txt").exists())
+        (lock / "pid").unlink()
+        lock.rmdir()
+        self.assertEqual(self.lost(self.run_apps("status").stdout), ["ninvaders"])
+
+    def test_forget_lost(self):
+        self.new_system("B")
+        self.set_installed("ninvaders")
+        self.say_fake("installed-pkgs.txt", "")
+        self.assertEqual(self.lost(self.run_apps("status").stdout), ["ninvaders"])
+        lock = self.root / "apps.lock"
+        lock.mkdir()
+        (lock / "pid").write_text(str(os.getpid()))
+        result = self.run_apps("forget-lost")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Another install or update is running", result.stdout)
+        self.assertEqual(self.reinstall_list(), ["ninvaders"])
+        (lock / "pid").unlink()
+        lock.rmdir()
+        result = self.run_apps("forget-lost")
+        self.assertEqual((result.returncode, result.stdout), (0, "DONE\n"))
+        self.assertEqual(self.reinstall_list(), [])
+        self.assertEqual(self.run_apps("status").stdout, "")
+        self.assertFalse(lock.exists())
+        # it can still be installed from the store as usual
+        self.assertEqual(self.run_apps("install", "ninvaders").returncode, 0)
+
     # ---- the system list on an updated console (I7)
     DPKG_LIST = ("bash install ok installed\nnano deinstall ok config-files\n"
                  "libc6 hold ok installed\ncoreutils install ok installed\ndpkg install ok installed\n")
@@ -1344,6 +1510,22 @@ class NzApps(unittest.TestCase):
         status = self.run_apps("status")
         self.assertNotIn("nzeus-thing", status.stdout)
         self.assertEqual(self.installed(), [])
+
+    def test_a_new_system_offers_an_app_whose_folder_is_gone(self):
+        # (NZEUS apps live on /data, which install.bat keeps; if one is gone after a
+        # new system anyway, it is offered again like a Debian program)
+        Apps.new_system(self, "A")
+        self.assertEqual(self.run_apps("install", "nzeus-thing").returncode, 0)
+        self.assertIn("INSTALLED nzeus-thing", self.run_apps("status").stdout)
+        Apps.new_system(self, "B")
+        self.assertIn("INSTALLED nzeus-thing", self.run_apps("status").stdout, "kept on /data: still installed")
+        Apps.new_system(self, "C")
+        shutil.rmtree(self.app)
+        status = self.run_apps("status")
+        self.assertEqual(Apps.lost(self, status.stdout), ["nzeus-thing"])
+        self.assertEqual(self.installed(), [])
+        self.assertEqual(self.run_apps("install", "nzeus-thing").returncode, 0)
+        self.assertEqual(Apps.lost(self, self.run_apps("status").stdout), [])
 
     def test_only_store_installed_apps_are_removed(self):
         self.app.mkdir(parents=True)
