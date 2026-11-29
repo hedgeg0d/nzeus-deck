@@ -95,5 +95,18 @@ int main(void)
         check(opens == o, "silence after the card was let go never opens it again");
         accept_all = 0;
     }
+    /* another program full screen (a video): the card is let go at once, even
+     * while sound plays; the Deck's next sound opens it again */
+    {
+        reset(); wanted = NULL; accept_all = 1;
+        hw_pcm_write(samples, 4);                          /* (sound playing: the card is open) */
+        int o = opens, c = closes, d = drops;
+        hw_pcm_release();
+        check(closes == c + 1 && drops == d + 1, "hw_pcm_release: the card is stopped and closed at once");
+        hw_pcm_release();
+        check(closes == c + 1, "hw_pcm_release twice: nothing more to close");
+        check(hw_pcm_write(samples, 4) == 4 && opens == o + 1, "after hw_pcm_release the next sound opens the card again");
+        accept_all = 0;
+    }
     return failures ? 1 : 0;
 }

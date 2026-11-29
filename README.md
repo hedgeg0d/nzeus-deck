@@ -88,7 +88,8 @@ Mac and Linux steps, and what to do if the screen stays black:
 ### Apps
 
 - **Everyday:** Terminal (on-screen keyboard, sessions, copy and paste), Files,
-  Editor, Python 3, Notes, a web browser, Media (music), Images, Calculator, Clock
+  Editor, Python 3, Notes, a web browser, Media (music, and videos full screen:
+  small ones play best), Images, Calculator, Clock
   (calendar, stopwatch, timer)
 - **Connect:** Wi-Fi and Bluetooth (join networks, pair keyboards and mice, and
   scanners that show an "ID card" for each network or device), Claude and WhatsApp

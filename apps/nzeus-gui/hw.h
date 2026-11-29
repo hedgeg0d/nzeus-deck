@@ -25,6 +25,10 @@ int hw_set_speaker(int on);
 int hw_get_speaker(void);
 size_t hw_pcm_write(const int16_t *frames, size_t count);   /* stereo frames to the ALSA card */
 void hw_pcm_set_rate(unsigned rate);                        /* 44100 (default) or 48000: reopens the card if it changes */
+/* Let go of the sound card now (it is opened again at the next sound). Before
+ * another program runs full screen: the card has one user at a time, and a
+ * video player needs it. */
+void hw_pcm_release(void);
 int hw_battery_percent(void);         /* 0..100, or -1 if unknown */
 int hw_battery_charging(void);        /* 1 = the charger is plugged in */
 int hw_backlight_value(int percent);  /* 0..100 % -> the backlight level 23..255 */

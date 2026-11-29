@@ -22,3 +22,5 @@ wifi-scan.sh
 nzeus-browser
 nzeus-browser-input.py
 nzeus-apps.sh
+nzeus-video
+nzeus-video-input.py

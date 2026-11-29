@@ -19,6 +19,7 @@ It only uses standard Linux interfaces:
 | Power off / restart | Debian's `poweroff` / `reboot` (restart only with the watchdog-restart kernel); without Debian `sync()` + `reboot(RB_POWER_OFF)` |
 | Network | the kernel's own TCP/IP; "online" = a default route in `/proc/net/route` |
 | Web | NetSurf (`apt install netsurf-fb`) full screen through `nzeus/bin/nzeus-browser` (`hw_fullscreen_run`) |
+| Videos | Media > Videos: MPlayer (the App Store's `mplayer`, a Deck part) full screen through `nzeus/bin/nzeus-video` (`hw_fullscreen_run`; the sound card is let go first, `hw_pcm_release`) |
 | Files | `/tmp/nzeus-data` (`nzeus-deck` links it to `/data/nzeus/deck`) |
 
 The hardware code is `apps/nzeus-gui/hw_modern.c` (devices) and `hw.c`

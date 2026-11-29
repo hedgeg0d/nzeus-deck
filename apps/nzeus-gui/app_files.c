@@ -59,6 +59,7 @@ static void list_clear(char **list, int *count)
 int (*files_open_text_fn)(const char *path);
 int (*files_open_image_fn)(const char *path);
 int (*files_open_audio_fn)(const char *path);
+int (*files_open_video_fn)(const char *path);     /* Media plays it full screen */
 
 void app_terminal_run(const char *cmd);          /* app_terminal.c */
 void app_terminal_cd(const char *dir);
@@ -180,6 +181,7 @@ static void open_selected(void)
     if (dot && !strcasecmp(dot, ".py")) { snprintf(cmd, sizeof cmd, "python \"%s\"", p); app_terminal_run(cmd); return; }
     if (fs_is_image_file(e->name) && files_open_image_fn) { files_open_image_fn(p); return; }
     if (fs_is_audio_file(e->name) && files_open_audio_fn) { files_open_audio_fn(p); return; }
+    if (fs_is_video_file(e->name) && files_open_video_fn) { files_open_video_fn(p); return; }
     if (fs_is_text_file(e->name)) {
         if (files_open_text_fn && files_open_text_fn(p)) return;
         ui_toast("Could not open the Editor");

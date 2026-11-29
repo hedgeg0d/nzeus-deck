@@ -26,6 +26,7 @@ int  fs_usb_mount_point(char *out, size_t n);  /* a mounted USB drive (mounts it
 int  fs_is_text_file(const char *name);        /* .txt .py .sh .c ... */
 int  fs_is_image_file(const char *name);       /* .png .bmp .jpg .jpeg .gif */
 int  fs_is_audio_file(const char *name);       /* .wav .mp3 */
+int  fs_is_video_file(const char *name);       /* .mp4 .mkv .avi .webm .mov (Media > Videos) */
 int  fs_file_icon(const char *name, int is_dir);   /* ICON_* (icons.h) for a list row */
 
 #endif
