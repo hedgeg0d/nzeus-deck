@@ -321,6 +321,30 @@ Set-Content "$croot\nzeus\install-log.txt" -Value "installed NZEUS Deck v1" -NoN
 Set-Content "$croot\nzeus\VERSION" -Value "v1" -NoNewline
 $beforeHashes = @(Get-ChildItem "$croot\nzeus" -File | ForEach-Object { Hash $_.FullName })
 $dest = Join-Path $tmp "collected"
+# ---- add-games.bat: the user's games into nzeus\games\roms\<system> ----
+$aimg = Join-Path $tmp "add.img"; New-FakeCardImage $aimg
+$aroot = Join-Path $tmp "addroot"; New-Item -ItemType Directory $aroot | Out-Null
+$agames = Join-Path $tmp "games"
+Check "test_add_games_folder_made" ((Initialize-NzeusGamesFolder $agames) -eq 0 -and (Test-Path (Join-Path $agames "psx")) -and (Test-Path (Join-Path $agames "sg1000")))
+$msg = Invoke-NzeusAddGames -DiskImage $aimg -Root $aroot -Games $agames -FreeBytes 1GB
+Check "test_add_games_empty_changes_nothing" (($msg -like "No games in the games folder yet*") -and -not (Test-Path "$aroot\nzeus")) $msg
+Set-Content -LiteralPath (Join-Path $agames "psx\Game (Track 1).bin") -Value ("x" * 1000) -NoNewline
+Set-Content -LiteralPath (Join-Path $agames "psx\Game.cue") -Value "FILE x" -NoNewline
+Set-Content -LiteralPath (Join-Path $agames "snes\Other.sfc") -Value "y" -NoNewline
+New-Item -ItemType Directory (Join-Path $agames "n64") | Out-Null
+Set-Content -LiteralPath (Join-Path $agames "n64\x.z64") -Value "z" -NoNewline
+$msg = Invoke-NzeusAddGames -DiskImage $aimg -Root $aroot -Games $agames -FreeBytes 1GB
+Check "test_add_games_copies_to_roms_system" ((Test-Path -LiteralPath "$aroot\nzeus\games\roms\psx\Game (Track 1).bin") -and
+    (Test-Path -LiteralPath "$aroot\nzeus\games\roms\psx\Game.cue") -and (Test-Path -LiteralPath "$aroot\nzeus\games\roms\snes\Other.sfc") -and
+    -not (Test-Path "$aroot\nzeus\games\roms\n64") -and $msg -like "Done. Copied 3 file(s)*" -and $msg -like "*n64*" -and
+    ((Get-R36sCards -DiskImages @($aimg))[0].State -eq "closed")) $msg
+$msg = Invoke-NzeusAddGames -DiskImage $aimg -Root $aroot -Games $agames -FreeBytes 1GB
+Check "test_add_games_again_skips_what_is_there" ($msg -like "Done. Copied 0 file(s)*3 were on the card already*") $msg
+Set-Content -LiteralPath (Join-Path $agames "psx\Big.iso") -Value ("b" * 5000) -NoNewline
+$msg = Invoke-NzeusAddGames -DiskImage $aimg -Root $aroot -Games $agames -FreeBytes 100
+Check "test_add_games_no_room_copies_nothing" (($msg -like "Not enough room on the card*") -and -not (Test-Path "$aroot\nzeus\games\roms\psx\Big.iso") -and
+    ((Get-R36sCards -DiskImages @($aimg))[0].State -eq "closed")) $msg
+
 $msg = Invoke-NzeusCollectLogs -DiskImage $cimg -Root $croot -Dest $dest
 $got = @(Get-ChildItem $dest -File -ErrorAction SilentlyContinue | ForEach-Object Name | Sort-Object)
 $afterHashes = @(Get-ChildItem "$croot\nzeus" -File | ForEach-Object { Hash $_.FullName })

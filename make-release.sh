@@ -52,6 +52,7 @@ files = {   # in the zip            <- from
     'READ ME FIRST.txt': repo / 'release-files/README.txt',
     'install.bat': repo / 'install.bat', 'install-new-card.bat': repo / 'install-new-card.bat',
     'uninstall.bat': repo / 'uninstall.bat', 'collect-logs.bat': repo / 'collect-logs.bat',
+    'add-games.bat': repo / 'add-games.bat', 'more/installer/add-games.ps1': repo / 'installer/add-games.ps1',
     'more/installer/NzeusCard.psm1': repo / 'installer/NzeusCard.psm1',
     'more/installer/install.ps1': repo / 'installer/install.ps1', 'more/installer/uninstall.ps1': repo / 'installer/uninstall.ps1',
     'more/installer/collect-logs.ps1': repo / 'installer/collect-logs.ps1', 'more/installer/new-card.ps1': repo / 'installer/new-card.ps1',

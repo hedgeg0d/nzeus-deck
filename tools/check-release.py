@@ -26,7 +26,8 @@ from image_codec import factory_key  # noqa: E402
 
 TOP = None                       # set from the zip: NZEUS-Deck-<version>/
 SUMS = 'more/SHA256SUMS'
-EXPECTED = ['READ ME FIRST.txt', 'install.bat', 'install-new-card.bat', 'uninstall.bat', 'collect-logs.bat',
+EXPECTED = ['READ ME FIRST.txt', 'install.bat', 'install-new-card.bat', 'uninstall.bat', 'collect-logs.bat', 'add-games.bat',
+            'more/installer/add-games.ps1',
             'more/installer/NzeusCard.psm1', 'more/installer/install.ps1', 'more/installer/uninstall.ps1',
             'more/installer/collect-logs.ps1', 'more/installer/new-card.ps1', 'more/r36s_card.py', 'more/INSTALL.md',
             'more/SOURCE.txt', 'more/LICENSE', SUMS, 'card/cubegm/advapi32.dll', 'card/cubegm/ApplicationFrame.dll',

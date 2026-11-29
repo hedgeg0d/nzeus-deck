@@ -666,6 +666,68 @@ function Invoke-NzeusCollectLogs([int]$Number = -1, [string]$DiskImage, [string]
     return $msg
 }
 
-Export-ModuleMember -Function Switch-R36sScramble, Get-R36sCards, Open-R36sCard, Close-R36sCard, Install-NzeusFiles,
+# ---------------- add-games.bat ----------------
+#
+# Copies the user's own games from the release's games\<system>\ folders to the card's
+# nzeus\games\roms\<system>\ (where Retro Games looks for them). Only the systems Retro
+# Games knows; a file already on the card with the same size is skipped. Nothing is
+# deleted or overwritten with something else. Games and BIOS files never come with NZEUS.
+$Script:GameSystems = @("psx", "nes", "gb", "gbc", "snes", "megadrive", "mastersystem", "gamegear", "sg1000")
+
+# Makes the games\<system> folders (and a note) when they are missing. Returns how many games are in them.
+function Initialize-NzeusGamesFolder([string]$Games) {
+    New-Item -ItemType Directory -Force -Path $Games | Out-Null
+    foreach ($s in $Script:GameSystems) { New-Item -ItemType Directory -Force -Path (Join-Path $Games $s) | Out-Null }
+    return @(Get-ChildItem -LiteralPath $Games -Recurse -File | Where-Object { $_.Name -ne "README.txt" }).Count
+}
+
+function Invoke-NzeusAddGames([int]$Number = -1, [string]$DiskImage, [string]$Root, [string]$Games, [long]$FreeBytes = -1) {
+    $msg = ""
+    try {
+        # what to copy: games\<system>\<files>, known systems only
+        $todo = @()
+        $skippedFolders = @()
+        foreach ($dir in @(Get-ChildItem -LiteralPath $Games -Directory -ErrorAction Stop)) {
+            if ($Script:GameSystems -notcontains $dir.Name.ToLower()) {
+                if (@(Get-ChildItem -LiteralPath $dir.FullName -Recurse -File).Count) { $skippedFolders += $dir.Name }
+                continue
+            }
+            foreach ($f in @(Get-ChildItem -LiteralPath $dir.FullName -File)) {
+                $todo += [pscustomobject]@{ From = $f.FullName; System = $dir.Name.ToLower(); Name = $f.Name; Size = $f.Length }
+            }
+        }
+        if ($todo.Count -eq 0) { return "No games in the games folder yet. Put your own games in games\<system> (for example games\psx) and run add-games.bat again. Nothing was changed." }
+        $drive = Open-R36sCard -Number $Number -DiskImage $DiskImage
+        if (-not $Root) { $Root = $drive }
+        $copy = @($todo | Where-Object {
+            $to = Join-Path $Root ("nzeus\games\roms\{0}\{1}" -f $_.System, $_.Name)
+            -not ((Test-Path -LiteralPath $to) -and (Get-Item -LiteralPath $to).Length -eq $_.Size)
+        })
+        $need = [long]0
+        foreach ($c in $copy) { $need += $c.Size }
+        $free = if ($FreeBytes -ge 0) { $FreeBytes } else { Get-FreeBytes $Root }
+        if ($need -gt $free) {
+            $msg = "Not enough room on the card: the games need {0:N1} GB, the card has {1:N1} GB free. Nothing was copied." -f ($need / 1GB), ($free / 1GB)
+        } else {
+            foreach ($c in $copy) {
+                $dir = Join-Path $Root ("nzeus\games\roms\{0}" -f $c.System)
+                New-Item -ItemType Directory -Force -Path $dir | Out-Null
+                Copy-Item -LiteralPath $c.From -Destination (Join-Path $dir $c.Name) -ErrorAction Stop
+            }
+            $already = $todo.Count - $copy.Count
+            $msg = "Done. Copied {0} file(s) ({1:N0} MB) to the card." -f $copy.Count, ($need / 1MB)
+            if ($already) { $msg += " $already were on the card already." }
+            $msg += " Open Retro Games on the console to play them."
+        }
+        if ($skippedFolders.Count) { $msg += " Not copied (Retro Games doesn't know these folders): " + ($skippedFolders -join ", ") + "." }
+    } catch {
+        $msg = "Could not copy the games: $($_.Exception.Message) Put the card back in the card reader (if it was taken out) and run add-games.bat again."
+    } finally {
+        $msg += Close-IfOpen $Number $DiskImage "add-games.bat"
+    }
+    return $msg
+}
+
+Export-ModuleMember -Function Initialize-NzeusGamesFolder, Invoke-NzeusAddGames, Switch-R36sScramble, Get-R36sCards, Open-R36sCard, Close-R36sCard, Install-NzeusFiles,
     Test-NzeusFiles, Uninstall-NzeusFiles, Invoke-NzeusInstall, Invoke-NzeusUninstall, Remove-NzeusGames, Set-NzeusTestHook, Invoke-NzeusCollectLogs,
     Get-NewCardLayout, Get-NewCardDisks, Test-BoardFile, Invoke-NzeusSaveBoardFile, Invoke-NzeusNewCard

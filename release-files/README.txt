@@ -8,6 +8,7 @@ Tested on real consoles.
 Install (Windows):  console's SD card in a card reader -> double-click install.bat
 On a NEW SD card:   double-click install-new-card.bat (the original card is only read)
 Undo (Windows):     double-click uninstall.bat
+Add your games:     double-click add-games.bat (Retro Games; it makes a games folder for them)
 Bug report logs:    double-click collect-logs.bat
 Mac / Linux:        see more\INSTALL.md
 
