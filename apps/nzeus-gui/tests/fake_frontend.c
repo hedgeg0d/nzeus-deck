@@ -57,6 +57,7 @@ int app_terminal_row_line(int k);        /* the output line on screen row k */
 #include "term_cmds.h"
 #include "hw.h"
 #include "nzeus_tick.h"
+#include "sysinfo.h"                /* sysinfo_version (About) */
 #include <time.h>
 const char *app_files_cwd(void);         /* app_files.c: the folder shown */
 const char *app_files_selected_name(void);
@@ -2118,8 +2119,32 @@ int main(int argc, char **argv)
             zram_swaps_file = "/proc/swaps";
             tap(14);                                       /* B: the sections */
         }
+        /* About: the version is the release's own (the card's nzeus/VERSION), never the old fixed "0.9" */
+        {
+            const char *vf = "/tmp/fake_nzeus_VERSION";
+            FILE *f = fopen(vf, "w");
+            if (f) { fputs("v9.8-beta.7\n", f); fclose(f); }
+            sysinfo_version_file = vf;
+            for (int i = 0; i < 6; i++) tap(3);        /* DOWN x6: About */
+            frames(2);
+            check(app_settings_section() == 11 && !strcmp(app_settings_row_value(0), "NZEUS Deck v9.8-beta.7") &&
+                  !strstr(app_settings_row_value(0), "0.9"),
+                  "Settings > About: Version shows the release's own version (nzeus/VERSION on the card)");
+            char v[96];
+            unlink(vf);
+            sysinfo_version(v, sizeof v);
+            check(!strcmp(v, "NZEUS Deck (development build)"),
+                  "About: no VERSION file (a PC build) says \"development build\", not a made-up number");
+            f = fopen(vf, "w");
+            if (f) { fputs("v1.0 $(reboot)\n", f); fclose(f); }
+            sysinfo_version(v, sizeof v);
+            check(!strcmp(v, "NZEUS Deck (development build)"),
+                  "About: a VERSION file with odd characters is not shown");
+            unlink(vf);
+            sysinfo_version_file = "/sdcard/nzeus/VERSION";
+            tap(3);                                    /* DOWN: Power (the last) */
+        }
         /* all 13 sections: the last one (Power) must be fully on the screen when chosen */
-        for (int i = 0; i < 7; i++) tap(3);            /* DOWN x7: Power (the last) */
         frames(2);
         { int app_settings_section_on_screen(int i);
           check(app_settings_section() == 12 && app_settings_section_on_screen(12) && app_settings_section_on_screen(0),

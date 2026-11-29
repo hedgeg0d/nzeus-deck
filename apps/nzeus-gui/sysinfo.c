@@ -10,6 +10,29 @@
 #define NZ_SDCARD "/tmp/nzeus-data"
 #endif
 
+/* The release's version: install.bat copies the release's card/nzeus/VERSION
+ * (e.g. "v1.0-beta.4", from git describe) to the SD card. Tests point this elsewhere. */
+const char *sysinfo_version_file = "/sdcard/nzeus/VERSION";
+
+/* "NZEUS Deck v1.0-beta.4", or "NZEUS Deck (development build)" when there is no
+ * VERSION file (a PC build, a card set up by hand) or it holds anything odd. */
+void sysinfo_version(char *buf, size_t size)
+{
+    char line[64] = "";
+    FILE *f = fopen(sysinfo_version_file, "r");
+    if (f) {
+        if (!fgets(line, sizeof line, f)) line[0] = 0;
+        fclose(f);
+    }
+    line[strcspn(line, "\r\n")] = 0;              /* first line only, no line end */
+    int ok = line[0] != 0;
+    for (const char *p = line; *p && ok; p++)     /* only letters, digits and . _ + - */
+        ok = (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') ||
+             *p == '.' || *p == '_' || *p == '+' || *p == '-';
+    if (ok) snprintf(buf, size, "NZEUS Deck %s", line);
+    else snprintf(buf, size, "NZEUS Deck (development build)");
+}
+
 /* One value from /proc/meminfo, in kB (-1 if missing). */
 long sysinfo_meminfo_kb(const char *key)
 {
