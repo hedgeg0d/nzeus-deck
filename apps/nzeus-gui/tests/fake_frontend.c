@@ -2905,6 +2905,7 @@ int main(int argc, char **argv)
             btaudio_volume_path = "/tmp/fake_bt_audio.volume";
             btaudio_asound_path = "/tmp/fake_asound.conf";
             const char *HP = "00:1B:66:00:00:10";
+            int had = bt_device_count();                   /* devices paired by the tests before (keyboards, controller) */
             if (system("rm -f /tmp/fake_bt_audio.* /tmp/fake_asound.conf /tmp/fake_bt/audio_*; touch /tmp/fake_bt/on; "
                        "echo audio > /tmp/fake_bt/mode; "
                        "printf '00:1B:66:00:00:10\\tWH-1000XM4\\taudio\\tclassic\\t-45\\tyes\\n' > /tmp/fake_bt/scan_extra") != 0) {}
@@ -2933,7 +2934,7 @@ int main(int argc, char **argv)
             WAIT_FOR(btaudio_playing());
             check(btaudio_playing() && file_contains("/tmp/fake_bt/audio_addr", HP),
                   "Headphones: the audio service runs (nzeus-bt audio ADDR) and says it plays");
-            WAIT_FOR(bt_device_count() == 3);
+            WAIT_FOR(bt_device_count() == had + 1);
             frames(5);
             save("core_bthp_2_mine");
             /* the Deck's own sound: a copy to the service's socket */
@@ -3002,8 +3003,9 @@ int main(int argc, char **argv)
             tap(14); frames(2);                               /* B: the sections */
             for (int i = 0; i < 7; i++) tap(3);               /* DOWN x7: Bluetooth */
             tap(13); tap(3); tap(3); tap(13);                 /* A: rows, DOWN x2: My devices, A */
-            WAIT_FOR(app_settings_bt_page() == P_MINE && app_settings_bt_rows() == 3);
-            tap(3); tap(3); tap(13); frames(2);               /* DOWN x2: the headphones, A: menu */
+            WAIT_FOR(app_settings_bt_page() == P_MINE && app_settings_bt_rows() == had + 1);
+            for (int i = 0; i < had; i++) tap(3);             /* DOWN: the headphones (the last row) */
+            tap(13); frames(2);                               /* A: menu */
             save("core_bthp_4_menu");
             tap(13); frames(3);                               /* A: Use for sound */
             check(!strcmp(btaudio_output(), HP) && !strcmp(app_settings_bt_message(), "Sound goes to it when it is connected"),
@@ -3011,8 +3013,8 @@ int main(int argc, char **argv)
             WAIT_FOR(btaudio_playing());
             tap(13); tap(3); tap(13); frames(2);              /* A: menu, DOWN: Forget, A */
             tap(13);                                          /* A: yes */
-            WAIT_FOR(bt_device_count() == 2);
-            check(!btaudio_active() && bt_device_count() == 2, "My devices: forgetting the headphones gives the sound back to the speaker");
+            WAIT_FOR(bt_device_count() == had);
+            check(!btaudio_active() && bt_device_count() == had, "My devices: forgetting the headphones gives the sound back to the speaker");
             tap(14); tap(14); tap(14); frames(3);             /* B: rows, sections, out */
             check(apps_focused() == NULL, "Headphones: B leads out of Settings");
             if (system("rm -f /tmp/fake_bt/on /tmp/fake_bt/scan_extra /tmp/fake_bt_audio.*") != 0) {}
