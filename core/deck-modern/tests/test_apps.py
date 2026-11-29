@@ -1220,6 +1220,21 @@ class NzApps(unittest.TestCase):
                 self.assertIn("damaged", result.stdout)
         self.assertEqual(self.downloads(), [])
 
+    def test_a_row_with_parts_installs(self):
+        """The optional 10th field (parts: the store's page only) is not damage."""
+        data = make_release()
+        (self.fake / "dl" / NZ_URL.rsplit("/", 1)[1]).write_bytes(data)
+        row = "\t".join(["nzeus-thing", "games", "1.0", str(len(data) // 1024 + 1), NZ_URL,
+                         hashlib.sha256(data).hexdigest(), "dev", "GPL-3.0", "x", "nzeus-other"])
+        self.nzlist.write_text("#nzeus-apps 1\n" + row + "\n", newline="\n")
+        result = self.run_apps("install", "nzeus-thing")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue((self.app / "nzeus-app.txt").is_file())
+        self.nzlist.write_text("#nzeus-apps 1\n" + row + "\textra\n", newline="\n")
+        result = self.run_apps("plan", "nzeus-thing")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("damaged", result.stdout, "11 fields are still damage")
+
     def test_unsafe_archives_are_refused_and_leave_nothing(self):
         cases = {
             "a link": make_release(extra=[("evil", "symlink", "/etc/passwd")]),

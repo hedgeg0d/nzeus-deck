@@ -51,6 +51,11 @@ art/hill.jpg wallpaper_hill_data.c
 art/retro-icons.png retroicons_data.c
 ART
 echo "PASS  built-in pictures match art/hill.jpg and art/retro-icons.png"
+# Verify component ordering without a graphical frontend.
+$CC $CFLAGS $INC -DNZ_SDCARD='"/tmp/nzeus-appstore-sort-test"' -o "$B/test_appstore_sort" \
+    "$S/tests/test_appstore_sort.c" "$S/appstore.c"
+"$B/test_appstore_sort"
+echo "PASS  App Store: components follow ordinary apps in lists and search"
 # other people's libraries (libvterm, libmad): compiled once, without our warning checks
 mkdir -p $B/third
 for f in $THIRD_FILES; do

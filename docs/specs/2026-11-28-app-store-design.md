@@ -616,6 +616,12 @@ nzeus-ps1  games    1.0     2600    https://github.com/hedgeg0d/nzeus-pcsx4all/r
   branch, never `latest`.
 - `sha256`: 64 lower-case hex digits, of the file at that address.
 - `size_kb`: the download's size (shown in the store, used for the space check).
+- `parts` (optional 10th field, added 2026-11-29): other rows' names, split by
+  spaces, that go with this app (the Games app's emulators and cores). Its page
+  lists them under the app itself, each installed or not; the D-pad picks the
+  row the buttons act on (install, open, update, remove).
+  Only offered, never installed without the user's choice. The helper ignores
+  it. A Deck older than this field takes a 10-field row as damaged.
 - A damaged row hides the whole shelf (never a half list), like `catalog.tsv`.
 
 Why a separate file and not rows in `catalog.tsv`: `catalog.tsv` is made by a
@@ -687,26 +693,29 @@ NZEUS app. Steps in `docs/GAMES-APPS.md` section 4.
 
 ### 13.6 In the store
 
-- The **Games** category starts with the NZEUS apps, in the list file's order:
-  the Games app first, then the emulators; then Debian's terminal games. They
-  also have a shelf of their own, **NZEUS apps**, after Tested (hidden while
-  the list has none). Rows say "community app".
+- NZEUS apps have a shelf of their own, **NZEUS apps**, after Tested (hidden
+  while the list has none). Rows say "community app". In every category,
+  Installed, Tested and search, entries named as parts of another NZEUS app
+  follow ordinary apps. Within each group the existing list order and search
+  relevance apply. An unknown name and a reference to a Debian entry are ignored.
 - The details page: the summary; "From a community developer: AUTHOR. Not part
   of Debian or NZEUS Deck."; "License: LICENSE (the full text is installed with
-  it)."; "Tested on the console: version N."; for games, "Game and BIOS files
-  are not included. Add your own."; then A = Install / Open / Update, Y =
-  Remove, B = Back.
+  it)."; "Tested on the console: version N." For games, the page shows the
+  games, optional BIOS and saves folders;
+  for an installed player or core it uses `system=` from its manifest. Before
+  installation it shows the root folders and refers to the app's instructions.
+  Then A = Install / Open / Update, Y = Remove, B = Back.
 
-### 13.7 The Games tile and the Settings "Games" page
+### 13.7 The Games tile and the Settings "Emulators" page
 
 Both exist only while the Games app (`type=hub`) is installed. The check is
 `nzapps_games_app()` in `apps/nzeus-gui/nzapps.c`.
 
 - **The Games tile** is the Games app's own Home tile on the extra Home pages
   (never the first page of 12 apps). Installing adds it, removing takes it away.
-- **Settings > Games** (the last section, hidden without the Games app): the
+- **Settings > Emulators** (the last section, hidden without the Games app): the
   Games app's name and version, where games, BIOS files and saves go, and a
-  **Games app settings** button that starts the Games app with its `settings=`
+  **Emulators app settings** button that starts the Games app with its `settings=`
   options.
 - **Who builds what (agreed 2026-11-28):** NZEUS Deck builds the store side
   (this section), the hook, and a **placeholder Games app**

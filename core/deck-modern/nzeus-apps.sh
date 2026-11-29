@@ -598,7 +598,7 @@ nzapp_fields() {
     IFS='	'                                        # (a tab: empty fields would vanish, so 9 = none is empty)
     set -- $row
     IFS=$old_ifs
-    test $# = 9 || return 1
+    test $# = 9 || test $# = 10 || return 1          # (the 10th, parts, is for the store's page only)
     A_VER=$3; A_KB=$4; A_URL=$5; A_SHA=$6
     case "$A_KB" in ''|*[!0-9]*) return 1 ;; esac
     case "$A_VER" in ''|*[!A-Za-z0-9.+~-]*) return 1 ;; esac

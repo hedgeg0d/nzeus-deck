@@ -28,14 +28,18 @@ typedef struct {
                  * so it is never opened and gets no Home tile */
     /* NZEUS apps (not in Debian; nzeus-apps.tsv, spec section 13): from a community
      * developer's pinned release. command = its name (nzapps_open opens it) */
-    int nzapp, newer;                 /* newer: the owner pinned another version (status NEWER) */
-    int order;                        /* an NZEUS app's row in nzeus-apps.tsv (they come first, in that order) */
+    int nzapp, newer, part;                 /* newer: the owner pinned another version (status NEWER) */
+    int order;                        /* an NZEUS app's row in nzeus-apps.tsv */
     const char *author, *license;     /* "" for Debian programs */
+    const char *parts;                /* other NZEUS apps that go with this one (the Games app's
+                                       * emulators), names split by spaces; "" = none */
 } AsEntry;
 
 /* nzeus-apps.tsv: a first line "#nzeus-apps 1", then 9 fields split by tabs:
  *     name category version size_kb url sha256 author license summary
- * (the helper downloads url and checks sha256; the store shows the rest). A
+ * and an optional 10th, parts: other rows' names, split by spaces, that its
+ * page offers to install too (the Games app's emulators). (The helper
+ * downloads url and checks sha256; the store shows the rest.) A
  * damaged row leaves the whole file out: never a half shelf. */
 const char *as_catalog_path(void);   /* NZ_APPSTORE_CATALOG env, else the console path */
 const char *as_nzapps_path(void);    /* NZ_APPSTORE_NZAPPS env, else the console path */

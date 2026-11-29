@@ -23,6 +23,7 @@
 #define HOME_FILE       APPSTORE_DIR "/home.txt"        /* the Home pages' program tiles */
 #define MAX_FILE        (16 * 1024 * 1024)              /* a bigger "list" is not ours */
 #define FIELDS          9                               /* columns in a catalog row */
+#define NZ_FIELDS       10                              /* nzeus-apps.tsv: 9, or 10 with parts */
 
 static char *text;          /* the whole file (fields are cut out of it) */
 static char *nz_text;       /* the same for nzeus-apps.tsv */
@@ -87,18 +88,19 @@ static char *read_file(const char *path, long *size)
     return buf;
 }
 
-/* cut one line into its 9 fields (writes '\0' over the tabs); 0 = wrong count */
-static int split_row(char *line, char *field[FIELDS])
+/* cut one line into at most MAX fields (writes '\0' over the tabs); returns
+ * how many, 0 = more than MAX */
+static int split_row(char *line, char **field, int max)
 {
     int n = 0;
     field[n++] = line;
     for (char *p = line; *p; p++) {
         if (*p != '\t') continue;
-        if (n == FIELDS) return 0;              /* too many columns */
+        if (n == max) return 0;                 /* too many columns */
         *p = '\0';
         field[n++] = p + 1;
     }
-    return n == FIELDS;
+    return n;
 }
 
 /* a Debian package name the way nzeus-apps.sh checks it: a-z 0-9 first, then
@@ -130,7 +132,7 @@ static void read_installed(void)
         memset(e, 0, sizeof *e);
         e->name = old_names[olds++];
         e->summary = "No longer in the App Store list";
-        e->version = e->command = e->keys = e->author = e->license = "";
+        e->version = e->command = e->keys = e->author = e->license = e->parts = "";
         e->category = AS_CAT_INSTALLED;         /* (in no shelf of its own: only Installed) */
         e->installed = 1;
         e->old = 1;
@@ -156,8 +158,9 @@ static void read_nzapps(void)
         size_t len = strlen(line);
         if (len && line[len - 1] == '\r') line[--len] = '\0';
         if (len) {
-            char *f[FIELDS];
-            if (count - first >= NZAPPS_MAX || !split_row(line, f) || !good_name(f[0]) || as_find(f[0]) >= 0) {
+            char *f[NZ_FIELDS];
+            int n = split_row(line, f, NZ_FIELDS);
+            if (count - first >= NZAPPS_MAX || n < FIELDS || !good_name(f[0]) || as_find(f[0]) >= 0) {
                 ok = 0;
                 break;
             }
@@ -170,6 +173,7 @@ static void read_nzapps(void)
             e->author = f[6];
             e->license = f[7];
             e->summary = f[8];
+            e->parts = n > FIELDS ? f[9] : "";  /* (names of other rows, split by spaces) */
             e->keys = "";
             e->tested = 1;                      /* (only a version the owner tested is ever listed) */
             e->nzapp = 1;
@@ -182,6 +186,24 @@ static void read_nzapps(void)
         count = first;
         free(nz_text);
         nz_text = NULL;
+    }
+}
+
+/* Mark referenced components once; their owners' lists are space-separated. */
+static void mark_parts(void)
+{
+    for (int i = 0; i < count; i++) {
+        const char *p = entries[i].parts;
+        if (!p) continue;
+        while (*p) {
+            p += strspn(p, " ");
+            size_t len = strcspn(p, " ");
+            if (!len) break;
+            for (int j = 0; j < count; j++)
+                if (j != i && entries[j].nzapp && strlen(entries[j].name) == len &&
+                    !strncmp(entries[j].name, p, len)) entries[j].part = 1;
+            p += len;
+        }
     }
 }
 
@@ -213,7 +235,7 @@ int as_load(void)
         if (len && line[len - 1] == '\r') line[--len] = '\0';   /* (Windows line ends) */
         if (len) {
             char *f[FIELDS];
-            if (!split_row(line, f) || !f[0][0]) { as_free(); return -1; }   /* damaged: no half list */
+            if (split_row(line, f, FIELDS) != FIELDS || !f[0][0]) { as_free(); return -1; }   /* damaged: no half list */
             AsEntry *e = &entries[count++];
             e->name = f[0];
             e->category = category_of(f[1]);
@@ -225,11 +247,12 @@ int as_load(void)
             e->command = f[6];
             e->keys = f[7];
             e->summary = f[8];
-            e->author = e->license = "";
+            e->author = e->license = e->parts = "";
         }
         line = next;
     }
     read_nzapps();
+    mark_parts();
     int listed = count;
     read_installed();                           /* (may add "old" entries after these) */
     return listed;
@@ -281,8 +304,9 @@ int as_list(int category, int *out, int max)
         int in = category == AS_CAT_INSTALLED ? e->installed :
                  category == AS_CAT_TESTED    ? e->tested    :
                  category == AS_CAT_NZEUS     ? e->nzapp     : e->category == category;
-        /* NZEUS apps first, in the list's own order (the Games app first), then Tested, then the rest */
-        if (in) { hits[n].index = i; hits[n].rank = e->nzapp ? e->order - NZAPPS_MAX - 1 : e->tested ? 0 : 1; n++; }
+        /* Components follow all ordinary apps, preserving the usual order within each group. */
+        if (in) { hits[n].index = i; hits[n].rank = (e->part ? 1000 : 0) +
+                       (e->nzapp ? e->order - NZAPPS_MAX - 1 : e->tested ? 0 : 1); n++; }
     }
     n = sorted_out(hits, n, out, max);
     free(hits);
@@ -314,6 +338,7 @@ int as_search(const char *find, int *out, int max)
         else if (contains_any_case(e->summary, find)) rank = 2;    /* only the summary: after */
         else continue;
         if (!e->tested) rank++;                                    /* Tested first in each */
+        if (e->part) rank += 1000;                                  /* components last */
         hits[n].index = i; hits[n].rank = rank; n++;
     }
     n = sorted_out(hits, n, out, max);
