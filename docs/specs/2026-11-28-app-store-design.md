@@ -700,9 +700,11 @@ NZEUS app. Steps in `docs/GAMES-APPS.md` section 4.
   relevance apply. An unknown name and a reference to a Debian entry are ignored.
 - The details page: the summary; "From a community developer: AUTHOR. Not part
   of Debian or NZEUS Deck."; "License: LICENSE (the full text is installed with
-  it)."; "Tested on the console: version N."; for games, "Game and BIOS files
-  are not included. Add your own."; then A = Install / Open / Update, Y =
-  Remove, B = Back.
+  it)."; "Tested on the console: version N." For games, the page shows the
+  games, optional BIOS and saves folders;
+  for an installed player or core it uses `system=` from its manifest. Before
+  installation it shows the root folders and refers to the app's instructions.
+  Then A = Install / Open / Update, Y = Remove, B = Back.
 
 ### 13.7 The Games tile and the Settings "Emulators" page
 

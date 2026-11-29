@@ -3339,8 +3339,10 @@ int main(int argc, char **argv)
                       strstr(app_appstore_text(), "From a community developer: hedge. Not part of Debian or NZEUS Deck.") &&
                       strstr(app_appstore_text(), "License: GPL-3.0") &&
                       strstr(app_appstore_text(), "Tested on the console: version 0.1") &&
-                      strstr(app_appstore_text(), "Game and BIOS files are not included. Add your own."),
-                      "NZEUS apps: its page names the developer and the license, and says games are not included");
+                      strstr(app_appstore_text(), "Games: /tmp/fake_sd/nzeus/games/roms/") &&
+                      strstr(app_appstore_text(), "BIOS (optional): /tmp/fake_sd/nzeus/games/bios") &&
+                      strstr(app_appstore_text(), "Saves: /tmp/fake_nzgames/saves/"),
+                      "NZEUS apps: its page names the developer, license and game paths");
                 save("core_appstore_8_nzeus_app_details");
                 /* its parts on its page: the app first, then the parts the list has (not nzeus-missing),
                  * each with its state; the D-pad picks the row the buttons act on */

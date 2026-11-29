@@ -501,8 +501,16 @@ static void details_text(const AsEntry *e, char *s, size_t n)
                                "Tested on the console: version %s.     Size %s",
                          e->summary, e->author, e->license, e->version, size);
         if (k < 0 || (size_t)k >= n) return;
-        if (e->category == AS_CAT_GAMES)
-            k += snprintf(s + k, n - k, "\n\nGame and BIOS files are not included. Add your own.");
+        if (e->category == AS_CAT_GAMES) {
+            NzAppInfo ai;
+            if (e->installed && nzapps_read(e->name, &ai) == 0 && ai.system[0])
+                k += snprintf(s + k, n - k, "\n\nGames: %s/%s\nBIOS (optional): %s\nSaves: %s/%s",
+                              nzapps_roms_dir(), ai.system, nzapps_bios_dir(), nzapps_saves_dir(), ai.system);
+            else
+                k += snprintf(s + k, n - k, "\n\nGames: %s/ (see the app's instructions for folders)\n"
+                              "BIOS (optional): %s\nSaves: %s/",
+                              nzapps_roms_dir(), nzapps_bios_dir(), nzapps_saves_dir());
+        }
         if (k < 0 || (size_t)k >= n) return;
         int parts[PARTS_MAX], np = parts_of(e, parts), have = 0;
         for (int i = 0; i < np; i++) have += as_get(parts[i])->installed;
