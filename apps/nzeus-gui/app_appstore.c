@@ -75,6 +75,7 @@ static struct {
     int *idx, nidx;                      /* its programs (catalog numbers), every page */
     int page;
     int prog;                            /* the program on the details page (catalog number) */
+    int detail;                          /* the program whose details page is shown (S.prog: the row chosen on it) */
     char search[48];                     /* the last search ("" = none yet) */
     int broken;                          /* status said BROKEN */
     int status_seen;                     /* 1 = the last status has answered (installs wait for it) */
@@ -86,7 +87,7 @@ static struct {
     BgJob status_job, plan_job;
     lv_timer_t *timer;
     lv_obj_t *head_bar, *head, *page_lbl, *panes, *msg, *title, *body, *bar, *spinner, *hint_bar, *hint;
-    NzList *left, *right;
+    NzList *left, *right, *parts;        /* parts: on a details page, the program and its parts */
 } S;
 
 static void show(void);
@@ -404,6 +405,21 @@ static int selected_program(void)
 
 /* ---------------------------------------------------------------- the screen */
 
+/* the NZEUS apps that go with E (its parts: the Games app's emulators), as
+ * catalog numbers; names the list doesn't have are left out. Returns how many */
+#define PARTS_MAX 16
+static int parts_of(const AsEntry *e, int *out)
+{
+    char names[300], *save = NULL;
+    int n = 0;
+    snprintf(names, sizeof names, "%s", e && e->parts ? e->parts : "");
+    for (char *w = strtok_r(names, " ", &save); w && n < PARTS_MAX; w = strtok_r(NULL, " ", &save)) {
+        int i = as_find(w);
+        if (i >= 0 && as_get(i) != e && as_get(i)->nzapp) out[n++] = i;
+    }
+    return n;
+}
+
 static void set_hint(void)
 {
     static const char *const h_cats[] = { "D-pad", "Choose", "A", "Programs", "X", "Search", "B", "Back" };
@@ -426,7 +442,7 @@ static void set_hint(void)
     case ST_LIST:
         if (S.on_progs) { h = h_progs; n = 5; } else { h = h_cats; n = 4; }
         break;
-    case ST_DETAILS:
+    case ST_DETAILS:                                 /* (for the row chosen: the program or one of its parts) */
         if (!e || !e->installed) { h = h_get; n = 2; }
         else if (e->old) { h = h_old; n = 2; }
         else if (e->newer) { h = h_update; n = 3; }
@@ -447,6 +463,25 @@ static void set_hint(void)
     lv_obj_center(S.hint);
 }
 
+/* A page with parts: its program first, then the parts, each saying whether
+ * it is installed. The chosen row is what the buttons act on (S.prog). */
+static void show_parts(const AsEntry *pg)
+{
+    int parts[PARTS_MAX], n = parts_of(pg, parts), sel = nzlist_selected(S.parts);
+    lv_obj_t *o = nzlist_obj(S.parts);
+    if (!n) { lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); S.prog = S.detail >= 0 ? S.detail : S.prog; return; }
+    if (sel < 0 || sel > n) sel = 0;
+    nzlist_clear(S.parts);
+    for (int i = 0; i <= n; i++) {
+        const AsEntry *p = i ? as_get(parts[i - 1]) : pg;
+        nzlist_add(S.parts, -1, p->name, i ? p->summary : "This app",
+                   p->installed ? (p->newer ? "update" : "installed") : "not installed");
+    }
+    nzlist_select(S.parts, sel);
+    S.prog = sel ? parts[sel - 1] : as_find(pg->name);
+    lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
 /* the details page's text */
 static void details_text(const AsEntry *e, char *s, size_t n)
 {
@@ -465,6 +500,10 @@ static void details_text(const AsEntry *e, char *s, size_t n)
         if (k < 0 || (size_t)k >= n) return;
         if (e->category == AS_CAT_GAMES)
             k += snprintf(s + k, n - k, "\n\nGame and BIOS files are not included. Add your own.");
+        if (k < 0 || (size_t)k >= n) return;
+        int parts[PARTS_MAX], np = parts_of(e, parts), have = 0;
+        for (int i = 0; i < np; i++) have += as_get(parts[i])->installed;
+        if (np) k += snprintf(s + k, n - k, "\n\nParts: %d of %d installed. Choose one below to add it.", have, np);
         if (k < 0 || (size_t)k >= n) return;
         if (e->installed && e->newer)
             snprintf(s + k, n - k, "\n\nA newer version was tested. Press {accept} to update.");
@@ -513,12 +552,15 @@ static void show(void)
     } else lv_obj_add_flag(S.bar, LV_OBJ_FLAG_HIDDEN);
 
     switch (S.state) {
-    case ST_DETAILS:
-        if (!e) break;
-        lv_label_set_text(S.title, e->name);
-        details_text(e, s, sizeof s);
+    case ST_DETAILS: {
+        const AsEntry *pg = as_get(S.detail >= 0 ? S.detail : S.prog);
+        if (!pg) break;
+        lv_label_set_text(S.title, pg->name);
+        details_text(pg, s, sizeof s);
         nz_button_text(S.body, s);                  /* ({accept}: follows Settings > Controls) */
+        show_parts(pg);
         break;
+    }
     case ST_CHECKING:
         lv_label_set_text(S.title, "Checking...");
         if (S.kind == JOB_REMOVE) lv_label_set_text_fmt(S.body, "Working out what removing %s involves. This takes about 20 seconds.", S.name);
@@ -578,14 +620,18 @@ static void show(void)
     default:
         break;
     }
+    if (S.state != ST_DETAILS) lv_obj_add_flag(nzlist_obj(S.parts), LV_OBJ_FLAG_HIDDEN);
     set_hint();
 }
 
-/* back to the lists (from details, done, an error) */
+/* back to the lists (from details, done, an error); after a job on a page
+ * with parts, back to that page */
 static void to_list(void)
 {
+    int parts[PARTS_MAX];
     if (S.broken && !job_running()) S.state = ST_BROKEN;   /* repair first */
-    else S.state = ST_LIST;
+    else if (S.detail >= 0 && parts_of(as_get(S.detail), parts)) S.state = ST_DETAILS;
+    else { S.state = ST_LIST; S.detail = -1; }
     show();
 }
 
@@ -826,6 +872,7 @@ static void create(NzApp *a, lv_obj_t *root)
     (void)a;
     memset(&S, 0, sizeof S);
     S.prog = -1;
+    S.detail = -1;
     S.cat = -1;
     th_add(root, TS_SCREEN);
     lv_obj_set_flex_flow(root, LV_FLEX_FLOW_COLUMN);
@@ -859,6 +906,10 @@ static void create(NzApp *a, lv_obj_t *root)
     S.body = th_label(S.msg, "", TS_TEXT);
     lv_obj_set_width(S.body, LV_PCT(100));
     lv_label_set_long_mode(S.body, LV_LABEL_LONG_WRAP);
+    S.parts = nzlist_create(S.msg, 0);               /* (a page with parts: the program and its parts) */
+    lv_obj_set_width(nzlist_obj(S.parts), LV_PCT(100));
+    lv_obj_set_flex_grow(nzlist_obj(S.parts), 1);
+    lv_obj_add_flag(nzlist_obj(S.parts), LV_OBJ_FLAG_HIDDEN);
     S.bar = lv_bar_create(S.msg);
     lv_bar_set_range(S.bar, 0, 100);
     lv_obj_set_size(S.bar, LV_PCT(100), 12);
@@ -911,14 +962,15 @@ static int key_list(int k)
     }
     case NZ_KEY_A:
         if (!S.on_progs) { if (nzlist_count(S.right)) { S.on_progs = 1; mark_focus(); set_hint(); } return 1; }
-        S.prog = selected_program();
+        S.detail = S.prog = selected_program();
+        nzlist_select(S.parts, 0);
         if (S.prog >= 0) { S.state = ST_DETAILS; show(); }
         return 1;
     case NZ_KEY_X:
         nz_prompt("Search for a program", S.search, search_answer, NULL);
         return 1;
     case NZ_KEY_Y:
-        if (S.on_progs) { S.prog = selected_program(); ask_remove(); }
+        if (S.on_progs) { S.prog = selected_program(); S.detail = -1; ask_remove(); }
         return 1;
     case NZ_KEY_UP: case NZ_KEY_DOWN:
         nzlist_key(l, k);
@@ -947,7 +999,10 @@ static int key(NzApp *a, int k)
             if (as_home_has(e->name)) as_home_remove(e->name); else as_home_add(e->name);
             home_refresh();
             show();
-        } else if (k == NZ_KEY_B) to_list();
+        } else if ((k == NZ_KEY_UP || k == NZ_KEY_DOWN) && nzlist_count(S.parts) > 1) {   /* another row: the program or a part */
+            nzlist_key(S.parts, k);
+            show();
+        } else if (k == NZ_KEY_B) { S.detail = -1; to_list(); }
         return 1;
     case ST_CHECKING:
         if (k == NZ_KEY_B) { bgjob_stop(&S.plan_job); S.state = ST_DETAILS; show(); }
@@ -981,6 +1036,7 @@ static void destroy(NzApp *a)
     bgjob_stop(&S.plan_job);                         /* (a check can stop; an install can't) */
     nzlist_free(S.left);
     nzlist_free(S.right);
+    nzlist_free(S.parts);
     free(S.idx);
     as_free();                                       /* the list's memory goes back */
     memset(&S, 0, sizeof S);
@@ -1001,6 +1057,14 @@ const char *app_appstore_text(void)
     if (!S.body) return "";
     return lv_label_get_text(S.state == ST_LIST ? S.page_lbl : S.body);
 }
+const char *app_appstore_part_row(int i)         /* a details page's row i: "name  state", "" = none */
+{
+    static char t[200];
+    lv_obj_t *n = S.parts ? nzlist_title_obj(S.parts, i) : NULL, *r = S.parts ? nzlist_right_obj(S.parts, i) : NULL;
+    snprintf(t, sizeof t, "%s  %s", n ? lv_label_get_text(n) : "", r ? lv_label_get_text(r) : "");
+    return n ? t : "";
+}
+const char *app_appstore_target(void) { const AsEntry *e = as_get(S.prog); return e ? e->name : ""; }   /* the row the buttons act on */
 const char *app_appstore_row_sub(int i)          /* row i's line under its name */
 {
     lv_obj_t *t = S.right ? nzlist_sub_obj(S.right, i) : NULL;

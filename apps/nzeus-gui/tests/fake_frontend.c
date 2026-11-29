@@ -3263,7 +3263,7 @@ int main(int argc, char **argv)
                 char text[2000], hubrow[600], row[600];
                 snprintf(hubrow, sizeof hubrow, "nzeus-games\tgames\t0.1\t40\t"
                          "https://github.com/dev/games/releases/download/v0.1/nzeus-games-0.1.tar.gz\t%s\t"
-                         "hedge\tGPL-3.0\tThe Games app: the home of your games\n", sha);
+                         "hedge\tGPL-3.0\tThe Games app: the home of your games\tnzeus-thing nzeus-missing\n", sha);
                 snprintf(row, sizeof row, "nzeus-thing\tgames\t1.0\t2600\t"
                          "https://github.com/dev/thing/releases/download/v1.0/nzeus-thing-1.0.tar.gz\t%s\t"
                          "hedge\tGPL-3.0\tA test emulator for the console\n", sha);
@@ -3287,6 +3287,8 @@ int main(int argc, char **argv)
                       !strcmp(as_category_name(AS_CAT_NZEUS), "NZEUS apps") &&
                       as_get(as_find("2048")) && !as_get(as_find("2048"))->nzapp,
                       "NZEUS apps: nzeus-apps.tsv adds community apps (author, license, version, size; a shelf of their own)");
+                check(!strcmp(as_get(as_find("nzeus-games"))->parts, "nzeus-thing nzeus-missing") && !strcmp(e->parts, ""),
+                      "NZEUS apps: an optional 10th field names a row's parts (the Games app's emulators)");
                 as_list(AS_CAT_GAMES, out, 64);
                 check(ng >= 3 && !strcmp(as_get(out[0])->name, "nzeus-games") && !strcmp(as_get(out[1])->name, "nzeus-thing") &&
                       !as_get(out[2])->nzapp,
@@ -3298,6 +3300,12 @@ int main(int argc, char **argv)
                 listed = as_load();
                 check(listed == 30 && as_find("nzeus-thing") < 0 && as_list(AS_CAT_NZEUS, out, 8) == 0,
                       "NZEUS apps: one damaged row leaves the whole file out (never a half shelf)");
+                as_free();
+                snprintf(text, sizeof text, "#nzeus-apps 1\n%.*s\tparts\textra\n", (int)strlen(row) - 1, row);
+                file_put(nzbad, text);
+                listed = as_load();
+                check(listed == 30 && as_find("nzeus-thing") < 0,
+                      "NZEUS apps: a row with more than 10 fields is damaged too");
                 as_free();
                 file_put(nzbad, "#nzeus-apps 1\n2048\tgames\t1.0\t10\turl\tsha\tme\tMIT\tNot the Debian one\n");
                 listed = as_load();
@@ -3334,7 +3342,21 @@ int main(int argc, char **argv)
                       strstr(app_appstore_text(), "Game and BIOS files are not included. Add your own."),
                       "NZEUS apps: its page names the developer and the license, and says games are not included");
                 save("core_appstore_8_nzeus_app_details");
-
+                /* its parts on its page: the app first, then the parts the list has (not nzeus-missing),
+                 * each with its state; the D-pad picks the row the buttons act on */
+                { const char *app_appstore_part_row(int i); const char *app_appstore_target(void);
+                  check(strstr(app_appstore_text(), "Parts: 0 of 1 installed.") &&
+                        strstr(app_appstore_part_row(0), "nzeus-games") && strstr(app_appstore_part_row(0), "not installed") &&
+                        strstr(app_appstore_part_row(1), "nzeus-thing") && strstr(app_appstore_part_row(1), "not installed") &&
+                        !app_appstore_part_row(2)[0] && !strcmp(app_appstore_target(), "nzeus-games"),
+                        "NZEUS apps: a page with parts lists the app and its parts, each installed or not");
+                  save("core_appstore_8b_nzeus_parts");
+                  tap(3); frames(2);                          /* DOWN: nzeus-thing */
+                  check(!strcmp(app_appstore_target(), "nzeus-thing") && !strcmp(app_appstore_title(), "nzeus-games") &&
+                        popup_label(apps_focused()->root, "Install", 8),
+                        "NZEUS apps: DOWN picks a part on the same page; A installs that part");
+                  tap(2); frames(2);                          /* UP: the app again */
+                  check(!strcmp(app_appstore_target(), "nzeus-games"), "NZEUS apps: UP goes back to the app itself"); }
                 /* install the Games app (the placeholder's shape: type hub, settings options) */
                 tap(13); frames(2);                           /* A: install (first what it takes) */
                 WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
@@ -3361,6 +3383,9 @@ int main(int argc, char **argv)
                 check(fullscreen_runs == 1 &&
                       file_contains("/tmp/fake_nzapps/ran.txt", "GAMES HOME=/tmp/fake_nzgames/saves ARGS= BIOS=/tmp/fake_sd/nzeus/games/bios"),
                       "NZEUS apps: the Games app starts full screen, told where the BIOS files are, HOME = the saves folder");
+                tap(14); frames(10);                          /* B: back to its page (it has parts) */
+                check(app_appstore_state() == S_DETAILS && !strcmp(app_appstore_title(), "nzeus-games"),
+                      "NZEUS apps: after installing an app with parts, B goes back to its page");
                 tap(14); frames(10);                          /* B: the list */
                 tap(14); frames(3);                           /* (the store closes) */
 

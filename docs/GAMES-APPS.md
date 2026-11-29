@@ -18,6 +18,14 @@ installs the exact release the owner tested.
 3. The owner adds one row for it to `core/deck-modern/appstore/nzeus-apps.tsv`:
    the version, the file's address and its SHA-256.
 
+A row may have a 10th field, **parts**: the names of other rows that go with
+this app, split by spaces (for the Games app: its emulators and cores). The
+app's page in the store then lists them under the app itself, each saying
+whether it is installed; the D-pad picks a row and the usual buttons install,
+open, update or remove it. Parts are only offered: nothing is installed
+without the user choosing it. A list that uses this field needs a NZEUS Deck that knows it (older ones
+take a 10-field row as damaged and hide the NZEUS apps shelf).
+
 There is no "latest": a new version reaches users only when the owner pins it
 (a new row with the new address and checksum). The store then offers
 "Update to version N". A download whose SHA-256 differs from the row is refused.

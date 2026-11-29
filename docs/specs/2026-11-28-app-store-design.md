@@ -616,6 +616,12 @@ nzeus-ps1  games    1.0     2600    https://github.com/hedgeg0d/nzeus-pcsx4all/r
   branch, never `latest`.
 - `sha256`: 64 lower-case hex digits, of the file at that address.
 - `size_kb`: the download's size (shown in the store, used for the space check).
+- `parts` (optional 10th field, added 2026-11-29): other rows' names, split by
+  spaces, that go with this app (the Games app's emulators and cores). Its page
+  lists them under the app itself, each installed or not; the D-pad picks the
+  row the buttons act on (install, open, update, remove).
+  Only offered, never installed without the user's choice. The helper ignores
+  it. A Deck older than this field takes a 10-field row as damaged.
 - A damaged row hides the whole shelf (never a half list), like `catalog.tsv`.
 
 Why a separate file and not rows in `catalog.tsv`: `catalog.tsv` is made by a
