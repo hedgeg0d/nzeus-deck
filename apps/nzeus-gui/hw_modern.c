@@ -303,6 +303,15 @@ static int pcm_open(void)
     return fd;
 }
 
+void hw_pcm_release(void)
+{
+    if (pcm_fd < 0) return;
+    ioctl(pcm_fd, SNDRV_PCM_IOCTL_DROP);                           /* (stop at once: what is queued is dropped) */
+    close(pcm_fd);
+    pcm_fd = -1;
+    pcm_retry_at = 0;                                              /* (the next sound opens it again at once) */
+}
+
 /* Return frames accepted by ALSA; the caller retries the remaining suffix.
  * With no sound card, consume the sound deliberately so the UI keeps going. */
 size_t hw_pcm_write(const int16_t *frames, size_t count)

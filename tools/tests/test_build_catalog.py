@@ -246,6 +246,24 @@ class ClassifyTests(unittest.TestCase):
         for cat in bc.CATEGORY_OF_SECTION.values():
             self.assertIn(cat, bc.CATEGORIES)
 
+    def test_deck_part_kept_although_graphical_and_big(self):
+        # MPlayer (Media's videos) needs X and GL libraries and is over 300 MB:
+        # the rules would drop it, but a Deck app uses it, so it is a "deck" row
+        pk = world(pkg("mplayer", "libc6, libx11-6, libgl1", section="video", size=4000),
+                   pkg("libc6", size=10000), pkg("libx11-6", size=1000),
+                   pkg("libgl1", "libllvm15", size=500), pkg("libllvm15", size=bc.MAX_TOTAL_KB))
+        got = run(pk, {"mplayer": {"usr/bin/mplayer"}}, image=["libc6"])
+        self.assertEqual(got["mplayer"][:4], ("mplayer", "deck", "media", 4000 + 1000 + 500 + bc.MAX_TOTAL_KB))
+        self.assertEqual(got["mplayer"][5], "mplayer")
+        self.assertIn("Media", got["mplayer"][6])
+        # the hard rules still count: never a part that needs systemd
+        pk["mplayer"]["Depends"] = "libc6, systemd"
+        pk["systemd"] = pkg("systemd")
+        self.assertNotIn("mplayer", run(pk, {"mplayer": {"usr/bin/mplayer"}}, image=["libc6"]))
+        # ... and not when it is already part of the system image
+        pk["mplayer"]["Depends"] = "libc6"
+        self.assertNotIn("mplayer", run(pk, {"mplayer": {"usr/bin/mplayer"}}, image=["libc6", "mplayer"]))
+
 
 class FileTests(unittest.TestCase):
     def setUp(self):
@@ -328,6 +346,9 @@ class FileTests(unittest.TestCase):
         cands = [("a", "prog", "tools", 1, "1", "a", ""), ("b", "prog", "tools", 1, "1", "b", "")]
         got = bc.apply_results(cands, {"a": "ok", "b": {"result": "fail"}})
         self.assertEqual([c[0] for c in got], ["a"])
+        # a Deck part is not a terminal program: kept without an emulator result
+        got = bc.apply_results(cands + [("mplayer", "deck", "media", 1, "1", "mplayer", "")], {"a": "ok"})
+        self.assertEqual([c[0] for c in got], ["a", "mplayer"])
 
 
 class ResultsCacheTests(unittest.TestCase):

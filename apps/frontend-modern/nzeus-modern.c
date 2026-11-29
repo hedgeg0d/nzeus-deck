@@ -504,7 +504,9 @@ static void stop_pad_helper(void)
 }
 
 /* ---------------- another program full screen (hw_fullscreen_run) ---------------- */
-/* The Web app's NetSurf: it draws into the screen itself. Our picture layer
+/* The Web app's NetSurf, Media's videos (MPlayer), the Games app: each draws
+ * into the screen itself (and may use the sound card: ours is let go first,
+ * hw_pcm_release). Our picture layer
  * stays switched on (no blank: the driver then shows whatever is in the screen
  * memory, in the format the program sets), we only stop drawing; this blocks
  * the Deck until the program ends. Afterwards: our colour depth again, a full
@@ -515,6 +517,7 @@ static int run_fullscreen(const char *const argv[])
 {
     if (fb_fd < 0 || !argv || !argv[0]) return -1;
     if (direct) nzeus_display_target(NULL);          /* nothing of ours draws into the screen now */
+    hw_pcm_release();                                /* the sound card is the program's now (a video's sound) */
     pid_t pid = fork();
     if (pid < 0) {
         if (direct) nzeus_display_target((uint16_t *)screen);

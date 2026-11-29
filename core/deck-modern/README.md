@@ -45,6 +45,33 @@ uses a private temporary page cache and removes it when closed. It never
 rewrites the source PDF. See `../../reports/continuation/pdf-reader-20261012.md`
 for current PC and hardware evidence.
 
+## Playing videos
+
+In Media, choose **Videos**. It lists MP4, MKV, AVI, WebM and MOV files in a
+`videos` folder (or the top folder) of the Deck's own folder, of the SD card's
+PC part (`/sdcard`, what a PC sees when the card is in a card reader) and of a
+USB stick, and `nzeus/videos`. A plays one full screen: the Deck hands the screen
+to `nzeus-video` (`hw_fullscreen_run`), which starts MPlayer (`-vo fbdev2`
+straight into `/dev/fb0` in the Deck's 16-bit colour, `-ao alsa`) and
+`nzeus-video-input.py`, which grabs the buttons and sends MPlayer its commands
+through a FIFO: A pause, LEFT/RIGHT 10 s, L1/R1 1 minute, UP/DOWN volume (the
+card's own "Master" volume, kept afterwards), X/Y the time, B or START stop.
+Every picture is fitted into 640 x 480 with its shape kept (black bars).
+
+MPlayer is not part of the system image: with its libraries it is about 80 MB
+to download and 320 MB on the card (it pulls in Mesa and LLVM through Debian's
+dependencies). The App Store lists it as a **Deck part** (catalog kind `deck`,
+`DECK_PARTS` in `tools/appstore/build_catalog.py`): no Home tile, and Media's
+Videos list offers it ("Get the video player") until it is installed.
+
+Speed: there is no graphics chip, so the 900 MHz processor decodes, scales and
+converts every picture. Small videos (up to 640 x 480, e.g. MP4 / H.264 at SD
+size, or MPEG-4 / Xvid AVI) play best; HD videos are shrunk and will stutter.
+MPlayer drops late pictures to keep the sound on time and skips H.264's
+deblocking filter (`skiploopfilter`) to save work. Logs:
+`/tmp/nzeus-video.log` and `/tmp/nzeus-video-input.log`.
+PC tests: `python3 core/deck-modern/tests/test_video.py` (a fake MPlayer).
+
 ## Vehicle discovery and support guides
 
 In Car, press X and choose **Features / vehicle packs**. Press A for vehicle

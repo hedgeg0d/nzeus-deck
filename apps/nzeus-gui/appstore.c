@@ -240,6 +240,7 @@ int as_load(void)
             e->name = f[0];
             e->category = category_of(f[1]);
             e->is_lib = !strcmp(f[2], "lib");
+            e->deck_part = !strcmp(f[2], "deck");
             e->tested = !strcmp(f[3], "T");
             e->size_kb = atoi(f[4]);
             if (e->size_kb < 0) e->size_kb = 0;
@@ -484,8 +485,8 @@ static int home_ready(void)
 void as_home_add(const char *name)
 {
     const AsEntry *e = as_get(as_find(name));
-    /* only programs from the list, never a library, never twice */
-    if (!e || e->is_lib || strlen(name) >= HOME_NAME_LEN || !home_ready() ||
+    /* only programs from the list, never a library or a Deck part, never twice */
+    if (!e || e->is_lib || e->deck_part || strlen(name) >= HOME_NAME_LEN || !home_ready() ||
         as_home_has(name) || home_n >= HOME_MAX) return;
     strcpy(home[home_n++], name);
     home_save();

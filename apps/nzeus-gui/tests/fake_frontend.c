@@ -101,6 +101,12 @@ void battery_reset(void);                 /* core.c: the battery watch */
 lv_obj_t *battery_off_screen(void);
 extern int battery_off_delay_ms;
 int app_media_song_count(void);           /* app_media.c */
+int app_media_video_count(void), app_media_in_videos(void), app_media_video_starting(void), app_media_selected(void);
+const char *app_media_video_result(void), *app_media_info(void), *app_media_title(void), *app_media_row(int i);
+int app_media_open_videos(void);          /* Media > Videos (the App Store opens it) */
+extern const char *media_player_path, *media_video_launcher, *media_card_dir;   /* (fakes below) */
+extern int (*media_usb_mount)(char *out, size_t n);
+extern int (*files_open_video_fn)(const char *path);   /* app_files.c: a video chosen in Files */
 void retro_set_audio_sample_batch(retro_audio_sample_batch_t);
 int app_arduino_connected(void);          /* app_arduino.c */
 lv_obj_t *app_claude_terminal(void);      /* app_claude.c */
@@ -396,6 +402,9 @@ static int fake_fullscreen(const char *const argv[])
     int rc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     return rc == 127 ? -1 : rc;
 }
+
+/* Media's videos: a pretend USB stick (fs_usb_mount_point would mount a real one) */
+static int fake_usb_mount(char *out, size_t n) { snprintf(out, n, "/tmp/fake_usb"); return 1; }
 
 /* a 440 Hz tone, mono 16-bit WAV: `secs` seconds at `rate` (a rate the player must convert) */
 static void make_tone_at(const char *path, int rate, int secs)
@@ -4664,7 +4673,7 @@ int main(int argc, char **argv)
     ui_open_app(APP_MEDIA); frames(3);
     check(apps_focused() && apps_focused()->id == APP_MEDIA && app_media_song_count() == 1 + have_mp3,
           "the Media app lists the songs in the music folder");
-    if (have_mp3) tap(3);                            /* to tone.wav (row 1 = tone.mp3, row 2 = tone.wav) */
+    if (have_mp3) tap(3);                            /* to tone.wav (row 2 = tone.mp3, row 3 = tone.wav) */
     long f0 = sound_frames; sound_peak = 0;
     tap(13); frames(60);                             /* A: play, about 1 second */
     double pos = audio_position();
@@ -4713,6 +4722,166 @@ int main(int argc, char **argv)
         audio_play(0); sound_partial = 0; sound_peak = 0; frames(1);
         check(sound_peak == 0, "audio: pause discards pending sound instead of replaying it");
         audio_close();
+    }
+
+    /* ---- Media: videos (2026-11-30) ----
+     * Media > Videos lists the video files and plays one full screen: it hands
+     * the screen to nzeus/bin/nzeus-video (MPlayer) through hw_fullscreen_run.
+     * Here a FAKE launcher writes the file it was given to a log and exits with
+     * the code the test wants (0 played, 3 MPlayer missing, 4 can't play it);
+     * MPlayer itself is a fake path (there or not = installed or not). The
+     * launcher and the button bridge have their own tests (core/deck-modern/tests/test_video.py). */
+    {
+        #define VID_LOG "/tmp/fake_video_log"
+        #define VID_RC  "/tmp/fake_video_rc"
+        #define VWAIT(cond) for (int w_ = 0; w_ < 300 && !(cond); w_++) frames(1)
+        int app_appstore_state(void);
+        const char *app_appstore_title(void), *app_appstore_text(void);
+        char last[600];
+        const char *old_player = media_player_path, *old_card = media_card_dir;
+        int (*old_usb)(char *, size_t) = media_usb_mount;
+        char *old_cat = getenv("NZ_APPSTORE_CATALOG") ? strdup(getenv("NZ_APPSTORE_CATALOG")) : NULL;
+        if (system("rm -rf /tmp/fake_card /tmp/fake_usb /tmp/fake_elsewhere " NZ_SDCARD "/videos " VID_LOG " " VID_RC
+                   " " NZ_DIR "/appstore && mkdir -p /tmp/fake_card/Videos/trips /tmp/fake_usb/videos /tmp/fake_elsewhere "
+                   NZ_SDCARD "/videos " NZ_DIR "/bin") != 0) {}
+        file_put(NZ_SDCARD "/videos/clip.mp4", "x");
+        file_put(NZ_SDCARD "/videos/notes.txt", "not a video");
+        file_put("/tmp/fake_card/Videos/trips/sea.MKV", "x");          /* (capitals, one folder down) */
+        file_put("/tmp/fake_card/top.webm", "x");
+        file_put("/tmp/fake_usb/videos/film.avi", "x");
+        file_put("/tmp/fake_usb/movie.mov", "x");
+        file_put("/tmp/fake_elsewhere/other.mp4", "x");               /* (outside the video folders) */
+        file_put(NZ_DIR "/bin/nzeus-video",
+                 "#!/bin/sh\n"
+                 "echo \"$*\" >> " VID_LOG "\n"
+                 "rc=$(head -n 1 " VID_RC " 2>/dev/null); sed -i 1d " VID_RC " 2>/dev/null\n"
+                 "exit ${rc:-0}\n");
+        chmod(NZ_DIR "/bin/nzeus-video", 0755);
+        file_put("/tmp/fake_mplayer", "#!/bin/sh\nexit 0\n");
+        chmod("/tmp/fake_mplayer", 0755);
+        file_put("/tmp/fake_video_catalog.tsv", "#nzeus-appstore 1 built=2026-11-30 debian=12.15\n"
+                 "mplayer\tmedia\tdeck\tS\t323160\t2:1.5+svn38408-1\tmplayer\t\tVideo player for Media: plays your videos full screen\n");
+        setenv("NZ_APPSTORE_CATALOG", "/tmp/fake_video_catalog.tsv", 1);
+        media_card_dir = "/tmp/fake_card";
+        media_usb_mount = fake_usb_mount;
+        media_player_path = "/tmp/fake_no_mplayer";                    /* MPlayer not installed yet */
+
+        /* a frontend that can't hand over the screen (the self-test): it says so */
+        hw_fullscreen_run = NULL;
+        ui_open_app(APP_MEDIA); frames(3);
+        check(strstr(app_media_row(1), "Videos |") != NULL && app_media_song_count() >= 1 && app_media_selected() == 2,
+              "Media: row 1 is Videos (Pictures above it, the songs below)");
+        while (app_media_selected() > 1) tap(2);                       /* UP to Videos */
+        tap(13); frames(3);                                            /* A */
+        check(app_media_in_videos() && app_media_video_count() == 5 && strstr(app_media_info(), "can't play videos") &&
+              !strstr(app_media_row(0), "Get the video player"),
+              "Media > Videos: without a frontend that hands over the screen it says it can't play them");
+        tap(14); frames(3);                                            /* B: back to the music */
+        check(apps_focused() && apps_focused()->id == APP_MEDIA && !app_media_in_videos() && app_media_selected() == 1,
+              "Media > Videos: B goes back to the music list (not out of Media)");
+
+        /* MPlayer not installed: the first row gets it from the App Store */
+        hw_fullscreen_run = fake_fullscreen;
+        fullscreen_runs = 0;
+        tap(13); frames(3);
+        check(app_media_in_videos() && app_media_video_count() == 5 && strstr(app_media_row(0), "Get the video player |") &&
+              strstr(app_media_row(1), "sea.MKV | SD card (PC)/Videos/trips") && strstr(app_media_row(2), "top.webm | SD card (PC)") &&
+              strstr(app_media_row(3), "clip.mp4 | /videos") && strstr(app_media_row(4), "movie.mov") &&
+              strstr(app_media_row(5), "film.avi") && !app_media_row(6)[0],
+              "Media > Videos: lists MP4/MKV/AVI/WebM/MOV from the Deck's folder, the card's PC part and a USB stick (A to Z)");
+        check(strstr(app_media_info(), "First get the video player") != NULL,
+              "Media > Videos: without MPlayer it says to get the video player first");
+        save("core_12b_media_videos_get_player");
+        tap(3); tap(3); frames(2);                                     /* DOWN x2: top.webm */
+        tap(13); frames(3);                                            /* A on a video: asks first */
+        check(nzui_active() && fullscreen_runs == 0 && access(VID_LOG, F_OK) != 0,
+              "Media > Videos: A on a video without MPlayer asks to get it (nothing starts)");
+        tap(14); frames(3);                                            /* B: no */
+        while (app_media_selected() > 0) tap(2);
+        tap(13); frames(3);                                            /* A on "Get the video player" */
+        VWAIT(apps_focused() && apps_focused()->id == APP_APPSTORE && app_appstore_state() == 1);
+        check(apps_focused() && apps_focused()->id == APP_APPSTORE && app_appstore_state() == 1 &&
+              !strcmp(app_appstore_title(), "mplayer") && strstr(app_appstore_text(), "Media uses it to play your videos"),
+              "Media > Videos: Get the video player opens the App Store on MPlayer's page");
+        frames(5);
+        save("core_12c_appstore_video_player");
+        tap(14); frames(3); tap(14); frames(3);                        /* B, B: out of the store */
+        check(apps_focused() && apps_focused()->id == APP_MEDIA, "Media > Videos: leaving the App Store comes back to Media");
+
+        /* installed (the store's "open" of an installed Deck part = Media's Videos) */
+        media_player_path = "/tmp/fake_mplayer";
+        if (system("mkdir -p " NZ_DIR "/appstore && echo mplayer > " NZ_DIR "/appstore/installed.txt") != 0) {}
+        app_appstore_open_program("mplayer"); frames(3);
+        VWAIT(strstr(app_appstore_text(), "Installed. Media uses it") != NULL);
+        check(app_appstore_state() == 1 && strstr(app_appstore_text(), "Installed. Media uses it") != NULL,
+              "App Store: MPlayer installed - its page says Media uses it (no Home tile)");
+        tap(13); frames(3);                                            /* A: open it = Media's Videos */
+        check(apps_focused() && apps_focused()->id == APP_MEDIA && app_media_in_videos() &&
+              strstr(app_media_row(0), "sea.MKV") && strstr(app_media_info(), "Pick a video"),
+              "App Store: A on the installed video player opens Media's Videos (no Get row now)");
+        save("core_12d_media_videos");
+        while (app_media_selected() < 2) tap(3);                       /* to clip.mp4 */
+        {                                                              /* a song playing: it stops for the video */
+            char aerr[96];
+            check(audio_open("/tmp/fake_sdcard/music/tone.wav", aerr, sizeof aerr) == 0, "Media > Videos: a song is playing");
+            audio_play(1);
+        }
+        tap(13); frames(1);                                            /* A: play */
+        check(app_media_video_starting() && fullscreen_runs == 0 && strstr(app_media_title(), "Starting clip.mp4"),
+              "Media > Videos: A first shows Starting ... (the player not started yet)");
+        save("core_12e_media_video_starting");
+        VWAIT(!app_media_video_starting());
+        frames(3);
+        check(fullscreen_runs == 1 && file_lines(VID_LOG, 0, last, sizeof last) == 1 &&
+              !strcmp(last, NZ_SDCARD "/videos/clip.mp4") && !strcmp(app_media_video_result(), "ok"),
+              "Media > Videos: then the screen goes to nzeus-video with the video's path");
+        check(!audio_loaded(), "Media > Videos: the music stopped for the video (one speaker)");
+        check(apps_focused() && apps_focused()->id == APP_MEDIA && app_media_in_videos() && app_media_selected() == 2,
+              "Media > Videos: after the video, back in the list on the same video");
+
+        /* the player's answers */
+        file_put(VID_RC, "4\n");
+        tap(13); VWAIT(!app_media_video_starting()); frames(3);
+        check(fullscreen_runs == 2 && !strcmp(app_media_video_result(), "error: Could not play this video (a format MPlayer can't read?)") &&
+              strstr(ui_toast_text(), "Could not play this video"),
+              "Media > Videos: a file MPlayer can't read (exit 4) - it says so");
+        file_put(VID_RC, "3\n");
+        tap(13); VWAIT(!app_media_video_starting()); frames(3);
+        check(!strcmp(app_media_video_result(), "error: The video player is not installed"),
+              "Media > Videos: MPlayer gone (exit 3) - it says it is not installed");
+        file_put(VID_RC, "127\n");
+        tap(13); VWAIT(!app_media_video_starting()); frames(3);
+        check(!strcmp(app_media_video_result(), "error: The video player could not start"),
+              "Media > Videos: the launcher could not run - it says so");
+        ui_toast_hide();
+
+        /* Files: a video opens in Media and plays (also outside the video folders) */
+        unlink(VID_LOG);
+        check(files_open_video_fn != NULL, "Files: videos open in Media");
+        if (files_open_video_fn) files_open_video_fn("/tmp/fake_elsewhere/other.mp4");
+        frames(1);
+        VWAIT(!app_media_video_starting());
+        frames(3);
+        check(fullscreen_runs == 5 && file_lines(VID_LOG, 0, last, sizeof last) == 1 && !strcmp(last, "/tmp/fake_elsewhere/other.mp4") &&
+              app_media_in_videos() && strstr(app_media_row(app_media_selected()), "other.mp4"),
+              "Files: a video chosen in Files plays full screen (Media, Videos list)");
+        tap(14); frames(3); tap(14); frames(3);                        /* B: music, B: out */
+        check(apps_get(APP_MEDIA)->root == NULL, "Media: B, B leaves");
+        if (apps_get(APP_APPSTORE)->root) apps_close(apps_get(APP_APPSTORE));   /* (still open under Media) */
+        frames(3);
+
+        hw_fullscreen_run = NULL;                                      /* (the other tests: no full-screen programs) */
+        fullscreen_runs = 0;
+        media_player_path = old_player;
+        media_card_dir = old_card;
+        media_usb_mount = old_usb;
+        if (old_cat) { setenv("NZ_APPSTORE_CATALOG", old_cat, 1); free(old_cat); }
+        else unsetenv("NZ_APPSTORE_CATALOG");
+        if (system("rm -rf /tmp/fake_card /tmp/fake_usb /tmp/fake_elsewhere " NZ_SDCARD "/videos " NZ_DIR "/appstore "
+                   VID_LOG " " VID_RC " /tmp/fake_video_catalog.tsv /tmp/fake_mplayer") != 0) {}
+        #undef VWAIT
+        #undef VID_LOG
+        #undef VID_RC
     }
 
     /* ---- Arduino: serial monitor on a fake board (a pseudo-terminal) ---- */

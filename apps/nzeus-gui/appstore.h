@@ -9,7 +9,9 @@
  *     #nzeus-appstore 1 built=YYYY-MM-DD debian=12.15
  * then one program per line, 9 fields split by tabs:
  *     name category kind label size_kb version command keys summary
- * (keys is often empty: two tabs in a row). The whole file is read into one
+ * (keys is often empty: two tabs in a row). kind: prog (a program you open),
+ * lib (a Python library) or deck (a part a Deck app uses, e.g. MPlayer for
+ * Media's videos: no Home tile, its app opens instead). The whole file is read into one
  * block of memory; the entries point into it. Freed by as_free().
  *
  * Which programs the store installed: NZ_DIR/appstore/installed.txt (one name
@@ -23,6 +25,8 @@ enum { AS_CAT_INSTALLED, AS_CAT_TESTED, AS_CAT_NZEUS, AS_CAT_GAMES, AS_CAT_TOOLS
 typedef struct {
     const char *name, *summary, *version, *command, *keys;   /* keys: "" or "A=space Y=q" */
     int category, is_lib, tested, size_kb, installed;
+    int deck_part;  /* kind "deck": a part of NZEUS Deck's own apps (MPlayer: Media's
+                     * videos). No Home tile; "open" opens the app that uses it */
     int old;    /* 1 = installed by the store, but this list no longer has it (an update
                  * took it out): shown under Installed so it can be removed; no command,
                  * so it is never opened and gets no Home tile */

@@ -48,6 +48,8 @@
 #include "theme.h"
 #include "ui.h"
 
+int app_media_open_videos(void);                  /* app_media.c: Media > Videos */
+
 #define APPS_SH     NZ_DIR "/bin/nzeus-apps.sh"
 #define STORE_DIR   NZ_DIR "/appstore"
 #define JOB_LOG     STORE_DIR "/job.log"     /* the job's output (on the card: kept after a restart) */
@@ -450,6 +452,8 @@ static void set_hint(void)
     static const char *const h_hide[] = { "A", "Open", "X", "Hide from Home", "Y", "Remove", "B", "Back" };
     static const char *const h_show[] = { "A", "Open", "X", "Show on Home", "Y", "Remove", "B", "Back" };
     static const char *const h_lib[] = { "A", "Open Python", "Y", "Remove", "B", "Back" };
+    static const char *const h_part[] = { "A", "Open Media", "Y", "Remove", "B", "Back" };
+    static const char *const h_media[] = { "A", "Open Media", "B", "Back" };
     static const char *const h_check[] = { "B", "Stop" };
     static const char *const h_open[] = { "A", "Open", "B", "Back" };
     static const char *const h_python[] = { "A", "Open Python", "B", "Back" };
@@ -471,12 +475,13 @@ static void set_hint(void)
         else if (e->old) { h = h_old; n = 2; }
         else if (e->newer) { h = h_update; n = 3; }
         else if (e->is_lib) { h = h_lib; n = 3; }
+        else if (e->deck_part) { h = h_part; n = 3; }
         else { h = as_home_has(e->name) ? h_hide : h_show; n = 4; }
         break;
     case ST_CHECKING: h = h_check; n = 1; break;
     case ST_INSTALLING: case ST_REMOVING: case ST_REPAIRING: n = 0; break;   /* (no button does anything) */
     case ST_DONE:
-        if (S.kind == JOB_INSTALL && e) { h = e->is_lib ? h_python : h_open; n = 2; }
+        if (S.kind == JOB_INSTALL && e) { h = e->is_lib ? h_python : e->deck_part ? h_media : h_open; n = 2; }
         break;
     case ST_BROKEN: h = h_repair; n = 2; break;
     default: break;
@@ -604,6 +609,11 @@ static void details_text(const AsEntry *e, char *s, size_t n)
     if (k < 0 || (size_t)k >= n) return;
     if (e->is_lib)
         snprintf(s + k, n - k, "\n\nUse it in Python:  import %s", e->command);
+    else if (e->deck_part)                           /* (MPlayer: Media's videos; no Home tile) */
+        snprintf(s + k, n - k, "\n\n%s", e->installed ?
+                 "Installed. Media uses it to play your videos: press {accept} to open Media's Videos." :
+                 "Media uses it to play your videos full screen (Media > Videos). No graphics chip: "
+                 "small videos (up to 640 x 480) play best.");
     else if (e->installed)
         snprintf(s + k, n - k, "\n\nInstalled. %s", as_home_has(e->name) ? "On the Home screen." : "Hidden from the Home screen.");
 }
@@ -676,7 +686,8 @@ static void show(void)
     case ST_DONE:
         if (S.kind == JOB_REMOVE) {
             lv_label_set_text_fmt(S.title, "Removed: %s", S.name);
-            lv_label_set_text(S.body, "Its Home screen tile is gone too.");
+            lv_label_set_text(S.body, e && e->deck_part ? "Media can't play videos until it is installed again."
+                                                        : "Its Home screen tile is gone too.");
         } else if (S.queue_total > 1 && as_get(S.detail)) {
             char label[64];
             app_label(as_get(S.detail), label, sizeof label);
@@ -689,6 +700,7 @@ static void show(void)
             char label[64];
             app_label(parent, label, sizeof label);
             if (e && e->is_lib) nz_button_text_fmt(S.body, "Use it in Python:  import %s\n\nPress {accept} to open Python.", e->command);
+            else if (e && e->deck_part) nz_button_text(S.body, "Media can play videos now.\n\nPress {accept} to open Media's Videos.");
             else if (e && e->nzapp && nzapps_read(e->name, &ai) == 0 && !strcmp(ai.type, "hub"))
                 nz_button_text(S.body, "Next: press {back} and add its emulators on its page (Install all).\n\n"
                                           "Press {accept} to open it. Its tile is on the Home screen, "
@@ -936,6 +948,7 @@ static void open_program(const AsEntry *e)
 {
     if (e->old) ui_toast("This program is no longer in the App Store list. Y removes it.");
     else if (e->is_lib) ui_open_app(APP_PYTHON);
+    else if (e->deck_part) app_media_open_videos();  /* (MPlayer: the app that uses it) */
     else if (e->nzapp) nzapps_open(e->name);         /* its games list, then it runs full screen */
     else app_runprog_open_fit(e->command, e->keys, e->category == AS_CAT_GAMES);   /* games fit the screen */
 }
@@ -1158,7 +1171,7 @@ static int key(NzApp *a, int k)
         if (k == NZ_KEY_A && all_row_chosen()) ask_install_all();
         else if (k == NZ_KEY_A) { if (e->installed && !e->newer) open_program(e); else ask_install(); }
         else if (k == NZ_KEY_Y) ask_remove();
-        else if (k == NZ_KEY_X && e->installed && !e->is_lib && !e->old) {   /* Hide from Home / Show on Home */
+        else if (k == NZ_KEY_X && e->installed && !e->is_lib && !e->deck_part && !e->old) {   /* Hide from Home / Show on Home */
             if (as_home_has(e->name)) as_home_remove(e->name); else as_home_add(e->name);
             home_refresh();
             show();

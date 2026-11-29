@@ -212,6 +212,12 @@ int fs_is_audio_file(const char *name)
     return has_ext(name, ext);
 }
 
+int fs_is_video_file(const char *name)
+{
+    static const char *const ext[] = { "mp4", "mkv", "avi", "webm", "mov", NULL };
+    return has_ext(name, ext);
+}
+
 int fs_file_icon(const char *name, int is_dir)
 {
     static const char *const code[] = { "py", "sh", "c", "h", "cpp", "hpp", "ino", "js", "html", "css", "json", NULL };

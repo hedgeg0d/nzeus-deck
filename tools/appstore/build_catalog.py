@@ -98,8 +98,19 @@ NOT_PY_LIBS = re.compile(r"(-dev$|-doc$|-dbg$|-dbgsym$)")
 
 SUMMARY_MAX = 60
 
+# Parts of NZEUS Deck's own apps that the store installs on first use: in the
+# list even though the rules below would leave them out (they need the screen,
+# they are big), because a Deck app uses them, not the owner directly. Kind
+# "deck" in the list: no Home tile; opening one opens its app.
+#   name -> (category, summary)
+DECK_PARTS = {
+    # Media > Videos plays videos full screen with MPlayer (core/deck-modern/nzeus-video)
+    "mplayer": ("media", "Video player for Media: plays your videos full screen"),
+}
+
 # One catalog entry: (name, kind, category, size_kb, version, command, summary)
-# kind is "prog" (a program you open) or "lib" (a Python library).
+# kind is "prog" (a program you open), "lib" (a Python library) or "deck"
+# (a part of a Deck app, DECK_PARTS).
 
 
 # ---------------------------------------------------------------- reading files
@@ -458,6 +469,8 @@ def classify(pk, contents, image_pkgs, stats=None, image_versions=None):
 
     result = []
     for name in sorted(pk):
+        if name in DECK_PARTS:  # (their own rules: after this loop)
+            continue
         files = contents.get(name, set())
         commands = pick_command(files)
         # A python3-* package with a module under dist-packages is a library,
@@ -518,18 +531,32 @@ def classify(pk, contents, image_pkgs, stats=None, image_versions=None):
         stats["final " + kind] += 1
         result.append((name, kind, category, size_kb, pk[name].get("Version", ""),
                        command, pk[name].get("Description", "")))
+
+    # The Deck's own parts: only the hard rules count - the package must be
+    # there, installable here (nothing blocked or missing) and must never
+    # remove a part of the system image.
+    for name, (category, summary) in sorted(DECK_PARTS.items()):
+        if name not in pk or name in image_pkgs:
+            continue
+        if blocked(name) or conflicts_with_image(closure(name)):
+            stats["out: deck part can't be installed"] += 1
+            continue
+        size_kb = sum(size_kb_of(pk[x]) for x in closure(name) if x not in image_pkgs)
+        stats["final deck"] += 1
+        result.append((name, "deck", category, size_kb, pk[name].get("Version", ""), name, summary))
     return result
 
 
 def apply_results(entries, results):
-    """Keep only entries whose emulator-test result is ok.
+    """Keep only entries whose emulator-test result is ok (and the Deck's own
+    parts: they are not terminal programs, the emulator test can't run them).
     results maps name -> "ok" or name -> {"result": "ok", ...}."""
     kept = []
     for e in entries:
         r = results.get(e[0])
         if isinstance(r, dict):
             r = r.get("result")
-        if r == "ok":
+        if r == "ok" or e[1] == "deck":
             kept.append(e)
     return kept
 

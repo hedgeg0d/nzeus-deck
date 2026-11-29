@@ -23,6 +23,7 @@ CATALOG = (
     "nethack-console\tgames\tprog\tS\t6000\t3.6\tnethack\t\tRoguelike game\n"
     "ninvaders\tgames\tprog\tT\t200\t0.1\tninvaders\t\tSpace invaders\n"
     "python3-serial\tpython\tlib\tS\t420\t3.5\tserial\t\tSerial port access\n"
+    "mplayer\tmedia\tdeck\tS\t323160\t1.5\tmplayer\t\tVideo player for Media\n"
 )
 
 SOURCES = (
@@ -578,6 +579,13 @@ class Apps(unittest.TestCase):
         result = self.run_apps("install", "python3-serial")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(self.installed(), ["python3-serial"])
+        self.assertIsNone(self.home())
+
+    def test_a_deck_part_gets_no_home_tile(self):
+        # MPlayer is installed for Media's videos (kind "deck"): no tile of its own
+        result = self.run_apps("install", "mplayer")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.installed(), ["mplayer"])
         self.assertIsNone(self.home())
 
     def test_failed_install_leaves_home_txt_alone(self):

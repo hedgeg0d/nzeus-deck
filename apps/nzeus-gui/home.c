@@ -341,8 +341,8 @@ static void look_up(Prog *p, int n)
         p[i].looked_up = 1;
         const AsEntry *e = as_get(as_find(p[i].name));
         /* no tile for a name the list doesn't know (or no longer has), a library,
-         * or a command too long to keep */
-        if (!e || e->old || e->is_lib || strlen(e->command) >= sizeof p[i].command) continue;
+         * a part of a Deck app (MPlayer), or a command too long to keep */
+        if (!e || e->old || e->is_lib || e->deck_part || strlen(e->command) >= sizeof p[i].command) continue;
         if (!strcmp(e->name, RETRO_APP)) continue;   /* Retro Games: its tile is on page 1 */
         snprintf(p[i].command, sizeof p[i].command, "%s", e->command);
         snprintf(p[i].keys, sizeof p[i].keys, "%s", e->keys);
