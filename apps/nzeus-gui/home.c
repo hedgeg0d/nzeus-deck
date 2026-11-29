@@ -13,12 +13,15 @@
  * themselves as programs are installed and removed.
  * The D-pad moves the selection (past the right edge: the next page, past
  * the left edge: the page before), L1 / R1 = a page back / on, A opens.
- * Colours and fonts come from the theme (theme.h), icons from icons.c. */
+ * Colours and fonts come from the theme (theme.h), icons from icons.c.
+ * The names and hints are in the language in use (i18n.h): Settings >
+ * Appearance > Language redraws them at once. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "lvgl.h"
 #include "home.h"
+#include "i18n.h"
 #include "appstore.h"
 #include "app_runprog.h"
 #include "nzapps.h"
@@ -63,6 +66,7 @@ static const int grid[TILE_COUNT] = {
 static lv_obj_t *home_scr;          /* the screen Home is on */
 static lv_obj_t *tiles[TILE_COUNT]; /* the tiles of the page shown (NULL = no tile there) */
 static lv_obj_t *dots;              /* the row of page dots */
+static lv_obj_t *hint_bar;          /* the bar at the bottom (button hints) */
 static lv_obj_t *status_right;      /* Wi-Fi, battery, clock */
 static lv_obj_t *badge;             /* e.g. "CLAUDE" while Claude can reach the console */
 static int page;                    /* the page shown: 0 = page 1 */
@@ -197,11 +201,12 @@ const void *home_tile_icon_src(int i)
     return lv_img_get_src(lv_obj_get_child(tiles[i], 0));
 }
 
+/* (page 1's names and the App Store tile in the language in use; a program's name stays as it is) */
 const char *home_tile_name(int i)
 {
     if (i < 0 || i >= tiles_on(page)) return NULL;
-    if (page == 0) return grid_name(i);
-    if (page == 1 && i == 0) return names[APP_APPSTORE];
+    if (page == 0) return tr(grid_name(i));
+    if (page == 1 && i == 0) return tr(names[APP_APPSTORE]);
     const Prog *p = prog_at(page, i);
     return p ? p->name : NULL;
 }
@@ -234,12 +239,13 @@ static lv_obj_t *make_tile(int i, int icon_id, const char *key, const char *fall
     lv_obj_t *icon = lv_img_create(t);
     iconpack_show(icon, pic, icon_id, 48);
     lv_obj_align(icon, LV_ALIGN_CENTER, 0, pic ? -12 : -14);
-    lv_obj_t *nm = th_label(t, text, TS_TEXT);
+    lv_obj_t *nm = th_label(t, "", TS_TEXT);
     if (page > 0) {                       /* a program's name can be long: one line, "..." at the end */
         lv_label_set_long_mode(nm, LV_LABEL_LONG_DOT);
         lv_obj_set_size(nm, tw - 8, lv_font_get_line_height(lv_obj_get_style_text_font(nm, 0)));
         lv_obj_set_style_text_align(nm, LV_TEXT_ALIGN_CENTER, 0);
     }
+    i18n_label(nm, text);                 /* (an Arabic name: joined, right to left) */
     lv_obj_align(nm, LV_ALIGN_CENTER, 0, pic ? 40 : 30);
     /* Retro Games not installed yet: a small download sign on its icon, so A
      * opening the App Store (to install it) is no surprise */
@@ -296,9 +302,9 @@ static void show_page(int pg, int sel)
     int n = tiles_on(pg);
     for (int i = 0; i < n; i++) {
         if (pg == 0)
-            tiles[i] = make_tile(i, grid_icon(i), grid_key(i), NULL, grid_name(i));
+            tiles[i] = make_tile(i, grid_icon(i), grid_key(i), NULL, tr(grid_name(i)));
         else if (pg == 1 && i == 0)
-            tiles[i] = make_tile(i, ICON_STORE, "appstore", NULL, names[APP_APPSTORE]);
+            tiles[i] = make_tile(i, ICON_STORE, "appstore", NULL, tr(names[APP_APPSTORE]));
         else {
             const Prog *p = prog_at(pg, i);
             char key[112];
@@ -460,6 +466,25 @@ const char *home_badge_text(void)                    /* the badge's text, "" whe
     return badge && !lv_obj_has_flag(badge, LV_OBJ_FLAG_HIDDEN) ? lv_label_get_text(badge) : "";
 }
 
+/* the hint bar's row: which buttons do what (in the language in use) */
+static void show_hints(void)
+{
+    static const char *const hints[] = { "D-pad", "Move", "A", "Open", "Y", "Tools", "START", "Settings", "SELECT", "Desktop" };
+    lv_obj_clean(hint_bar);
+    lv_obj_t *h = nz_hints(hint_bar, hints, 5);
+    lv_obj_center(h);
+}
+lv_obj_t *home_hint_row(void) { return hint_bar ? lv_obj_get_child(hint_bar, 0) : NULL; }   /* (tests) */
+lv_obj_t *home_tile_obj(int i) { return i >= 0 && i < TILE_COUNT ? tiles[i] : NULL; }      /* (tests) */
+
+/* The language changed (or, in Arabic, the theme): the tiles' names and the hints again */
+static void words_changed(void)
+{
+    if (!home_scr) return;
+    show_page(page, selected);
+    show_hints();
+}
+
 /* ------------------------------------------------------------ opening tiles */
 
 static void open_tools(void);
@@ -536,12 +561,11 @@ void home_create(void)
     show_page(0, 0);
 
     /* hint bar */
-    lv_obj_t *hint = th_box(scr, TS_BAR);
-    lv_obj_set_size(hint, 640, HINT_H);
-    lv_obj_set_pos(hint, 0, 480 - HINT_H);
-    static const char *const hints[] = { "D-pad", "Move", "A", "Open", "Y", "Tools", "START", "Settings", "SELECT", "Desktop" };
-    lv_obj_t *h = nz_hints(hint, hints, 5);
-    lv_obj_center(h);
+    hint_bar = th_box(scr, TS_BAR);
+    lv_obj_set_size(hint_bar, 640, HINT_H);
+    lv_obj_set_pos(hint_bar, 0, 480 - HINT_H);
+    show_hints();
+    i18n_on_change(words_changed);
 
     /* each time Home is on screen again, home.txt is read again */
     lv_obj_remove_event_cb(scr, home_shown);
@@ -558,9 +582,11 @@ static void tools_chosen(int c, void *ctx)
 /* the extra tools (the Y button) */
 static void open_tools(void)
 {
-    static const char *const items[] = { "Task Manager", "Calculator", "Notes", "Clock", "Images", "WhatsApp", "Probe", "Dev toolbox", "Health", "Bluetooth scanner", "Update NZEUS Deck", "App Store", "Screenshot" };
+    static const char *const names_en[] = { "Task Manager", "Calculator", "Notes", "Clock", "Images", "WhatsApp", "Probe", "Dev toolbox", "Health", "Bluetooth scanner", "Update NZEUS Deck", "App Store", "Screenshot" };
     static const char *const keys[] = { "taskmanager", "calculator", "notes", "clock", "images", "whatsapp", "probe", "devtools", "health", "bluetooth", "update", "appstore", "screenshot" };
-    nz_menu_pics("Tools", items, keys, 13, tools_chosen, NULL);
+    const char *items[13];
+    for (int i = 0; i < 13; i++) items[i] = tr(names_en[i]);    /* (in the language in use) */
+    nz_menu_pics(tr("Tools"), items, keys, 13, tools_chosen, NULL);
 }
 
 /* The buttons held in the last frame (core.c -> ui_buttons, every frame).

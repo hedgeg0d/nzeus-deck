@@ -26,9 +26,14 @@
  * would leave things broken), so its job lives outside the app, in a session
  * of its own (setsid). Its output goes to NZ_DIR/appstore/job.log and what it
  * is to job.txt ("install ninvaders"): opening the store again, even after a
- * Deck restart, picks it up. */
+ * Deck restart, picks it up.
+ *
+ * The store's own words are in the language in use (i18n.h); the programs'
+ * names and summaries come from Debian and stay in English. In Arabic the
+ * lists read from the right. */
 #include <errno.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,6 +42,8 @@
 #include <unistd.h>
 #include "lvgl.h"
 #include "app_runprog.h"
+#include "artext.h"
+#include "i18n.h"
 #include "nzapps.h"
 #include "iconpack.h"
 #include "apps.h"
@@ -119,6 +126,20 @@ static void reinstall_next(int done);
 static void to_list(void);
 
 /* ---------------------------------------------------------------- small helpers */
+
+/* printf into label l (fmt is already in the language in use: passed through tr) */
+static void set_words(lv_obj_t *l, const char *fmt, ...)
+{
+    char text[1400];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof text, fmt, ap);
+    va_end(ap);
+    i18n_label(l, text);                             /* (Arabic: joined, right to left) */
+}
+
+/* "s" after a number in an English plural; Arabic sentences don't use it (i18n.h) */
+#define PLURAL(n) tr_s(n)
 
 /* 90 -> "0.1 MB", 2150 -> "2.1 MB", 61000 -> "60 MB" */
 static void size_text(long kb, char *out, size_t n)
@@ -260,7 +281,7 @@ static void start_job(int kind, const char *program)
     static const char *const words[] = { "", "install", "remove", "repair" };
     char cmd[200], name[96];
     snprintf(name, sizeof name, "%s", kind == JOB_REPAIR ? "" : program);   /* (a copy: it may be S.name itself) */
-    if (kind != JOB_REPAIR && !safe_name(name)) { set_error("That is not a program name."); S.state = ST_ERROR; show(); return; }
+    if (kind != JOB_REPAIR && !safe_name(name)) { set_error("That is not a program name."); S.state = ST_ERROR; show(); return; }   /* (shown with tr) */
     mkdir(STORE_DIR, 0755);
     FILE *f = fopen(JOB_INFO, "w");                  /* (so it is known after a restart too) */
     if (f) { fprintf(f, "%s%s%s\n", words[kind], name[0] ? " " : "", name); fclose(f); }
@@ -334,19 +355,19 @@ static void finish_job(void)
 
 static const char *cat_name(int c)
 {
-    static char text[64];
-    if (c == CAT_SEARCH) { snprintf(text, sizeof text, "Search: %s", S.search); return text; }
-    if (c == AS_CAT_TESTED) return "Tested";        /* (the star in as_category_name isn't in the fonts) */
-    return as_category_name(c);
+    static char text[160];
+    if (c == CAT_SEARCH) { snprintf(text, sizeof text, tr("Search: %s"), S.search); return text; }
+    if (c == AS_CAT_TESTED) return tr("Tested");    /* (the star in as_category_name isn't in the fonts) */
+    return tr(as_category_name(c));
 }
 
 /* the program rows' texts: "Games - Slide tiles to reach 2048" and "installed" or its size
  * (an NZEUS app: "Games - community app - ...", and "update" when one is ready) */
 static void row_texts(const AsEntry *e, char *sub, size_t sn, char *right, size_t rn)
 {
-    snprintf(sub, sn, "%s - %s%s", as_category_name(e->category), e->nzapp ? "community app - " : "", e->summary);
-    if (e->installed && e->newer) snprintf(right, rn, "update");
-    else if (e->installed) snprintf(right, rn, "installed");
+    snprintf(sub, sn, "%s - %s%s", tr(as_category_name(e->category)), e->nzapp ? tr("community app - ") : "", e->summary);
+    if (e->installed && e->newer) snprintf(right, rn, "%s", tr("update"));
+    else if (e->installed) snprintf(right, rn, "%s", tr("installed"));
     else size_text(e->size_kb, right, rn);
 }
 
@@ -367,15 +388,15 @@ static void show_head(void)
     char count[16];
     if (S.nidx >= 1000) snprintf(count, sizeof count, "%d,%03d", S.nidx / 1000, S.nidx % 1000);   /* 7,012 */
     else snprintf(count, sizeof count, "%d", S.nidx);
-    lv_label_set_text_fmt(S.head, "%s: %s program%s", cat_name(S.cat), count, S.nidx == 1 ? "" : "s");
-    if (pages > 1) lv_label_set_text_fmt(S.page_lbl, "Page %d of %d", S.page + 1, pages);
-    else lv_label_set_text(S.page_lbl, "");
+    set_words(S.head, tr(S.nidx == 1 ? "%s: %s program" : "%s: %s programs"), cat_name(S.cat), count);
+    if (pages > 1) set_words(S.page_lbl, tr("Page %d of %d"), S.page + 1, pages);
+    else i18n_label(S.page_lbl, "");
 }
 
 /* the rows of the current page (sel: the row to select) */
 static void fill_page(int sel)
 {
-    char sub[160], right[24];
+    char sub[300], right[48];
     nzlist_clear(S.right);
     int from = S.page * PAGE, to = from + PAGE < S.nidx ? from + PAGE : S.nidx;
     for (int i = from; i < to; i++) {
@@ -386,6 +407,7 @@ static void fill_page(int sel)
         snprintf(key, sizeof key, "prog-%s", e->name);
         if (r >= 0) iconpack_show(nzlist_icon_obj(S.right, r), iconpack_get2(key, home_category_key(e->category), 32), -1, 20);
     }
+    nzlist_fit(S.right);                            /* (Arabic: long lines cut with "...") */
     if (nzlist_count(S.right)) nzlist_select(S.right, sel);
     if (!nzlist_count(S.right)) S.on_progs = 0;     /* nothing to move to */
     mark_focus();
@@ -424,6 +446,7 @@ static int build_categories(void)
             iconpack_show(nzlist_icon_obj(S.left, i), iconpack_get(home_category_key(S.cats[i]), 24), -1, 20);
         if (S.cats[i] == S.cat) sel = i;
     }
+    nzlist_fit(S.left);
     nzlist_select(S.left, sel);
     return S.cats[sel];
 }
@@ -506,8 +529,11 @@ static void set_hint(void)
     default: break;
     }
     if (S.hint) lv_obj_del(S.hint);
-    if (n) S.hint = nz_hints(S.hint_bar, h, n);
-    else S.hint = th_label(S.hint_bar, "Please wait until it is done", TS_SMALL);
+    if (n) S.hint = nz_hints(S.hint_bar, h, n);               /* (nz_hints translates the words) */
+    else {
+        S.hint = th_label(S.hint_bar, "", TS_SMALL);
+        i18n_label(S.hint, tr("Please wait until it is done"));
+    }
     lv_obj_center(S.hint);
 }
 
@@ -554,23 +580,24 @@ static void show_parts(const AsEntry *pg)
     if (!n) { lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN); S.prog = S.detail >= 0 ? S.detail : S.prog; S.parts_for = -1; return; }
     int m = missing_parts(pg, miss, &kb);
     int fresh = S.parts_for != as_find(pg->name);
-    char label[64], sub[80], size[24];
+    char label[64], sub[200], size[24];
     nzlist_clear(S.parts);
     app_label(pg, label, sizeof label);
-    nzlist_add(S.parts, -1, label, "The app itself",
-               pg->installed ? (pg->newer ? "update" : "installed") : "not installed");
+    nzlist_add(S.parts, -1, label, tr("The app itself"),
+               tr(pg->installed ? (pg->newer ? "update" : "installed") : "not installed"));
     if (pg->installed && m >= 2) {
         size_text(kb, size, sizeof size);
-        snprintf(sub, sizeof sub, "The %d %s not installed yet, %s", m, parts_word(pg), size);
-        S.all_row = nzlist_add(S.parts, -1, "Install all", sub, "");
+        snprintf(sub, sizeof sub, tr("The %d %s not installed yet, %s"), m, tr(parts_word(pg)), size);
+        S.all_row = nzlist_add(S.parts, -1, tr("Install all"), sub, "");
     }
     S.part_row0 = nzlist_count(S.parts);
     for (int i = 0; i < n; i++) {
         const AsEntry *p = as_get(parts[i]);
         nzlist_add(S.parts, -1, p->summary && p->summary[0] ? p->summary : p->name, p->name,
-                   p->installed ? (p->newer ? "update" : "installed") : "not installed");
+                   tr(p->installed ? (p->newer ? "update" : "installed") : "not installed"));
     }
     int rows = nzlist_count(S.parts);
+    nzlist_fit(S.parts);
     if (fresh) {
         sel = 0;
         if (pg->installed && S.all_row >= 0) sel = S.all_row;
@@ -714,52 +741,52 @@ static void details_text(const AsEntry *e, char *s, size_t n)
 {
     char size[24];
     if (e->old) {
-        snprintf(s, n, "This program is no longer in the App Store list: an update took it out, "
-                       "so it may not work on this console.\n\nPress Y to remove it.");
+        snprintf(s, n, "%s", tr("This program is no longer in the App Store list: an update took it out, "
+                                "so it may not work on this console.\n\nPress Y to remove it."));
         return;
     }
     size_text(e->size_kb, size, sizeof size);
     if (e->nzapp) {                                  /* not from Debian: say whose it is, and its license */
-        int k = snprintf(s, n, "%s\n\nBy %s, a community developer (not part of Debian or NZEUS Deck)\n"
-                               "License %s   Version %s (tested on the console)   %s",
+        int k = snprintf(s, n, tr("%s\n\nBy %s, a community developer (not part of Debian or NZEUS Deck)\n"
+                                  "License %s   Version %s (tested on the console)   %s"),
                          e->summary, e->author, e->license, e->version, size);
         if (k < 0 || (size_t)k >= n) return;
         if (e->category == AS_CAT_GAMES) {
             NzAppInfo ai;
             if (e->installed && nzapps_read(e->name, &ai) == 0 && ai.system[0])
-                k += snprintf(s + k, n - k, "\n\nYour games go in:  %s/%s\nBIOS files (if needed):  %s",
+                k += snprintf(s + k, n - k, tr("\n\nYour games go in:  %s/%s\nBIOS files (if needed):  %s"),
                               nzapps_roms_dir(), ai.system, nzapps_bios_dir());
             else
-                k += snprintf(s + k, n - k, "\n\nYour games go in:  %s/<system>\nBIOS files (if needed):  %s",
+                k += snprintf(s + k, n - k, tr("\n\nYour games go in:  %s/<system>\nBIOS files (if needed):  %s"),
                               nzapps_roms_dir(), nzapps_bios_dir());
         }
         if (k < 0 || (size_t)k >= n) return;
         int parts[PARTS_MAX], np = parts_of(e, parts), have = 0;
         for (int i = 0; i < np; i++) have += as_get(parts[i])->installed;
-        if (np) k += snprintf(s + k, n - k, "\n\n%s: %d of %d installed",
-                              e->category == AS_CAT_GAMES ? "Emulators" : "Parts", have, np);
+        if (np) k += snprintf(s + k, n - k, tr("\n\n%s: %d of %d installed"),
+                              tr(e->category == AS_CAT_GAMES ? "Emulators" : "Parts"), have, np);
         if (k < 0 || (size_t)k >= n) return;
         if (e->installed && e->newer)
-            snprintf(s + k, n - k, "\n\nA newer version was tested. Press {accept} to update.");
+            snprintf(s + k, n - k, "%s", tr("\n\nA newer version was tested. Press {accept} to update."));
         else if (e->installed)
-            snprintf(s + k, n - k, "\n\nInstalled. %s", as_home_has(e->name) ? "On the Home screen." : "Hidden from the Home screen.");
+            snprintf(s + k, n - k, tr("\n\nInstalled. %s"), tr(as_home_has(e->name) ? "On the Home screen." : "Hidden from the Home screen."));
         return;
     }
-    int k = snprintf(s, n, "%s\n\n%s\n\nSize %s     Version %s     %s",
+    int k = snprintf(s, n, tr("%s\n\n%s\n\nSize %s     Version %s     %s"),
                      e->summary,
-                     e->tested ? "Tested: tried on a real NZEUS Deck." :
-                                 "Should run: a Debian program for this console, not tried on one yet.",
-                     size, e->version, as_category_name(e->category));
+                     tr(e->tested ? "Tested: tried on a real NZEUS Deck." :
+                                    "Should run: a Debian program for this console, not tried on one yet."),
+                     size, e->version, tr(as_category_name(e->category)));
     if (k < 0 || (size_t)k >= n) return;
     if (e->is_lib)
-        snprintf(s + k, n - k, "\n\nUse it in Python:  import %s", e->command);
+        snprintf(s + k, n - k, tr("\n\nUse it in Python:  import %s"), e->command);
     else if (e->deck_part)                           /* (MPlayer: Media's videos; no Home tile) */
         snprintf(s + k, n - k, "\n\n%s", e->installed ?
-                 "Installed. Media uses it to play your videos: press {accept} to open Media's Videos." :
-                 "Media uses it to play your videos full screen (Media > Videos). No graphics chip: "
-                 "small videos (up to 640 x 480) play best.");
+                 tr("Installed. Media uses it to play your videos: press {accept} to open Media's Videos.") :
+                 tr("Media uses it to play your videos full screen (Media > Videos). No graphics chip: "
+                    "small videos (up to 640 x 480) play best."));
     else if (e->installed)
-        snprintf(s + k, n - k, "\n\nInstalled. %s", as_home_has(e->name) ? "On the Home screen." : "Hidden from the Home screen.");
+        snprintf(s + k, n - k, tr("\n\nInstalled. %s"), tr(as_home_has(e->name) ? "On the Home screen." : "Hidden from the Home screen."));
 }
 
 /* the job's step and percent: "Downloading  45%" */
@@ -767,13 +794,13 @@ static void progress_text(char *s, size_t n)
 {
     static const char *const steps[] = { "Starting", "Getting Debian's list of programs (first time only, about a minute)",
                                          "Downloading", "Installing" };
-    if (S.pct >= 0) snprintf(s, n, "%s  %d%%", steps[S.step], S.pct);
-    else snprintf(s, n, "%s...", steps[S.step]);
+    if (S.pct >= 0) snprintf(s, n, "%s  %d%%", tr(steps[S.step]), S.pct);
+    else snprintf(s, n, "%s...", tr(steps[S.step]));
 }
 
 static void show(void)
 {
-    char s[700], p[160];
+    char s[1400], p[300];
     const AsEntry *e = as_get(S.prog);
     int list = S.state == ST_LIST;
     if (list) lv_obj_clear_flag(S.panes, LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(S.panes, LV_OBJ_FLAG_HIDDEN);
@@ -794,38 +821,37 @@ static void show(void)
     case ST_DETAILS: {
         const AsEntry *pg = as_get(S.detail >= 0 ? S.detail : S.prog);
         if (!pg) break;
-        lv_label_set_text(S.title, pg->name);
+        i18n_label(S.title, pg->name);
         details_text(pg, s, sizeof s);
         nz_button_text(S.body, s);                  /* ({accept}: follows Settings > Controls) */
         show_parts(pg);
         break;
     }
     case ST_CHECKING:
-        lv_label_set_text(S.title, "Checking...");
-        if (S.kind == JOB_REMOVE) lv_label_set_text_fmt(S.body, "Working out what removing %s involves. This takes about 20 seconds.", S.name);
-        else if (S.step == STEP_LISTS) lv_label_set_text(S.body, "Getting Debian's list of programs. First time only, about a minute.");
-        else lv_label_set_text_fmt(S.body, "Working out what %s needs. This takes about 30 seconds.", S.name);
+        set_words(S.title, "%s", tr("Checking..."));
+        if (S.kind == JOB_REMOVE) set_words(S.body, tr("Working out what removing %s involves. This takes about 20 seconds."), S.name);
+        else if (S.step == STEP_LISTS) set_words(S.body, "%s", tr("Getting Debian's list of programs. First time only, about a minute."));
+        else set_words(S.body, tr("Working out what %s needs. This takes about 30 seconds."), S.name);
         break;
     case ST_INSTALLING:
         if (S.kind == JOB_NONE) {
-            lv_label_set_text(S.title, "Working...");
-            lv_label_set_text(S.body, "Another install or removal is running. Please wait until it is done.");
+            set_words(S.title, "%s", tr("Working..."));
+            set_words(S.body, "%s", tr("Another install or removal is running. Please wait until it is done."));
             break;
         }
         if (S.queue_total > 1)
-            lv_label_set_text_fmt(S.title, "Installing %d of %d: %s...", S.queue_done + 1, S.queue_total, S.name);
-        else lv_label_set_text_fmt(S.title, "Installing %s...", S.name);
+            set_words(S.title, tr("Installing %d of %d: %s..."), S.queue_done + 1, S.queue_total, S.name);
+        else set_words(S.title, tr("Installing %s..."), S.name);
         progress_text(p, sizeof p);
-        snprintf(s, sizeof s, "%s\n\nKeep the charger in. Closing the App Store doesn't stop it.", p);
-        lv_label_set_text(S.body, s);
+        set_words(S.body, tr("%s\n\nKeep the charger in. Closing the App Store doesn't stop it."), p);
         break;
     case ST_REMOVING:
-        lv_label_set_text_fmt(S.title, "Removing %s...", S.name);
-        lv_label_set_text(S.body, "Please wait until it is done.");
+        set_words(S.title, tr("Removing %s..."), S.name);
+        set_words(S.body, "%s", tr("Please wait until it is done."));
         break;
     case ST_REPAIRING:
-        lv_label_set_text(S.title, "Repairing...");
-        lv_label_set_text(S.body, "Finishing the interrupted install. Please wait until it is done.");
+        set_words(S.title, "%s", tr("Repairing..."));
+        set_words(S.body, "%s", tr("Finishing the interrupted install. Please wait until it is done."));
         break;
     case ST_REINSTALL: {                             /* (after install.bat: see "install again") */
         char names[300], size[24];
@@ -844,61 +870,66 @@ static void show(void)
         if (S.reinstall) {                           /* "Install again": how many came back */
             int ok = S.queue_total - S.failed;
             if (!S.failed) {
-                lv_label_set_text_fmt(S.title, "Installed again: %d program%s", ok, ok == 1 ? "" : "s");
-                lv_label_set_text(S.body, "They are back, and so are their Home screen tiles.");
+                set_words(S.title, ok == 1 ? tr("Installed again: %d program") : tr("Installed again: %d programs"), ok);
+                set_words(S.body, "%s", tr("They are back, and so are their Home screen tiles."));
             } else {
-                lv_label_set_text_fmt(S.title, "Installed again: %d of %d programs", ok, S.queue_total);
-                snprintf(s, sizeof s, "Could not install: %s\n\n%s\n\nThe App Store offers %s again the next time it opens.",
-                         S.failed_names, S.failed_why, S.failed == 1 ? "it" : "them");
+                set_words(S.title, tr("Installed again: %d of %d programs"), ok, S.queue_total);
+                snprintf(s, sizeof s, S.failed == 1 ? tr("Could not install: %s\n\n%s\n\nThe App Store offers it again the next time it opens.")
+                                                    : tr("Could not install: %s\n\n%s\n\nThe App Store offers them again the next time it opens."),
+                         S.failed_names, S.failed_why);
                 nz_button_text(S.body, s);
             }
         } else if (S.kind == JOB_REMOVE) {
-            lv_label_set_text_fmt(S.title, "Removed: %s", S.name);
-            lv_label_set_text(S.body, e && e->deck_part ? "Media can't play videos until it is installed again."
-                                                        : "Its Home screen tile is gone too.");
+            set_words(S.title, tr("Removed: %s"), S.name);
+            set_words(S.body, "%s", e && e->deck_part ? tr("Media can't play videos until it is installed again.")
+                                                      : tr("Its Home screen tile is gone too."));
         } else if (S.queue_total > 1 && as_get(S.detail)) {
             char label[64];
             app_label(as_get(S.detail), label, sizeof label);
-            lv_label_set_text_fmt(S.title, "Installed: %d %s", S.queue_total, parts_word(as_get(S.detail)));
-            nz_button_text_fmt(S.body, "Press {accept} to open %s.", label);
+            set_words(S.title, tr("Installed: %d %s"), S.queue_total, tr(parts_word(as_get(S.detail))));
+            nz_button_text_fmt(S.body, tr("Press {accept} to open %s."), label);
         } else {
-            lv_label_set_text_fmt(S.title, "Installed: %s", S.name);
+            set_words(S.title, tr("Installed: %s"), S.name);
             NzAppInfo ai;
             const AsEntry *parent = as_get(S.detail);
             char label[64];
             app_label(parent, label, sizeof label);
-            if (e && e->is_lib) nz_button_text_fmt(S.body, "Use it in Python:  import %s\n\nPress {accept} to open Python.", e->command);
-            else if (e && e->deck_part) nz_button_text(S.body, "Media can play videos now.\n\nPress {accept} to open Media's Videos.");
+            if (e && e->is_lib) nz_button_text_fmt(S.body, tr("Use it in Python:  import %s\n\nPress {accept} to open Python."), e->command);
+            else if (e && e->deck_part) nz_button_text(S.body, tr("Media can play videos now.\n\nPress {accept} to open Media's Videos."));
             else if (e && e->nzapp && nzapps_read(e->name, &ai) == 0 && !strcmp(ai.type, "hub"))
-                nz_button_text(S.body, "Next: press {back} and add its emulators on its page (Install all).\n\n"
+                nz_button_text(S.body, tr("Next: press {back} and add its emulators on its page (Install all).\n\n"
                                           "Press {accept} to open it. Its tile is on the Home screen, "
-                                          "and Settings has an Emulators page.");
+                                          "and Settings has an Emulators page."));
             else if (e && e->nzapp && parent && parent != e && parent->installed && nzapps_read(e->name, &ai) == 0)
-                nz_button_text_fmt(S.body, "%s%s%s%sPress {accept} to open %s.",
-                                   ai.system[0] ? "Your games for it go in nzeus/games/roms/" : "", ai.system,
-                                   ai.system[0] ? " on the SD card." : "", ai.system[0] ? "\n\n" : "", label);
+                nz_button_text_fmt(S.body, tr("%s%s%s%sPress {accept} to open %s."),
+                                   ai.system[0] ? tr("Your games for it go in nzeus/games/roms/") : "", ai.system,
+                                   ai.system[0] ? tr(" on the SD card.") : "", ai.system[0] ? "\n\n" : "", label);
             else if (e && e->nzapp && nzapps_read(e->name, &ai) == 0 && ai.system[0])
-                nz_button_text_fmt(S.body, "Copy your own games to the SD card, folder nzeus/games/roms/%s "
-                                           "(USB or the Files app).\n\nPress {accept} to open it.", ai.system);
-            else nz_button_text(S.body, "Press {accept} to open it. It has a tile on the Home screen too.");
+                nz_button_text_fmt(S.body, tr("Copy your own games to the SD card, folder nzeus/games/roms/%s "
+                                              "(USB or the Files app).\n\nPress {accept} to open it."), ai.system);
+            else nz_button_text(S.body, tr("Press {accept} to open it. It has a tile on the Home screen too."));
         }
         break;
     case ST_ERROR:
-        if (S.kind == JOB_REMOVE) lv_label_set_text_fmt(S.title, "Could not remove %s", S.name);
-        else if (S.kind == JOB_REPAIR) lv_label_set_text(S.title, "Could not repair");
-        else lv_label_set_text_fmt(S.title, "Could not install %s", S.name);
-        nz_button_text(S.body, S.error);              /* (the helper may say "{back}, then {accept}") */
+        if (S.kind == JOB_REMOVE) set_words(S.title, tr("Could not remove %s"), S.name);
+        else if (S.kind == JOB_REPAIR) set_words(S.title, "%s", tr("Could not repair"));
+        else set_words(S.title, tr("Could not install %s"), S.name);
+        nz_button_text(S.body, tr(S.error));          /* (the helper may say "{back}, then {accept}") */
         break;
     case ST_BROKEN:
-        lv_label_set_text(S.title, "An install was interrupted");
-        nz_button_text(S.body, "Press {accept} to repair it. This finishes the install, or undoes it, so programs can be installed again.");
+        set_words(S.title, "%s", tr("An install was interrupted"));
+        nz_button_text(S.body, tr("Press {accept} to repair it. This finishes the install, or undoes it, so programs can be installed again."));
         break;
     case ST_NO_CATALOG:
-        lv_label_set_text(S.title, "App Store");
-        lv_label_set_text(S.body, "The program list is missing. Update NZEUS Deck to get it back.");
+        set_words(S.title, "%s", tr("App Store"));
+        set_words(S.body, "%s", tr("The program list is missing. Update NZEUS Deck to get it back."));
         break;
     default:
         break;
+    }
+    if (i18n_rtl()) {                                /* Arabic: the title and the text from the right */
+        lv_obj_set_style_text_align(S.title, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_style_text_align(S.body, LV_TEXT_ALIGN_RIGHT, 0);
     }
     if (S.state != ST_DETAILS) lv_obj_add_flag(nzlist_obj(S.parts), LV_OBJ_FLAG_HIDDEN);
     if (S.state == ST_DETAILS && nzlist_selected(S.parts) > 0 &&
@@ -977,15 +1008,15 @@ static void remove_answer(int yes, void *ctx);
 /* the remove question: "Remove numpy?" and what else goes with it */
 static void ask_remove_now(int extra, const char *also)
 {
-    static char q[300];
-    if (extra > 0)
-        snprintf(q, sizeof q, "Remove %s?\nThis also removes %d other package%s that need%s it: %.120s%s",
-                 S.name, extra, extra == 1 ? "" : "s", extra == 1 ? "s" : "", also,
+    static char q[600];
+    if (extra > 0)            /* (the two %s after the number: English plural endings, "" in Arabic) */
+        snprintf(q, sizeof q, tr("Remove %s?\nThis also removes %d other package%s that need%s it: %.120s%s"),
+                 S.name, extra, PLURAL(extra), extra == 1 && !i18n_rtl() ? "s" : "", also,
                  strlen(also) > 120 ? "..." : "");
     else if (as_get(S.prog) && as_get(S.prog)->nzapp)
-        snprintf(q, sizeof q, "Remove %s?\nYour games, BIOS files and saves are kept.", S.name);
+        snprintf(q, sizeof q, tr("Remove %s?\nYour games, BIOS files and saves are kept."), S.name);
     else
-        snprintf(q, sizeof q, "Remove %s?\nIts Home screen tile goes too.", S.name);
+        snprintf(q, sizeof q, tr("Remove %s?\nIts Home screen tile goes too."), S.name);
     S.state = ST_DETAILS;
     show();
     nz_confirm(q, remove_answer, (void *)(intptr_t)S.prog);
@@ -1020,21 +1051,21 @@ static void plan_done(void)
     if (S.kind == JOB_REMOVE) { ask_remove_now(extra, also); return; }
     if (extra < 0) extra = 0;
     /* the question, with what it costs */
-    static char q[300];
+    static char q[600];
     char a[24], b[24];
     size_text(dl, a, sizeof a);
     size_text(space, b, sizeof b);
     const AsEntry *e = as_get(S.prog);
     if (e && e->nzapp)
-        snprintf(q, sizeof q, "%s %s?\nFrom a community developer (%s). It downloads %s and uses %s of the card.",
-                 e->installed ? "Update" : "Install", S.name, e->author, a, b);
+        snprintf(q, sizeof q, tr("%s %s?\nFrom a community developer (%s). It downloads %s and uses %s of the card."),
+                 tr(e->installed ? "Update" : "Install"), S.name, e->author, a, b);
     else if (dl == 0 && space == 0)
-        snprintf(q, sizeof q, "Install %s?\nIt is on the card already: this adds it to the App Store. Keep the charger in.", S.name);
+        snprintf(q, sizeof q, tr("Install %s?\nIt is on the card already: this adds it to the App Store. Keep the charger in."), S.name);
     else if (extra > 0)
-        snprintf(q, sizeof q, "Install %s?\nIt downloads %s and uses %s of the card, with %d more package%s it needs. Keep the charger in.",
-                 S.name, a, b, extra, extra == 1 ? "" : "s");
+        snprintf(q, sizeof q, tr("Install %s?\nIt downloads %s and uses %s of the card, with %d more package%s it needs. Keep the charger in."),
+                 S.name, a, b, extra, PLURAL(extra));
     else
-        snprintf(q, sizeof q, "Install %s?\nIt downloads %s and uses %s of the card. Keep the charger in.", S.name, a, b);
+        snprintf(q, sizeof q, tr("Install %s?\nIt downloads %s and uses %s of the card. Keep the charger in."), S.name, a, b);
     S.state = ST_DETAILS;
     show();
     nz_confirm(q, install_answer, (void *)(intptr_t)S.prog);
@@ -1077,7 +1108,7 @@ static void ask_install(void)
     int pct = hw_battery_percent();
     if (!status_known()) return;
     if (pct >= 0 && pct < LOW_BATTERY && !hw_battery_charging())
-        nz_confirm("Battery is low. Plug in the charger before installing.\nInstall anyway?", battery_answer, (void *)(intptr_t)S.prog);
+        nz_confirm(tr("Battery is low. Plug in the charger before installing.\nInstall anyway?"), battery_answer, (void *)(intptr_t)S.prog);
     else start_check(JOB_INSTALL);
 }
 
@@ -1092,7 +1123,7 @@ static void install_all_answer(int yes, void *ctx)
 
 static void ask_install_all(void)
 {
-    static char q[300];
+    static char q[600];
     int miss[PARTS_MAX];
     long kb = 0;
     const AsEntry *pg = as_get(S.detail);
@@ -1100,8 +1131,8 @@ static void ask_install_all(void)
     char size[24];
     if (!m || !status_known()) return;
     size_text(kb, size, sizeof size);
-    snprintf(q, sizeof q, "Install all %d %s?\nFrom a community developer (%s). About %s. Keep the charger in.",
-             m, parts_word(pg), pg->author, size);
+    snprintf(q, sizeof q, tr("Install all %d %s?\nFrom a community developer (%s). About %s. Keep the charger in."),
+             m, tr(parts_word(pg)), pg->author, size);
     nz_confirm(q, install_all_answer, (void *)(intptr_t)S.detail);
 }
 
@@ -1137,8 +1168,8 @@ static void search_answer(const char *text, void *ctx)
     int one;
     if (!S.timer || !text || !*text) return;
     if (!as_search(text, &one, 1)) {
-        char msg[96];
-        snprintf(msg, sizeof msg, "Nothing found for \"%.40s\"", text);
+        char msg[200];
+        snprintf(msg, sizeof msg, tr("Nothing found for \"%.40s\""), text);
         ui_toast(msg);
         return;
     }
@@ -1190,6 +1221,31 @@ static lv_obj_t *column(lv_obj_t *parent)
     lv_obj_set_width(o, LV_PCT(100));
     lv_obj_set_flex_grow(o, 1);
     return o;
+}
+
+/* the lists and the bar above them for the language in use (Arabic: from the right) */
+static void set_direction(void)
+{
+    int rtl = i18n_rtl();
+    nzlist_set_rtl(S.left, rtl);
+    nzlist_set_rtl(S.right, rtl);
+    nzlist_set_rtl(S.parts, rtl);
+    lv_obj_align(S.head, rtl ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, rtl ? -12 : 12, 0);
+    lv_obj_align(S.page_lbl, rtl ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, rtl ? 12 : -12, 0);
+    if (!rtl) {                                      /* (English again: from the left, as before) */
+        lv_obj_remove_local_style_prop(S.title, LV_STYLE_TEXT_ALIGN, 0);
+        lv_obj_remove_local_style_prop(S.body, LV_STYLE_TEXT_ALIGN, 0);
+    }
+}
+
+/* The language changed (or, in Arabic, the theme): every word again, in the same place */
+static void words_changed(void)
+{
+    if (!S.timer) return;                            /* (the store is not open) */
+    set_direction();
+    S.parts_for = -1;                                /* (the parts rows: made again) */
+    if (S.idx) refresh_lists();
+    show();
 }
 
 /* the program to show first when the store opens (app_appstore_open_program); "" = none */
@@ -1279,6 +1335,8 @@ static void create(NzApp *a, lv_obj_t *root)
     S.hint_bar = th_box(root, TS_BAR);
     lv_obj_set_size(S.hint_bar, LV_PCT(100), 26);
     S.timer = lv_timer_create(tick, 300, NULL);
+    set_direction();
+    i18n_on_change(words_changed);                   /* (once: it is kept) */
 
     /* the list of programs (read once, freed on close) */
     if (as_load() < 0) { S.state = ST_NO_CATALOG; show(); return; }
@@ -1321,7 +1379,7 @@ static int key_list(int k)
         if (S.prog >= 0) { S.state = ST_DETAILS; show(); }
         return 1;
     case NZ_KEY_X:
-        nz_prompt("Search for a program", S.search, search_answer, NULL);
+        nz_prompt(tr("Search for a program"), S.search, search_answer, NULL);
         return 1;
     case NZ_KEY_Y:
         if (S.on_progs) { S.prog = selected_program(); S.detail = -1; ask_remove(); }
@@ -1420,15 +1478,15 @@ int app_appstore_state(void) { return S.state; }
 int app_appstore_bar(void) { return S.bar && !lv_obj_has_flag(S.bar, LV_OBJ_FLAG_HIDDEN) ? lv_bar_get_value(S.bar) : -1; }
 int app_appstore_category(void) { return S.cat; }
 int app_appstore_rows(void) { return S.right ? nzlist_count(S.right) : 0; }
-const char *app_appstore_title(void)
+const char *app_appstore_title(void)                /* (Arabic: in reading order) */
 {
     if (!S.head) return "";
-    return lv_label_get_text(S.state == ST_LIST ? S.head : S.title);
+    return i18n_label_text(S.state == ST_LIST ? S.head : S.title);
 }
 const char *app_appstore_text(void)
 {
     if (!S.body) return "";
-    return lv_label_get_text(S.state == ST_LIST ? S.page_lbl : S.body);
+    return i18n_label_text(S.state == ST_LIST ? S.page_lbl : S.body);
 }
 const char *app_appstore_part_row(int i)         /* a details page's row i: "name  state", "" = none */
 {

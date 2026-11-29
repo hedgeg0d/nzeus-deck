@@ -53,6 +53,8 @@ const char *home_app_pack_key(int app);          /* the app's picture in the ico
 const void *home_tile_icon_src(int i);
 int home_tile_badge(int i);                      /* 1 = tile i shows "not installed yet" (tests) */           /* tile i's icon picture (tests) */
 const char *home_tile_name(int i);               /* tile i's name on the page shown, NULL = none (tests) */
+struct _lv_obj_t *home_hint_row(void);           /* the hint bar's row of buttons + words (tests) */
+struct _lv_obj_t *home_tile_obj(int i);          /* tile i of the page shown: its icon, then its name (tests) */
 void home_dots(int *count, int *lit);            /* the page dots: how many, which one is lit (tests) */
 
 #endif

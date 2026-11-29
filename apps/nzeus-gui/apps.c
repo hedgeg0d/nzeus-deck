@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include "lvgl.h"
 #include "apps.h"
+#include "i18n.h"
 #include "home.h"
 #include "ui.h"
 #include "desktop.h"
@@ -94,6 +95,34 @@ void apps_keypad_send(uint32_t lv_key)
 lv_group_t *apps_keypad_group(void) { return kp_group; }
 
 /* ---------- hosts: a full-screen view, or a window ---------- */
+
+/* the title bar's insides: icon, name, B = back. Arabic: mirrored (the icon and
+ * the name on the right, the hint on the left) */
+static void fill_title_bar(lv_obj_t *bar, NzApp *a)
+{
+    int rtl = i18n_rtl();
+    lv_obj_clean(bar);
+    lv_obj_t *ic = lv_img_create(bar);
+    lv_img_set_src(ic, icon_get(a->icon, 20));
+    th_add(ic, TS_ICON);
+    lv_obj_align(ic, rtl ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, rtl ? -10 : 10, 0);
+    lv_obj_t *t = th_label(bar, "", TS_TITLE);
+    i18n_label(t, tr(a->title));
+    lv_obj_align(t, rtl ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, rtl ? -38 : 38, 0);
+    static const char *const back[] = { "B", "Back" };
+    lv_obj_t *h = nz_hints(bar, back, 1);
+    lv_obj_align(h, rtl ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, rtl ? 10 : -10, 0);
+}
+
+/* the language changed (or the theme, in Arabic): every open app's title bar again */
+static void titles_changed(void)
+{
+    for (int i = 0; i < app_count; i++) {
+        NzApp *a = registry[i];
+        if (a->root && a->host && !a->in_window && !a->fullscreen) fill_title_bar(lv_obj_get_child(a->host, 0), a);
+    }
+}
+
 static lv_obj_t *make_handheld_view(NzApp *a, lv_obj_t **body)
 {
     lv_obj_t *scr = lv_obj_create(NULL);
@@ -108,15 +137,7 @@ static lv_obj_t *make_handheld_view(NzApp *a, lv_obj_t **body)
     }
     lv_obj_t *bar = th_box(scr, TS_BAR);           /* title bar: icon, name, B = back */
     lv_obj_set_size(bar, 640, HEADER_H);
-    lv_obj_t *ic = lv_img_create(bar);
-    lv_img_set_src(ic, icon_get(a->icon, 20));
-    th_add(ic, TS_ICON);
-    lv_obj_align(ic, LV_ALIGN_LEFT_MID, 10, 0);
-    lv_obj_t *t = th_label(bar, a->title, TS_TITLE);
-    lv_obj_align(t, LV_ALIGN_LEFT_MID, 38, 0);
-    static const char *const back[] = { "B", "Back" };
-    lv_obj_t *h = nz_hints(bar, back, 1);
-    lv_obj_align(h, LV_ALIGN_RIGHT_MID, -10, 0);
+    fill_title_bar(bar, a);
 
     *body = th_box(scr, -1);                       /* the app goes here */
     lv_obj_set_pos(*body, 0, HEADER_H);
@@ -207,7 +228,7 @@ void apps_set_title(NzApp *a, const char *title)
     if (a->fullscreen) return;                                /* (no title bar) */
     lv_obj_t *bar = lv_obj_get_child(a->host, 0);             /* make_handheld_view: bar = child 0, */
     lv_obj_t *t = bar ? lv_obj_get_child(bar, 1) : NULL;      /* its title = child 1 (after the icon) */
-    if (t && lv_obj_check_type(t, &lv_label_class)) lv_label_set_text(t, title);
+    if (t && lv_obj_check_type(t, &lv_label_class)) i18n_label(t, tr(title));
 }
 
 /* ---------- routing ---------- */
@@ -251,6 +272,7 @@ int app_editor_open_file(const char *path);            /* app_editor.c */
 
 void apps_init(void)
 {
+    i18n_on_change(titles_changed);                /* (the title bars follow the language) */
     kp_group = lv_group_create();
     static lv_indev_drv_t kd;
     lv_indev_drv_init(&kd);
