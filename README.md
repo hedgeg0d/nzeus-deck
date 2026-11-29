@@ -160,6 +160,10 @@ follow [the checklist](docs/APP-STORE-CONSOLE-CHECKLIST.md).
 - **Sound:** speaker and headphones.
 - **Connections:** USB networking and SSH from a PC, USB host mode (keyboards,
   sticks), and Wi-Fi with an RTL8821CU dongle.
+- **Copy games over the USB cable (new, not yet tried on a console):** in PC
+  connection mode the PC shows a portable device **NZEUS Deck** with a **Games**
+  folder, so games can be copied while the console stays on
+  ([how](INSTALL.md#copy-games-over-the-usb-cable)).
 - **Install:** `install.bat` puts the system on the console's own SD card as two
   image files, and `uninstall.bat` takes it off again.
 

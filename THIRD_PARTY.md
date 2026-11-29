@@ -25,6 +25,7 @@ NZEUS Deck builds on other people's work. Thank you to all of them.
 | Linux kernel (linux-hichip) | GPL-2.0 |
 | BusyBox 1.37.0 (rescue shell; checksum in `ports/r36s-hichip/upstream/`) | GPL-2.0 |
 | Dropbear SSH | MIT-style, `licenses/Dropbear-MIT.txt` |
+| uMTP-Responder 1.8.1 by Viveris Technologies (`umtprd`, the file transfer over the USB cable; pinned with its sha256 in `ports/r36s-hichip/usbmtp/build-umtprd.sh`, our two small changes in `ports/r36s-hichip/usbmtp/umtprd-nzeus.patch`) | GPL-3.0, the same text as `LICENSE` |
 | Debian 12 packages (`ports/r36s-hichip/rootfs/debian/packages.txt`) | each package's own licence |
 | Twemoji release (`tools/make_emoji.py`) | CC BY 4.0 |
 

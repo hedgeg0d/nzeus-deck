@@ -370,7 +370,8 @@ for f in etc/inittab etc/fstab etc/init.d/nzeus-rootfs usr/local/sbin/nzeus-root
          usr/local/bin/nzeus-status usr/local/bin/nzeus-modern usr/local/sbin/dropbearmulti-modern \
          usr/local/lib/nzeus/usbnet/usbnet-up.sh etc/nzeus-rootfs-release root/.ssh/authorized_keys \
          usr/local/bin/usb-host-trial usr/local/bin/wifi-up usr/local/sbin/nz-cdeject usr/local/sbin/usb-regs \
-         usr/local/lib/nzeus/usbhost/udhcpc.script usr/local/lib/nzeus/usbhost/wifi.conf.example; do
+         usr/local/lib/nzeus/usbhost/udhcpc.script usr/local/lib/nzeus/usbhost/wifi.conf.example \
+         usr/local/lib/nzeus/usbmtp/usb-mtp.sh usr/local/sbin/umtprd usr/local/bin/usb-mtp etc/nzeus/mtp-at-boot; do
     ok "apply-overlay debian: /$f" "test -f '$R/$f'"
 done
 ok "modes: init.d + sbin 755, fstab 644, root 700, .ssh 700, authorized_keys 600" \
@@ -380,6 +381,8 @@ for f in usb-host-trial.sh usb-host-confirm.sh usb-host-off.sh usb-host-status.s
     ok "usbhost $f: unchanged copy, mode 755" "cmp -s '$REPO/ports/r36s-hichip/usbhost/$f' '$R/usr/local/lib/nzeus/usbhost/$f' && test \$(stat -c %a '$R/usr/local/lib/nzeus/usbhost/$f') = 755"
 done
 ok "usbhost programs: the checked static MIPS files, 755" "cmp -s '$REPO/ports/r36s-hichip/usbhost/nz-cdeject-mipsel' '$R/usr/local/sbin/nz-cdeject' && cmp -s '$REPO/ports/r36s-hichip/usbhost/usb-regs-mipsel' '$R/usr/local/sbin/usb-regs' && test \$(stat -c %a '$R/usr/local/sbin/nz-cdeject') = 755"
+ok "usbmtp: usb-mtp.sh unchanged copy + the checked static MIPS umtprd, both 755; wrapper calls the copy" \
+    "cmp -s '$REPO/ports/r36s-hichip/usbmtp/usb-mtp.sh' '$R/usr/local/lib/nzeus/usbmtp/usb-mtp.sh' && cmp -s '$REPO/ports/r36s-hichip/usbmtp/umtprd-mipsel' '$R/usr/local/sbin/umtprd' && test \$(stat -c %a '$R/usr/local/sbin/umtprd') = 755 && test \$(stat -c %a '$R/usr/local/lib/nzeus/usbmtp/usb-mtp.sh') = 755 && grep -q '^exec /bin/sh /usr/local/lib/nzeus/usbmtp/usb-mtp.sh \"\$@\"\$' '$R/usr/local/bin/usb-mtp'"
 ok "usbhost wrappers call the installed copies" "grep -q '^exec /bin/sh /usr/local/lib/nzeus/usbhost/usb-host-trial.sh \"\$@\"\$' '$R/usr/local/bin/usb-host-trial' && grep -q '^exec /bin/sh /usr/local/lib/nzeus/usbhost/wifi-up.sh \"\$@\"\$' '$R/usr/local/bin/wifi-up'"
 ok "no Wi-Fi settings file in the image (only the example)" "! test -e '$R/data/nzeus/wifi.conf' && ! find '$R' -name wifi.conf | grep -q ."
 ok "release file says NZEUS_ROOTFS_LAYOUT=1" "grep -qx NZEUS_ROOTFS_LAYOUT=1 '$R/etc/nzeus-rootfs-release'"
@@ -390,7 +393,7 @@ printf 'this is not a key\n' > "$T/bad.pub"
 out=$(NZ_CATALOG=$CATF NZ_APPSTORE_UNTESTED=1 NZ_AUTHORIZED_KEYS=$T/bad.pub sh "$HERE/apply-overlay.sh" "$T/root-x" debian 2>&1); rc=$?
 ok "apply-overlay: a non-key line is refused" "test $rc != 0"
 C=$T/crlfcopy/ports/r36s-hichip/rootfs/debian
-mkdir -p "$C" && cp -a "$HERE/." "$C/" && mkdir -p "$T/crlfcopy/ports/r36s-hichip/usbnet" "$T/crlfcopy/ports/r36s-hichip/usbhost" "$T/crlfcopy/apps" && cp -a "$REPO/ports/r36s-hichip/usbnet/." "$T/crlfcopy/ports/r36s-hichip/usbnet/" && cp -a "$REPO/ports/r36s-hichip/usbhost/." "$T/crlfcopy/ports/r36s-hichip/usbhost/" && cp -a "$REPO/apps/frontend-modern" "$T/crlfcopy/apps/"
+mkdir -p "$C" && cp -a "$HERE/." "$C/" && mkdir -p "$T/crlfcopy/ports/r36s-hichip/usbnet" "$T/crlfcopy/ports/r36s-hichip/usbhost" "$T/crlfcopy/ports/r36s-hichip/usbmtp" "$T/crlfcopy/apps" && cp -a "$REPO/ports/r36s-hichip/usbnet/." "$T/crlfcopy/ports/r36s-hichip/usbnet/" && cp -a "$REPO/ports/r36s-hichip/usbhost/." "$T/crlfcopy/ports/r36s-hichip/usbhost/" && cp -a "$REPO/ports/r36s-hichip/usbmtp/." "$T/crlfcopy/ports/r36s-hichip/usbmtp/" && cp -a "$REPO/apps/frontend-modern" "$T/crlfcopy/apps/"
 printf 'echo hi\r\n' >> "$C/overlay/usr/local/sbin/nzeus-clock"
 mkdir -p "$T/root-crlf"; out=$(NZ_CATALOG=$CATF NZ_APPSTORE_UNTESTED=1 sh "$C/apply-overlay.sh" "$T/root-crlf" debian 2>&1); rc=$?
 ok "apply-overlay: a script with Windows line ends is refused" "test $rc != 0 && echo '$out' | grep -q CRLF"

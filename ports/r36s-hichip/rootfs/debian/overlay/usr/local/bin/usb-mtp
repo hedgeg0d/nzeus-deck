@@ -1,0 +1,5 @@
+#!/bin/sh
+# usb-mtp on|off|status - the file transfer over the USB cable (MTP: the PC shows
+# "NZEUS Deck"). See ports/r36s-hichip/usbmtp/README.md. Runs the unchanged
+# ports/r36s-hichip/usbmtp/usb-mtp.sh, installed by the builder.
+exec /bin/sh /usr/local/lib/nzeus/usbmtp/usb-mtp.sh "$@"

@@ -19,7 +19,8 @@
 #   3. waits up to 60 s for the PC to be unplugged ("not attached")
 #   4. stops the USB network mode if it is on (nzeus-usbnet / usbnet-up: its
 #      serial shell, and its pending automatic way back, which must not touch
-#      the port while it is a host), unplugs the gadgets, writes "host" to
+#      the port while it is a host), unplugs the gadgets, stops the file
+#      transfer (MTP, ports/r36s-hichip/usbmtp/usb-mtp.sh off), writes "host" to
 #      /sys/class/usb_role/18844000.usb-role-switch/role (the kernel re-creates
 #      the USB core as a host)
 #   5. after SECONDS (or usb-host-off.sh): Wi-Fi down, "device" back to the
@@ -64,6 +65,8 @@ USBNET_FLAG=${NZ_USBNET_FLAG:-/etc/nzeus/usbnet-at-boot}
 USBNET_BOOT=${NZ_USBNET_BOOT:-/usr/local/sbin/nzeus-usbnet-boot}
 USBNET_STATE=${NZ_USBNET_STATE:-/tmp/nzeus-usbnet}
 USBNET_BOOTLOG=${NZ_USBNET_BOOTLOG:-/run/nzeus-usbnet-boot.log}
+# the file transfer (MTP) in the network gadget (ports/r36s-hichip/usbmtp)
+MTP=${NZ_MTP_CMD:-/usr/local/lib/nzeus/usbmtp/usb-mtp.sh}
 SW=$ROLEDIR/18844000.usb-role-switch      # usb0 = the USB-C data port; never usb1
 SELF=$STATE/usb-host-trial.sh
 
@@ -274,6 +277,13 @@ worker() {
             step "$g unplugged"
         fi
     done
+    # The file transfer (MTP) lives in the network gadget: stop it now that the
+    # gadgets are unplugged (its function out, umtprd stopped, its FunctionFS
+    # unmounted), so nothing of it is left when the gadgets are taken apart.
+    if test -f "$MTP"; then
+        step "stopping the file transfer (MTP)"
+        sh "$MTP" off > /dev/null 2>&1 || say "the file transfer did not stop cleanly (going on)"
+    fi
     # Hardware 2026-10-10/11: a network gadget (RNDIS/NCM) whose network interface
     # (usb0) was registered under the OLD core could never bind to the re-created
     # core ("kobject_add_internal failed for usb0 (error: -2 parent: net)").

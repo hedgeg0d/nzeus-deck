@@ -4336,13 +4336,25 @@ int main(int argc, char **argv)
               "USB: nzeus-usbmode.sh pc ran; the status line says what is going on (no ADB on this system)");
         WAIT_FOR(strstr(app_settings_bt_note(), "PC mode: unplug the OTG adapter") && strstr(app_settings_bt_note(), "ssh nzeus-deck"));
         check(strstr(app_settings_bt_note(), "PC mode: unplug the OTG adapter, then plug the PC in") &&
-              strstr(app_settings_bt_note(), "On the PC: ssh nzeus-deck (USB network) or the serial port"),
+              strstr(app_settings_bt_note(), "On the PC: copy games in This PC > NZEUS Deck > Games.") &&
+              strstr(app_settings_bt_note(), "ssh nzeus-deck (USB network) or the serial port"),
               "USB: its last line + what to do on the PC (ssh nzeus-deck) are shown");
         if (system("printf 'mode=pc\\npc=connected\\nadb=off\\nip=192.168.77.1\\n' > /tmp/fake_usb/status") != 0) {}
         usbmode_refresh();
         WAIT_FOR(strstr(usbmode_line(), "connected"));
         frames(5);
         check(!strcmp(usbmode_line(), "PC: connected, network 192.168.77.1"), "USB: connected to the PC: the USB network's address");
+        /* the file transfer (MTP, ports/r36s-hichip/usbmtp): the PC shows "NZEUS Deck" */
+        if (system("printf 'mode=pc\\npc=connected\\nadb=off\\nip=192.168.77.1\\nmtp=on\\n' > /tmp/fake_usb/status") != 0) {}
+        usbmode_refresh();
+        WAIT_FOR(strstr(usbmode_line(), "files on"));
+        check(!strcmp(usbmode_line(), "PC: connected, network 192.168.77.1, files on"),
+              "USB: the file transfer is on: the status line says so (This PC > NZEUS Deck)");
+        save("core_usb_3b_file_transfer");
+        if (system("printf 'mode=pc\\npc=connected\\nadb=off\\nip=192.168.77.1\\nmtp=off\\n' > /tmp/fake_usb/status") != 0) {}
+        usbmode_refresh();
+        WAIT_FOR(!strstr(usbmode_line(), "files on"));
+        check(!strcmp(usbmode_line(), "PC: connected, network 192.168.77.1"), "USB: mtp=off: no file transfer in the status line");
         save("core_usb_3_pc_connected");
         theme_set(TH_AMBER_CRT); frames(3); save("core_usb_3b_pc_connected_crt"); theme_set(TH_ORIGINAL); frames(2);
         /* PC -> Devices: the port can't sense the PC, so the owner is asked to unplug it first */
