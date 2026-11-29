@@ -34,6 +34,7 @@
 #define ROWS    3
 #define GAP     10
 #define DOT     7       /* a page dot's size (px) */
+#define DOTS_H  18      /* the band under the grid for the page dots (the dot + 5-6 px above and below) */
 
 static const char *const names[APP_ALL_COUNT] = {
     "Terminal", "Files", "Editor", "Python", "Car", "Web",
@@ -213,7 +214,7 @@ static void tile_clicked(lv_event_t *e);
  * only the selected one is drawn. */
 static lv_obj_t *make_tile(int i, int icon_id, const char *key, const char *fallback_key, const char *text)
 {
-    int top = BAR_H + GAP, bottom = 480 - HINT_H - GAP;
+    int top = BAR_H + GAP, bottom = 480 - HINT_H - DOTS_H;
     int tw = (640 - GAP * (COLS + 1)) / COLS;
     int th = (bottom - top - GAP * (ROWS - 1)) / ROWS;
     int col = i % COLS, row = i / COLS;
@@ -523,7 +524,7 @@ void home_create(void)
     lv_obj_set_size(dots, LV_SIZE_CONTENT, DOT);
     lv_obj_set_flex_flow(dots, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(dots, 8, 0);
-    lv_obj_align(dots, LV_ALIGN_BOTTOM_MID, 0, -(HINT_H + 2));   /* (rows 443-449: 2 free rows above and below) */
+    lv_obj_align(dots, LV_ALIGN_BOTTOM_MID, 0, -(HINT_H + (DOTS_H - DOT) / 2));   /* (in the middle of its band) */
 
     /* the tiles: page 1 first; the program tiles from home.txt (a fresh start
      * reads it again, so nothing from before is kept) */

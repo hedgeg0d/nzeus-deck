@@ -2286,7 +2286,7 @@ int main(int argc, char **argv)
         for (int i = 0; i < 3; i++) { home_key(NZ_KEY_UP); home_key(NZ_KEY_LEFT); }
         home_key(NZ_KEY_DOWN); home_key(NZ_KEY_DOWN); home_key(NZ_KEY_RIGHT); home_key(NZ_KEY_RIGHT);
         check(home_selected() == 10 && !strcmp(home_tile_name(10), "Retro Games"), "Home: tile 10 (where Wi-Fi was) is Retro Games");
-        ui_toast(""); frames(3);                      /* (drawn, without an earlier test's toast) */
+        ui_toast_hide(); frames(3);                   /* (drawn, without an earlier test's toast) */
         save("core_home_retro_tile");
 
         /* ---- the icon packs (iconpack.h): Glossy by default, Flat, Classic ---- */
@@ -2325,7 +2325,7 @@ int main(int argc, char **argv)
             ui_open_app(APP_SETTINGS); frames(3); tap(14); frames(3);    /* (Home shows again) */
             check(home_tile_icon_src(0) == iconpack_get("terminal", 72),
                   "Icon packs: back on Home, its tiles are drawn with the new pack");
-            ui_toast(""); frames(3);
+            ui_toast_hide(); frames(3);
             save("core_home_icons_flat");
             iconpack_set(ICONPACK_CLASSIC);
             ui_open_app(APP_SETTINGS); frames(3); tap(14); frames(3);
@@ -2343,7 +2343,7 @@ int main(int argc, char **argv)
             ui_open_app(APP_SETTINGS); frames(3); tap(14); frames(3);
             check(iconpack_get("prog-nzeus-emulators", 32) == iconpack_get("retro-games", 32) && iconpack_get("retro-games", 32),
                   "Icon packs: Retro Games' program in the store (nzeus-emulators) has the Retro Games picture");
-            ui_toast(""); frames(3);
+            ui_toast_hide(); frames(3);
             check(home_tile_icon_src(0) == iconpack_get("terminal", 72), "Icon packs: (test set-up) Glossy again");
             save("core_home_icons_glossy");
         }

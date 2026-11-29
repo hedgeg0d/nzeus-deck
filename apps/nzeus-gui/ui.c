@@ -85,6 +85,12 @@ void ui_toast(const char *message)
     lv_timer_set_repeat_count(toast_timer, 1);
 }
 
+void ui_toast_hide(void)
+{
+    if (toast_timer) { lv_timer_del(toast_timer); toast_timer = NULL; }
+    if (toast) lv_obj_add_flag(toast, LV_OBJ_FLAG_HIDDEN);
+}
+
 void ui_pointer_pos(int *x, int *y) { *x = ptr_x; *y = ptr_y; }
 const char *ui_toast_text(void) { return toast ? lv_label_get_text(toast) : ""; }   /* (for tests) */
 
