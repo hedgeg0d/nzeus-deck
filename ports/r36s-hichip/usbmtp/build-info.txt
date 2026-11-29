@@ -1,0 +1,7 @@
+uMTP-Responder 1.8.1 (tag umtprd-1.8.1), static, stripped, 904124 bytes
+source: https://github.com/viveris/uMTP-Responder/archive/refs/tags/umtprd-1.8.1.tar.gz
+source sha256: 6f57f61a1993059bcdd5f598d8c2a3888991497ef42ba3594947f00bd7746b1f
+changes: ports/r36s-hichip/usbmtp/umtprd-nzeus.patch (no POSIX message queues; safe file names)
+compiler: mipsel-linux-gnu-gcc (Ubuntu 12.4.0-2ubuntu1~24.04) 12.4.0
+flags: -march=mips32r2 -mtune=74kc -O3 (upstream Makefile) -static -Wl,-z,noexecstack, SOURCE_DATE_EPOCH=1761696000
+sha256: c6b41a4b56c49d55f2f4a1a4aa3430eb724395897abf5dd2adc9216de858224d

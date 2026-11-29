@@ -11,6 +11,9 @@
 #   ../../usbhost/ scripts            -> /usr/local/lib/nzeus/usbhost/ (unchanged copies)
 #   ../../usbhost/nz-cdeject-mipsel, usb-regs-mipsel
 #                                    -> /usr/local/sbin/nz-cdeject, usb-regs (sha256 checked)
+#   ../../usbmtp/usb-mtp.sh          -> /usr/local/lib/nzeus/usbmtp/ (unchanged copy)
+#   ../../usbmtp/umtprd-mipsel       -> /usr/local/sbin/umtprd (sha256 checked; the file
+#                                       transfer over the USB cable, build-umtprd.sh)
 #   ../../usbnet/dropbear/dropbearmulti-modern-mipsel
 #                                    -> /usr/local/sbin/dropbearmulti-modern (sha256 checked)
 #   ../../../../core/deck-modern/ (required-files.txt)
@@ -124,6 +127,17 @@ for b in nz-cdeject usb-regs; do
     test -n "$want" && test "$want" = "$got" || die "$b-mipsel does not match ports/r36s-hichip/usbhost/SHA256SUMS"
     put "$UHDIR/$b-mipsel" "$ROOT/usr/local/sbin/$b" 755
 done
+
+# File transfer over the USB cable (MTP: the PC shows "NZEUS Deck"), see
+# ports/r36s-hichip/usbmtp/README.md: the script, unchanged, and umtprd
+# (uMTP-Responder, static MIPS, made by build-umtprd.sh), checked
+MTDIR=$REPO/ports/r36s-hichip/usbmtp
+put "$MTDIR/usb-mtp.sh" "$ROOT/usr/local/lib/nzeus/usbmtp/usb-mtp.sh" 755
+want=$(awk '$2 == "umtprd-mipsel" { print $1 }' "$MTDIR/SHA256SUMS")
+test -f "$MTDIR/umtprd-mipsel" || die "missing $MTDIR/umtprd-mipsel (make it with: bash ports/r36s-hichip/usbmtp/build-umtprd.sh)"
+got=$(sha256sum "$MTDIR/umtprd-mipsel" | cut -d' ' -f1)
+test -n "$want" && test "$want" = "$got" || die "umtprd-mipsel does not match ports/r36s-hichip/usbmtp/SHA256SUMS"
+put "$MTDIR/umtprd-mipsel" "$ROOT/usr/local/sbin/umtprd" 755
 
 # NZEUS Deck's helper programs for the SD Debian (core/deck-modern/README.md):
 # the Deck runs NZ_DIR/bin/<helper>; nzeus-deck links that folder to here.

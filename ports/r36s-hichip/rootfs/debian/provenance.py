@@ -124,6 +124,9 @@ def mapping(include_owner_key=True):
         m.append(("/usr/local/lib/nzeus/usbhost/" + s, "ports/r36s-hichip/usbhost/" + s, "copy"))
     for b in ("nz-cdeject", "usb-regs"):
         m.append(("/usr/local/sbin/" + b, "ports/r36s-hichip/usbhost/%s-mipsel" % b, "copy"))
+    # the file transfer over the USB cable (MTP), ports/r36s-hichip/usbmtp
+    m.append(("/usr/local/lib/nzeus/usbmtp/usb-mtp.sh", "ports/r36s-hichip/usbmtp/usb-mtp.sh", "copy"))
+    m.append(("/usr/local/sbin/umtprd", "ports/r36s-hichip/usbmtp/umtprd-mipsel", "copy"))
     with open(os.path.join(REPO, "core/deck-modern/required-files.txt")) as f:
         for name in f.read().split():
             m.append(("/usr/local/lib/nzeus/deck-bin/" + name, "core/deck-modern/" + name, "copy"))
