@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/images/banner.jpg" alt="NZEUS Deck: a photo of the green R36S clone starting NZEUS, next to the Deck's home screen in three of its colour themes"></p>
+<p align="center"><img src="docs/images/banner.jpg" alt="NZEUS Deck: a photo of the R36S clone starting NZEUS Deck, next to its home screen with the Flat and Glossy icon packs and the Retro Blue desktop"></p>
 
 <p align="center">
   <a href="#install-in-3-steps-windows"><img src="https://img.shields.io/badge/console-R36S%20V2.7%20%C2%B7%20HiChip%20E3100-166534?style=flat-square&labelColor=1c2420" alt="console: R36S V2.7, HiChip E3100"></a>
@@ -11,7 +11,8 @@
 
 **Turn the cheap R36S clone into a real Linux computer.** Linux 7.2 and Debian 12,
 with a small desktop made for the console's screen and buttons: a real terminal
-and Python, Wi-Fi and Bluetooth, and car and electronics tools.
+and Python, Wi-Fi and Bluetooth, car and electronics tools, and retro games with
+emulators made for this console.
 
 This is the R36S that ArkOS and the other custom firmwares **can't** run on. Now it can.
 
@@ -25,6 +26,10 @@ This is the R36S that ArkOS and the other custom firmwares **can't** run on. Now
 **Your games:** NZEUS needs about 5 GB free on the card. If the card is full,
 `install.bat` offers to delete the games to make room. It asks first, and deleted
 games don't come back, so copy them to your PC first if you want to keep them.
+
+**Retro Games:** to play your own games in NZEUS, put them in the release's `games`
+folder (`games\psx`, `games\snes`, ...) and double-click **`add-games.bat`**: it
+copies them onto the card. NZEUS never comes with games or BIOS files.
 
 **Keep your original card as it is:** `install-new-card.bat` puts NZEUS on a second,
 empty SD card instead (see [INSTALL.md](INSTALL.md#on-a-new-empty-sd-card)).
@@ -46,6 +51,12 @@ Mac and Linux steps, and what to do if the screen stays black:
 ## Gallery
 
 <p align="center"><img src="docs/images/console-photos.jpg" alt="Three photos of the green console running NZEUS Deck: the home screen, the resistor colour code helper and the tools menu"></p>
+
+<p align="center">
+  <img src="docs/images/shot-home-flat.png" width="400" alt="Home screen with the Flat icon pack: Terminal, Files, Editor, Python, Car, Web, Electronics, Arduino, Claude, Media, Retro Games and Settings">
+  <img src="docs/images/shot-home-glossy.png" width="400" alt="The same home screen with the Glossy icon pack">
+</p>
+<p align="center"><b>Pick your look:</b> the Flat and Glossy icon packs (Settings > Appearance > Icons), with Retro Games on the first page</p>
 
 <p align="center">
   <img src="docs/images/shot-appstore-list.png" width="400" alt="App Store: categories on the left and the Games list on the right">
@@ -70,7 +81,7 @@ Mac and Linux steps, and what to do if the screen stays black:
 <br>
 
 <p align="center">
-  <img src="docs/images/shot-home-programs.png" width="400" alt="Home page 2 with a tile for each installed program: App Store, 2048, bastet, ninvaders, nsnake, moon-buggy, greed, btop, mc, tmux, cmatrix">
+  <img src="docs/images/shot-home-programs.png" width="400" alt="Home page 2 with a tile for each installed program, each with its own icon or its category's">
   <img src="docs/images/shot-bastet.png" width="400" alt="bastet, a Tetris game from the App Store, running full screen">
 </p>
 <p align="center">Each installed program gets its own Home tile; terminal games such as bastet come from the App Store</p>
@@ -100,14 +111,23 @@ Mac and Linux steps, and what to do if the screen stays black:
 - **App Store:** more than 9,900 free Debian programs and Python libraries that have
   passed an automatic check on a PC copy of the system, installed and opened with the buttons
   ([how it works](#app-store))
+- **Retro Games (new in beta 5):** PlayStation, NES, Game Boy, SNES and Mega Drive
+  emulators made for this console by [hedgeg0d](https://github.com/hedgeg0d)
+  ([nzeus-emulators](https://github.com/hedgeg0d/nzeus-emulators)). Its tile is on
+  Home page 1: the first press installs it from the App Store, where **Install all**
+  adds every emulator. Copy your own games with `add-games.bat`
 - **System:** a desktop mode with movable windows, 6 colour themes, mouse and
   keyboard support, Arabic text, Task manager, System health, Developer toolbox,
-  screenshots and signed app updates
-- **Retro Blue look (new):** a classic early-2000s desktop with its own green-hill
-  wallpaper and glossy app icons. Turn it on in **Settings > Appearance > Theme:
-  Retro Blue**; to start straight on the desktop, **Settings > Startup > Start in:
-  Desktop** (plugging in a mouse also opens it). Your own wallpaper and icons can
-  replace them: see [CUSTOM-ICONS.md](apps/nzeus-gui/CUSTOM-ICONS.md)
+  screenshots, signed app updates, and a power menu (press Power twice quickly)
+- **Icon packs (new in beta 5):** **Settings > Appearance > Icons** picks Flat (the
+  default, in the style of the Papirus icon theme), Glossy, or Classic (the line icons).
+  Home, the App Store and the Tools menu use them
+- **Retro Blue desktop:** desktop mode (SELECT, or plug in a mouse) has its own theme
+  and starts as a classic early-2000s desktop with its own green-hill wallpaper.
+  Change it with **Settings > Appearance > Theme** while on the desktop; Home keeps
+  its own theme. To start straight on the desktop, **Settings > Startup > Start in:
+  Desktop**. Your own wallpaper and icons can replace them: see
+  [CUSTOM-ICONS.md](apps/nzeus-gui/CUSTOM-ICONS.md)
 
 ### App Store
 
@@ -166,8 +186,9 @@ follow [the checklist](docs/APP-STORE-CONSOLE-CHECKLIST.md).
 ### Not done yet
 
 - Bluetooth audio and game controllers
-- HDMI and sleep (both researched, not running yet)
-- Games and emulators
+- HDMI and sleep (both researched; sleep works but the USB port doesn't come back
+  after waking yet, so it is not in the power menu)
+- Copying games over the USB cable (for now: `add-games.bat`, or a USB stick and Files)
 - The upper 128 MiB of RAM ([how it works](docs/WRITEUP.md) explains why)
 
 ## More
@@ -223,6 +244,9 @@ to add a new console.
 
 - **Siarhei Volkau** (sf3k-hacking, linux-hichip): the HiChip HC16xx Linux work
   this port builds on
+- **hedgeg0d**: Retro Games and its emulators, the 2D graphics engine driver, the power
+  menu and other contributions
+- **Papirus icon theme** (GPL-3.0): most of the Flat icon pack
 - **ozkaoz** (r36sx-hclinux): early HiChip console research
 - Third-party code and fonts: [THIRD_PARTY.md](THIRD_PARTY.md)
 

@@ -5482,15 +5482,17 @@ int main(int argc, char **argv)
         check(B5(sky) > R5(sky) + 8 && G6(hill) / 2 > R5(hill) + 4 && G6(hill) / 2 > B5(hill) + 4 &&
               B5(bar) > R5(bar) + 8 && G6(go) / 2 > R5(go) + 4,
               "Retro Blue desktop: blue sky, a green hill, the blue taskbar, the green start button");
+        ui_toast_hide(); frames(2);                   /* (the screenshots without the "Desktop mode" note) */
         save("core_retro_1_desktop");
         ui_open_app(APP_FILES); frames(6);
+        ui_toast_hide(); frames(2);
         save("core_retro_2_window");
         lv_obj_t *rw = apps_get(APP_FILES)->host;
         lv_area_t ra;
         lv_obj_get_coords(rw, &ra);
         uint16_t tbar = frame[(ra.y1 + 6) * NZ_W + ra.x1 + 100];
         check(B5(tbar) > R5(tbar) + 8, "Retro Blue window: a blue title bar");
-        KEY(KB_SUPER); save("core_retro_3_start_menu"); KEY(KB_ESC);
+        KEY(KB_SUPER); ui_toast_hide(); frames(2); save("core_retro_3_start_menu"); KEY(KB_ESC);
         apps_close(apps_get(APP_FILES)); frames(3);
         ui_set_mode(UI_HANDHELD); frames(3);
         save("core_retro_4_home");
