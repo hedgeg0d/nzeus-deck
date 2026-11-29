@@ -28,8 +28,8 @@ typedef struct {
                  * so it is never opened and gets no Home tile */
     /* NZEUS apps (not in Debian; nzeus-apps.tsv, spec section 13): from a community
      * developer's pinned release. command = its name (nzapps_open opens it) */
-    int nzapp, newer;                 /* newer: the owner pinned another version (status NEWER) */
-    int order;                        /* an NZEUS app's row in nzeus-apps.tsv (they come first, in that order) */
+    int nzapp, newer, part;                 /* newer: the owner pinned another version (status NEWER) */
+    int order;                        /* an NZEUS app's row in nzeus-apps.tsv */
     const char *author, *license;     /* "" for Debian programs */
     const char *parts;                /* other NZEUS apps that go with this one (the Games app's
                                        * emulators), names split by spaces; "" = none */

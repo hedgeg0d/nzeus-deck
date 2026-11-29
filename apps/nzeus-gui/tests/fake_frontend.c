@@ -3290,9 +3290,9 @@ int main(int argc, char **argv)
                 check(!strcmp(as_get(as_find("nzeus-games"))->parts, "nzeus-thing nzeus-missing") && !strcmp(e->parts, ""),
                       "NZEUS apps: an optional 10th field names a row's parts (the Games app's emulators)");
                 as_list(AS_CAT_GAMES, out, 64);
-                check(ng >= 3 && !strcmp(as_get(out[0])->name, "nzeus-games") && !strcmp(as_get(out[1])->name, "nzeus-thing") &&
-                      !as_get(out[2])->nzapp,
-                      "NZEUS apps: the Games section starts with the Games app, then the emulators (the list's order), then Debian's games");
+                check(ng >= 3 && !strcmp(as_get(out[0])->name, "nzeus-games") && !as_get(out[1])->nzapp &&
+                      !strcmp(as_get(out[ng - 1])->name, "nzeus-thing"),
+                      "NZEUS apps: components follow ordinary apps in Games");
                 as_free();
                 snprintf(text, sizeof text, "#nzeus-apps 1\n%snzeus-other\tgames\t1.0\t10\tonly five\tfields\n", row);
                 file_put(nzbad, text);

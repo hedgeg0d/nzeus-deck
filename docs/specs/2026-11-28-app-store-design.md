@@ -693,10 +693,11 @@ NZEUS app. Steps in `docs/GAMES-APPS.md` section 4.
 
 ### 13.6 In the store
 
-- The **Games** category starts with the NZEUS apps, in the list file's order:
-  the Games app first, then the emulators; then Debian's terminal games. They
-  also have a shelf of their own, **NZEUS apps**, after Tested (hidden while
-  the list has none). Rows say "community app".
+- NZEUS apps have a shelf of their own, **NZEUS apps**, after Tested (hidden
+  while the list has none). Rows say "community app". In every category,
+  Installed, Tested and search, entries named as parts of another NZEUS app
+  follow ordinary apps. Within each group the existing list order and search
+  relevance apply. An unknown name and a reference to a Debian entry are ignored.
 - The details page: the summary; "From a community developer: AUTHOR. Not part
   of Debian or NZEUS Deck."; "License: LICENSE (the full text is installed with
   it)."; "Tested on the console: version N."; for games, "Game and BIOS files

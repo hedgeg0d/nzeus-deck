@@ -189,6 +189,24 @@ static void read_nzapps(void)
     }
 }
 
+/* Mark referenced components once; their owners' lists are space-separated. */
+static void mark_parts(void)
+{
+    for (int i = 0; i < count; i++) {
+        const char *p = entries[i].parts;
+        if (!p) continue;
+        while (*p) {
+            p += strspn(p, " ");
+            size_t len = strcspn(p, " ");
+            if (!len) break;
+            for (int j = 0; j < count; j++)
+                if (j != i && entries[j].nzapp && strlen(entries[j].name) == len &&
+                    !strncmp(entries[j].name, p, len)) entries[j].part = 1;
+            p += len;
+        }
+    }
+}
+
 int as_load(void)
 {
     as_free();
@@ -234,6 +252,7 @@ int as_load(void)
         line = next;
     }
     read_nzapps();
+    mark_parts();
     int listed = count;
     read_installed();                           /* (may add "old" entries after these) */
     return listed;
@@ -285,8 +304,9 @@ int as_list(int category, int *out, int max)
         int in = category == AS_CAT_INSTALLED ? e->installed :
                  category == AS_CAT_TESTED    ? e->tested    :
                  category == AS_CAT_NZEUS     ? e->nzapp     : e->category == category;
-        /* NZEUS apps first, in the list's own order (the Games app first), then Tested, then the rest */
-        if (in) { hits[n].index = i; hits[n].rank = e->nzapp ? e->order - NZAPPS_MAX - 1 : e->tested ? 0 : 1; n++; }
+        /* Components follow all ordinary apps, preserving the usual order within each group. */
+        if (in) { hits[n].index = i; hits[n].rank = (e->part ? 1000 : 0) +
+                       (e->nzapp ? e->order - NZAPPS_MAX - 1 : e->tested ? 0 : 1); n++; }
     }
     n = sorted_out(hits, n, out, max);
     free(hits);
@@ -318,6 +338,7 @@ int as_search(const char *find, int *out, int max)
         else if (contains_any_case(e->summary, find)) rank = 2;    /* only the summary: after */
         else continue;
         if (!e->tested) rank++;                                    /* Tested first in each */
+        if (e->part) rank += 1000;                                  /* components last */
         hits[n].index = i; hits[n].rank = rank; n++;
     }
     n = sorted_out(hits, n, out, max);
