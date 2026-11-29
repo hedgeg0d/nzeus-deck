@@ -84,7 +84,14 @@ to open. A store full of programs that don't run is worse than no store.
 - Installed programs go into the **system image** (the 4 GB `nzroot` ext4 image on
   the card, mounted at `/`), not into `/data`. A Deck update (Update app) keeps
   them. Re-running `install.bat` writes a fresh system image, so they are gone
-  after that (files in `/data` survive).
+  after that (files in `/data` survive, and so do NZEUS apps, which live there).
+  The store then offers to install them again (added 2026-11-30): `status`
+  compares the image's `NZEUS_ROOTFS_BUILT=` line (`/etc/nzeus-rootfs-release`)
+  with the one it noted in `/data/.../appstore/system-id.txt`. On a new system,
+  store programs that are missing are moved from `installed.txt` to
+  `reinstall.txt` (not forgotten, as a removal in the Terminal is) and reported
+  as `LOST name`; the store asks "Install your N programs again?" once each
+  time it opens (A = all of them in turn, B = not now, Y = `forget-lost`).
 - The Update app (`app_update.c` + `core/deck-modern/nzeus-update.sh`) already shows
   how to run a long root job in the background, show progress and refuse to quit
   half-way. The App Store copies that pattern.
@@ -274,11 +281,12 @@ Commands, and the lines it prints for the app to read:
 
 | Command | Does | Prints |
 |---|---|---|
-| `status` | which catalog programs are installed; is apt in a broken state; when no job runs, forgets programs removed some other way (Terminal) | `INSTALLED name`..., `BROKEN` if `dpkg --audit` finds an interrupted install or dpkg left journal files in `/var/lib/dpkg/updates` |
+| `status` | which catalog programs are installed; is apt in a broken state; when no job runs, forgets programs removed some other way (Terminal); after a new system image keeps them for the offer instead | `INSTALLED name`..., `LOST name`... (a new system took it away; still in the lists), `BROKEN` if `dpkg --audit` finds an interrupted install or dpkg left journal files in `/var/lib/dpkg/updates` |
 | `plan NAME` | checks, then `apt-get -s install` (a dry run) | `DOWNLOAD kb`, `SPACE kb`, `EXTRA n` (packages pulled in), or `error <plain reason>` |
 | `install NAME` | the real install | `STEP lists/download/install`, `PROGRESS percent`, `DONE` or `error <reason>` |
 | `plan-remove NAME` | the remove dry run only (for the question) | `EXTRA n`, `ALSO name ...` (what else would go), or `error <reason>` |
 | `remove NAME` | `apt-get remove` then `apt-get autoremove` | `DONE` or `error <reason>` |
+| `forget-lost` | the owner said "Don't ask again": empties `reinstall.txt` | `DONE` |
 | `repair` | `dpkg --configure -a`, a dry run of `apt-get -f install` (refused if it would remove an image package), then the real one | `DONE` or `error <reason>` |
 
 Safety rules:
@@ -510,8 +518,8 @@ unless `NZ_APPSTORE_UNTESTED=1` is set (a test image).
   keeps the list it has.
 - **A web page of the list** on nzeuslab.com ("programs that run on NZEUS Deck"),
   made from the same `catalog.tsv`.
-- **"Reinstall my programs"** after a fresh `install.bat`, using
-  `/data/nzeus/appstore/installed.txt`.
+- ~~**"Reinstall my programs"** after a fresh `install.bat`~~: done 2026-11-30
+  (see section 3: "Install your N programs again?").
 - **Servers** as their own category (programs with background services), clearly
   marked as using RAM all the time.
 - **Updates** for installed programs (Debian security updates).

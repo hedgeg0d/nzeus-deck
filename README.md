@@ -159,9 +159,13 @@ You never need to type a Linux command.
   anything else that would go with it. NZEUS Deck itself and the programs that come
   with it can't be removed there. A program you remove some other way (apt in the
   Terminal) also loses its tile the next time the store opens.
-- **A fresh `install.bat` removes them.** The programs live in the system
-  image, which `install.bat` replaces. The store still works afterwards and shows
-  them as not installed; install them again if you want them.
+- **After `install.bat`, the store puts them back.** Debian programs live in the
+  system image, which `install.bat` replaces, so running it again removes them.
+  The list of what you installed is kept, so the next time you open the App
+  Store it asks **Install your N programs again?**: **A** installs them all, one
+  after the other (Wi-Fi needed), **B** = not now (it asks again next time), **Y**
+  = don't ask again. Retro Games, its emulators, your games, BIOS files, saves and
+  settings are kept by `install.bat` and need nothing.
 - **Debian 12 on this console gets no security updates.** Debian's security
   servers no longer list the mipsel kind of console processor, so programs you
   install are never patched. Keep that in mind for programs that talk to the internet.

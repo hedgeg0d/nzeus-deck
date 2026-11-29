@@ -3292,12 +3292,14 @@ int main(int argc, char **argv)
          * BROKEN), plan_error / install_error (the error line to print), hold (the
          * install waits half-way while it is there), remove_also (plan-remove names
          * python3-scipy too), prune (status forgets this name, as if it was removed
-         * in the Terminal) */
+         * in the Terminal), lost (status says LOST for each name in it that is not
+         * installed: programs a new system took away; an install takes its name
+         * out, forget-lost deletes it), fail_NAME (installing NAME prints this error) */
         {
             int app_appstore_state(void), app_appstore_category(void), app_appstore_rows(void), app_appstore_bar(void);
             const char *app_appstore_title(void), *app_appstore_text(void), *app_appstore_row(int i);
             enum { S_LIST, S_DETAILS, S_CHECKING, S_INSTALLING, S_REMOVING, S_DONE, S_ERROR, S_BROKEN,
-                   S_REPAIRING, S_NO_CATALOG };
+                   S_REPAIRING, S_NO_CATALOG, S_REINSTALL };
             const char *inst = NZ_DIR "/appstore/installed.txt", *home = NZ_DIR "/appstore/home.txt";
             const char *big = "/tmp/fake_appstore_big.tsv";
             char cat[600];
@@ -3311,6 +3313,7 @@ int main(int argc, char **argv)
                       "status) [ -e $D/slow_status ] && sleep 1.5; [ -e $D/broken ] && echo BROKEN\n"
                       "  if [ -s $D/prune ]; then p=$(cat $D/prune); H=${I%/*}/home.txt\n"
                       "    grep -vx \"$p\" $I > $I.new; mv $I.new $I; grep -vx \"$p\" $H > $H.new; mv $H.new $H; rm -f $D/prune; fi\n"
+                      "  if [ -f $D/lost ]; then while read -r n; do grep -qx \"$n\" $I 2>/dev/null || echo \"LOST $n\"; done < $D/lost; fi\n"
                       "  [ -f $I ] && while read -r n; do\n"
                       "    if cut -f1 \"$NZ_APPSTORE_CATALOG\" | grep -qx \"$n\" ||\n"
                       "       { [ -n \"$NZ_APPSTORE_NZAPPS\" ] && cut -f1 \"$NZ_APPSTORE_NZAPPS\" | grep -qx \"$n\"; }; then\n"
@@ -3322,14 +3325,18 @@ int main(int argc, char **argv)
                       "install) echo 'STEP download'; echo 'PROGRESS 0'; sleep 0.2; echo 'PROGRESS 50'\n"
                       "  [ -e $D/install_error ] && { echo \"error $(cat $D/install_error)\"; exit 1; }\n"
                       "  [ -e $D/install_silent ] && exit 1\n"
+                      "  [ -e $D/fail_$2 ] && { echo \"error $(cat $D/fail_$2)\"; exit 1; }\n"
                       "  k=0; while [ -e $D/hold ] && [ $k -lt 300 ]; do sleep 0.1; k=$((k+1)); done\n"
                       "  echo 'PROGRESS 100'; echo 'STEP install'; echo 'PROGRESS 40'; sleep 0.2; echo 'PROGRESS 100'\n"
-                      "  mkdir -p ${I%/*}; echo \"$2\" >> $I; echo DONE ;;\n"
+                      "  mkdir -p ${I%/*}; echo \"$2\" >> $I\n"
+                      "  if [ -f $D/lost ]; then grep -vx \"$2\" $D/lost > $D/lost.new; mv $D/lost.new $D/lost; fi\n"
+                      "  echo DONE ;;\n"
                       "remove) grep -qx \"$2\" $I || { echo 'error That program was not installed from the App Store.'; exit 1; }\n"
                       "  sleep 0.2; grep -vx \"$2\" $I > $I.new; mv $I.new $I; echo DONE ;;\n"
                       "plan-remove) sleep 0.2; if [ -e $D/remove_also ]; then echo 'EXTRA 1'; echo 'ALSO python3-scipy'\n"
                       "  else echo 'EXTRA 0'; fi ;;\n"
                       "repair) sleep 0.2; rm -f $D/broken; echo DONE ;;\n"
+                      "forget-lost) rm -f $D/lost; echo DONE ;;\n"
                       "esac\n", hf);
                 fclose(hf);
             }
@@ -3640,6 +3647,87 @@ int main(int argc, char **argv)
                       file_is(inst, ""),
                       "App Store: ... and removes it (nzeus-apps.sh remove atanks)");
                 tap(14); frames(3);
+                tap(14); frames(3);
+                file_put(inst, "");
+                file_put(home, "");
+                home_refresh();
+            }
+
+            /* install.bat run again (a new system image): status says LOST for the programs
+             * it took away. The store asks once each time it opens: A = install them again,
+             * one after the other (one that fails doesn't stop the others), B = not now,
+             * Y = don't ask again. A name the list no longer has (atanks) is left out */
+            {
+                const char *lost = "/tmp/fake_apps/lost", *calls = "/tmp/fake_apps/calls";
+                file_put(inst, "");
+                file_put(home, "");
+                file_put(lost, "ninvaders\nhtop\natanks\n2048\n");
+                file_put("/tmp/fake_apps/fail_htop", "Debian's list does not have this program.");
+                file_put(hw_capacity_file, "80\n");
+                file_put(hw_charger_file, "1\n");
+                if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(app_appstore_state() == S_REINSTALL); frames(2);
+                lv_obj_t *root = apps_focused() ? apps_focused()->root : NULL;
+                printf("      Install again: [%s] [%s]\n", app_appstore_title(), app_appstore_text());
+                check(app_appstore_state() == S_REINSTALL && !strcmp(app_appstore_title(), "Install your 3 programs again?") &&
+                      strstr(app_appstore_text(), "install.bat") && strstr(app_appstore_text(), ": ninvaders, htop, 2048.") &&
+                      strstr(app_appstore_text(), "Wi-Fi") && strstr(app_appstore_text(), "games, saves and settings were kept") &&
+                      !strstr(app_appstore_text(), "atanks") && root && popup_label(root, "Install again", 8) &&
+                      popup_label(root, "Don't ask again", 8) && popup_label(root, "Not now", 8),
+                      "Install again: after install.bat the store asks \"Install your 3 programs again?\" and names them");
+                ui_toast_hide();                              /* (the last test's message: not part of this screen) */
+                frames(1);
+                save("core_appstore_12_reinstall");
+                tap(14); frames(3);                           /* B: not now */
+                check(app_appstore_state() == S_LIST && !file_contains(calls, "install ") && !file_contains(calls, "forget-lost") &&
+                      file_contains(lost, "htop"),
+                      "Install again: B = not now (nothing installed, nothing forgotten)");
+                frames(30);                                   /* (no second question while it stays open) */
+                check(app_appstore_state() == S_LIST, "Install again: asked once while the store is open");
+                tap(14); frames(3);                           /* B: the store closes */
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(app_appstore_state() == S_REINSTALL); frames(2);
+                check(app_appstore_state() == S_REINSTALL, "Install again: asked again the next time the store opens");
+                tap(13); frames(3);                           /* A: install again */
+                WAIT_FOR(app_appstore_state() == S_INSTALLING && strstr(app_appstore_title(), "of 3")); frames(1);
+                printf("      Installing: [%s]\n", app_appstore_title());
+                check(strstr(app_appstore_title(), "Installing 1 of 3: ninvaders") || strstr(app_appstore_title(), "Installing 2 of 3") ||
+                      strstr(app_appstore_title(), "Installing 3 of 3"),
+                      "Install again: \"Installing 1 of 3: ninvaders...\", one after the other");
+                WAIT_FOR(app_appstore_state() == S_DONE); frames(5);
+                printf("      Done: [%s] [%s]\n", app_appstore_title(), app_appstore_text());
+                check(app_appstore_state() == S_DONE && file_contains(calls, "install ninvaders\ninstall htop\ninstall 2048\n") &&
+                      !file_contains(calls, "plan ") && !strcmp(app_appstore_title(), "Installed again: 2 of 3 programs") &&
+                      strstr(app_appstore_text(), "Could not install: htop") &&
+                      strstr(app_appstore_text(), "Debian's list does not have this program.") &&
+                      strstr(app_appstore_text(), "offers it again the next time"),
+                      "Install again: all three in turn; one that fails doesn't stop the others, and the end says which and why");
+                check(file_contains(inst, "ninvaders\n") && file_contains(inst, "2048\n") && !file_contains(inst, "htop") &&
+                      file_contains(home, "ninvaders\n") && file_contains(home, "2048\n") && file_contains(lost, "htop\n") &&
+                      !file_contains(lost, "ninvaders") && !file_contains(lost, "2048"),
+                      "Install again: the ones that came back have their Home tiles again; the failed one is still offered");
+                save("core_appstore_12b_reinstall_done");
+                tap(14); frames(5);                           /* B: the list */
+                check(app_appstore_state() == S_LIST, "Install again: B after it goes back to the list (no second question)");
+                tap(14); frames(3);
+                /* the one left: Y = don't ask again */
+                unlink("/tmp/fake_apps/fail_htop");
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(app_appstore_state() == S_REINSTALL); frames(2);
+                check(!strcmp(app_appstore_title(), "Install your 1 program again?") && strstr(app_appstore_text(), ": htop."),
+                      "Install again: next time only the one still missing");
+                ui_toast_hide();
+                tap(15); frames(3);                           /* Y: don't ask again */
+                WAIT_FOR(access(lost, F_OK) != 0); frames(2);
+                check(app_appstore_state() == S_LIST && file_contains(calls, "forget-lost") && access(lost, F_OK) != 0 &&
+                      !strcmp(ui_toast_text(), "The App Store won't ask again"),
+                      "Install again: Y = don't ask again (nzeus-apps.sh forget-lost)");
+                tap(14); frames(3);
+                if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(file_contains(calls, "status")); frames(20);
+                check(app_appstore_state() == S_LIST, "Install again: ... and it isn't asked any more");
                 tap(14); frames(3);
                 file_put(inst, "");
                 file_put(home, "");
