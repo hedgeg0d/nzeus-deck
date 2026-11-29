@@ -13,11 +13,14 @@
 #include "home.h"
 #include "theme.h"
 #include "settings.h"
+#include "icons.h"
+#include "hw.h"
+#include "ui.h"
 
 #define MAX_ITEMS  32
 #define SCREEN_H   480
 
-enum { NONE, MENU, PROMPT, CONFIRM };
+enum { NONE, MENU, PROMPT, CONFIRM, POWER_MENU };
 static int kind = NONE;
 static lv_obj_t *backdrop, *box, *rows[MAX_ITEMS], *ta, *kb;
 static lv_obj_t *menu_list;              /* a long menu's rows, in a part that scrolls (NULL = none) */
@@ -26,6 +29,15 @@ static void *cb_ctx;
 static nz_menu_cb menu_cb;
 static nz_prompt_cb prompt_cb;
 static nz_confirm_cb confirm_cb;
+/* A power menu can sit above an existing dialog without losing its callback. */
+static struct {
+    int active, kind, row_count, selected;
+    lv_obj_t *backdrop, *box, *rows[MAX_ITEMS], *ta, *kb, *menu_list;
+    void *cb_ctx;
+    nz_menu_cb menu_cb;
+    nz_prompt_cb prompt_cb;
+    nz_confirm_cb confirm_cb;
+} saved_dialog;
 
 int nzui_active(void) { return kind != NONE; }
 int nzui_selected(void) { return selected; }
@@ -213,6 +225,17 @@ static void close_box(void)
     backdrop = box = ta = kb = menu_list = NULL;
     row_count = 0;
     kind = NONE;
+    if (saved_dialog.active) {
+        kind = saved_dialog.kind;
+        row_count = saved_dialog.row_count; selected = saved_dialog.selected;
+        backdrop = saved_dialog.backdrop; box = saved_dialog.box;
+        ta = saved_dialog.ta; kb = saved_dialog.kb; menu_list = saved_dialog.menu_list;
+        memcpy(rows, saved_dialog.rows, sizeof rows);
+        cb_ctx = saved_dialog.cb_ctx; menu_cb = saved_dialog.menu_cb;
+        prompt_cb = saved_dialog.prompt_cb; confirm_cb = saved_dialog.confirm_cb;
+        saved_dialog.active = 0;
+        lv_obj_clear_flag(backdrop, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 /* ---------- menu ---------- */
@@ -277,6 +300,62 @@ void nz_menu(const char *title, const char *const items[], int count, nz_menu_cb
     }
     selected = 0;
     show_selection();
+}
+
+/* ---------- power menu ---------- */
+static void power_choice(int choice, void *ctx)
+{
+    (void)ctx;
+    if (choice == 0 && hw_power_off() != 0) ui_toast("Shutdown is not possible here");
+    else if (choice == 1 && hw_reboot() != 0) ui_toast("Reboot is not possible here");
+    else if (choice == 2 && hw_sleep() != 0) ui_toast("Sleep is not available here");
+}
+
+void nz_power_menu(void)
+{
+    static const char *const names[] = { "Shutdown", "Reboot", "Sleep" };
+    static const NzIcon icons[] = { ICON_POWER, ICON_RESTART, ICON_SLEEP };
+    static const char *const hints[] = { "A", "Select", "B", "Cancel" };
+    if (kind == POWER_MENU) return;
+    if (kind != NONE) {
+        saved_dialog.active = 1; saved_dialog.kind = kind;
+        saved_dialog.row_count = row_count; saved_dialog.selected = selected;
+        saved_dialog.backdrop = backdrop; saved_dialog.box = box;
+        saved_dialog.ta = ta; saved_dialog.kb = kb; saved_dialog.menu_list = menu_list;
+        memcpy(saved_dialog.rows, rows, sizeof rows);
+        saved_dialog.cb_ctx = cb_ctx; saved_dialog.menu_cb = menu_cb;
+        saved_dialog.prompt_cb = prompt_cb; saved_dialog.confirm_cb = confirm_cb;
+        lv_obj_add_flag(backdrop, LV_OBJ_FLAG_HIDDEN);
+    }
+    menu_list = NULL;
+    kind = POWER_MENU;
+    menu_cb = power_choice;
+    cb_ctx = NULL;
+    open_box("Power", 490);
+    lv_obj_t *line = th_box(box, -1);
+    lv_obj_set_size(line, LV_PCT(100), 130);
+    lv_obj_set_flex_flow(line, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(line, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(line, 10, 0);
+    row_count = 3;
+    for (int i = 0; i < row_count; i++) {
+        rows[i] = th_box(line, TS_TILE);
+        th_add_to(rows[i], TS_TILE_SEL, LV_STATE_CHECKED);
+        lv_obj_set_size(rows[i], 140, 120);
+        lv_obj_add_flag(rows[i], LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(rows[i], row_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_t *img = lv_img_create(rows[i]);
+        lv_img_set_src(img, icon_get(icons[i], 48));
+        th_add(img, TS_ICON);
+        lv_obj_align(img, LV_ALIGN_CENTER, 0, -14);
+        lv_obj_t *label = th_label(rows[i], names[i], TS_TEXT);
+        lv_obj_align(label, LV_ALIGN_CENTER, 0, 30);
+    }
+    selected = 2;
+    show_selection();
+    lv_obj_t *hint = nz_hints(box, hints, 2);
+    lv_obj_set_width(hint, LV_PCT(100));
+    lv_obj_set_flex_align(hint, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 }
 
 /* ---------- text prompt ---------- */
@@ -361,6 +440,12 @@ void nz_confirm(const char *question, nz_confirm_cb cb, void *ctx)
 int nzui_key(int key)
 {
     switch (kind) {
+    case POWER_MENU:
+        if (key == NZ_KEY_LEFT && selected > 0) { selected--; show_selection(); }
+        else if (key == NZ_KEY_RIGHT && selected < 2) { selected++; show_selection(); }
+        else if (key == NZ_KEY_A) finish_menu(selected);
+        else if (key == NZ_KEY_B) finish_menu(-1);
+        return 1;
     case MENU:
         if (key == NZ_KEY_UP && selected > 0) { selected--; show_selection(); }
         else if (key == NZ_KEY_DOWN && selected < row_count - 1) { selected++; show_selection(); }
@@ -398,6 +483,11 @@ void nzui_kbd(const KbEvent *ev)
         else if (ev->key == KB_RIGHT) lv_textarea_cursor_right(ta);
         else if (ev->key == KB_ENTER) finish_prompt(1);
         else if (ev->key == KB_ESC) finish_prompt(0);
+    } else if (kind == POWER_MENU) {
+        if (ev->key == KB_LEFT) nzui_key(NZ_KEY_LEFT);
+        else if (ev->key == KB_RIGHT) nzui_key(NZ_KEY_RIGHT);
+        else if (ev->key == KB_ENTER) nzui_key(NZ_KEY_A);
+        else if (ev->key == KB_ESC) nzui_key(NZ_KEY_B);
     } else if (kind == MENU) {
         if (ev->key == KB_UP) nzui_key(NZ_KEY_UP);
         else if (ev->key == KB_DOWN) nzui_key(NZ_KEY_DOWN);

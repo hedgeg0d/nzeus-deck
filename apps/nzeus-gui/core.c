@@ -27,6 +27,7 @@
 #include "audio.h"
 #include "shot.h"
 #include "theme.h"
+#include "nzui.h"
 
 static retro_environment_t environ_cb;
 static retro_video_refresh_t video_cb;
@@ -72,6 +73,20 @@ static int select_used;                 /* L1 was pressed while SELECT was held 
 static void handle_keys(void)
 {
     uint32_t now = keys_now(), t = nzeus_tick_ms();
+    static int power_was_down, have_first_release, power_menu_opened;
+    static uint32_t first_release;
+    int power_down = 0;
+    if (environ_cb) environ_cb(NZ_ENV_GET_POWER, &power_down);
+    if (power_down && !power_was_down && have_first_release &&
+        (uint32_t)(t - first_release) < 600) {
+        have_first_release = 0;
+        power_menu_opened = 1;
+        nz_power_menu();
+    } else if (!power_down && power_was_down) {
+        if (power_menu_opened) power_menu_opened = 0;
+        else { first_release = t; have_first_release = 1; }
+    }
+    power_was_down = power_down;
     uint32_t rate = (uint32_t)settings_get_int("repeat_ms", 120);
     uint32_t sel = 1u << NZ_KEY_SELECT, l1 = 1u << NZ_KEY_L;
     int shot = (now & sel) && (now & l1) && !(prev_keys & l1);   /* L1 went down while SELECT is held */

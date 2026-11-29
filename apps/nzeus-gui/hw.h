@@ -61,6 +61,7 @@ extern int (*hw_fullscreen_run)(const char *const argv[]);
 /* Things that leave NZEUS. They write nothing on the PC (tests). */
 void hw_sync(void);
 int  hw_reboot(void);
+int  hw_sleep(void);
 int  hw_power_off(void);
 
 /* Time: the time zone is kept as hours from UTC (e.g. +3 = UTC+3). */

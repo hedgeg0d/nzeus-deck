@@ -17,7 +17,7 @@
  *            hands the screen back to the firmware (also on Ctrl+C, SIGTERM and
  *            on a crash).
  *   buttons  /dev/input/event* named "r36s-keys", "serializer-keys" (and
- *            "r36s-power-button", only logged). Read when the core asks
+ *            "r36s-power-button", including Power). Read when the core asks
  *            (input_poll), never in a busy loop. USB keyboards are left to the
  *            core (usbkbd.c).
  *   sound    the ALSA card "R36S" (host kernel): hw_pcm_write() in hw_modern.c;
@@ -243,10 +243,11 @@ static const struct { int code, id; const char *name; } keymap[] = {
 static const char *const button_devices[] = { "r36s-keys", "serializer-keys", "r36s-power-button" };
 
 #define MAX_DEVICES 8
-static struct { int fd; uint32_t ids; } dev[MAX_DEVICES];   /* ids: the buttons this device has */
+static struct { int fd; uint32_t ids; int has_power; } dev[MAX_DEVICES];   /* ids: the buttons this device has */
 static int dev_count;
 static uint32_t held;                        /* one bit per RETRO_DEVICE_ID_JOYPAD_* held now */
 static unsigned presses;
+static int power_held;
 
 static int has_bit(const unsigned char *bits, int n) { return bits[n / 8] >> (n % 8) & 1; }
 
@@ -266,6 +267,7 @@ static void open_buttons(void)
         ioctl(fd, EVIOCGBIT(EV_KEY, sizeof caps), caps);
         dev[dev_count].fd = fd;
         dev[dev_count].ids = 0;
+        dev[dev_count].has_power = has_bit(caps, KEY_POWER);
         for (int k = 0; k < KEYMAP_N; k++)
             if (keymap[k].id >= 0 && has_bit(caps, keymap[k].code)) dev[dev_count].ids |= 1u << keymap[k].id;
         dev_count++;
@@ -316,6 +318,7 @@ static void key_event(int code, int value)
 {
     static int fn_down;                               /* FN is held (for FN + Vol) */
     if (value == 2) return;
+    if (code == KEY_POWER) power_held = value != 0;
     if (code == KEY_MENU) fn_down = value != 0;
     if ((code == KEY_VOLUMEUP || code == KEY_VOLUMEDOWN) && value == 1 && fn_down) speaker_toggle();
     else if (code == KEY_VOLUMEUP && value == 1) volume_step(10);
@@ -343,6 +346,7 @@ static void resync(int i)
     unsigned char down[KEY_MAX / 8 + 1] = { 0 };
     uint32_t now = 0;
     if (ioctl(dev[i].fd, EVIOCGKEY(sizeof down), down) < 0) return;
+    if (dev[i].has_power) power_held = has_bit(down, KEY_POWER);
     for (int k = 0; k < KEYMAP_N; k++)
         if (keymap[k].id >= 0 && has_bit(down, keymap[k].code)) now |= 1u << keymap[k].id;
     held = (held & ~dev[i].ids) | (now & dev[i].ids);
@@ -462,6 +466,7 @@ static void remove_old_card_link(void)
 static bool environment(unsigned cmd, void *data)
 {
     switch (cmd) {
+    case NZ_ENV_GET_POWER: *(int *)data = power_held; return true;
     case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME: return true;
     case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:   return *(enum retro_pixel_format *)data == RETRO_PIXEL_FORMAT_RGB565;
     case RETRO_ENVIRONMENT_SHUTDOWN:           running = 0; return true;   /* NZEUS closes (Restart NZEUS) */
