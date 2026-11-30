@@ -58,6 +58,7 @@ int app_terminal_row_line(int k);        /* the output line on screen row k */
 #include "hw.h"
 #include "nzeus_tick.h"
 #include "sysinfo.h"                /* sysinfo_version (About) */
+#include "console_conf.h"           /* version_file (About on another console) */
 #include <time.h>
 const char *app_files_cwd(void);         /* app_files.c: the folder shown */
 const char *app_files_selected_name(void);
@@ -2904,6 +2905,21 @@ int main(int argc, char **argv)
             check(!strcmp(v, "NZEUS Deck (development build)"),
                   "About: a VERSION file with odd characters is not shown");
             unlink(vf);
+            /* another console (the RK3326): console.conf version_file says where it is */
+            {
+                const char *cf = "/tmp/fake_console_version.conf", *vf2 = "/tmp/fake_boot_VERSION";
+                f = fopen(vf2, "w");
+                if (f) { fputs("v1.0-rk3326\n", f); fclose(f); }
+                f = fopen(cf, "w");
+                if (f) { fprintf(f, "version_file = %s\n", vf2); fclose(f); }
+                console_conf_clear();
+                console_conf_load(cf);
+                sysinfo_version(v, sizeof v);
+                check(!strcmp(v, "NZEUS Deck v1.0-rk3326"),
+                      "About: console.conf version_file (the RK3326's boot partition) is read instead");
+                console_conf_clear();
+                unlink(cf); unlink(vf2);
+            }
             sysinfo_version_file = "/sdcard/nzeus/VERSION";
             tap(3);                                    /* DOWN: Power (the last) */
         }
