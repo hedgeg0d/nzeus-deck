@@ -4,3 +4,5 @@ APT::Install-Recommends "false";
 APT::Install-Suggests "false";
 // No translated package descriptions (saves card space and RAM during "apt update").
 Acquire::Languages "none";
+// No extra apt cache file for the package list (less card space; the App Store needs room).
+Dir::Cache::srcpkgcache "";

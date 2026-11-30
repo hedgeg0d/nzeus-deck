@@ -28,6 +28,12 @@ case "$1" in
             } > "$RESOLV.nzeus-new" && mv "$RESOLV.nzeus-new" "$RESOLV"
         fi
         echo "wifi: DHCP $1 $ip/${mask:-24} on $interface" >> "$KMSG" 2>/dev/null
+        # Optional per-console step once there is an address, in the background
+        # (the RK3326 port sets its clock from the internet). The HiChip has none.
+        HOOK=${NZ_DHCP_HOOK:-/usr/local/sbin/nzeus-after-dhcp}
+        if test -x "$HOOK"; then
+            "$HOOK" "$1" "$interface" < /dev/null > /dev/null 2>&1 &
+        fi
         ;;
     leasefail|nak)
         echo "wifi: DHCP $1 on $interface" >> "$KMSG" 2>/dev/null

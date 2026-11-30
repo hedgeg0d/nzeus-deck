@@ -21,7 +21,7 @@ ok "nzeus-offtest: dash syntax" "dash -n '$S'"
 ok "init.d: dash syntax, Provides nzeus-offtest, runlevels 2-5" "dash -n '$I' && grep -q '^# Provides: *nzeus-offtest\$' '$I' && grep -q '^# Default-Start: *2 3 4 5\$' '$I'"
 ok "init.d: needs the flag and /data" "grep -q 'offtest-at-boot' '$I' && grep -q 'mountpoint -q /data' '$I'"
 ok "build-debian enables nzeus-offtest" "grep -q 'nzeus-testlog nzeus-offtest; do' '$HERE/build-debian.sh'"
-ok "flag file is in the overlay" "test -f '$HERE/overlay/etc/nzeus/offtest-at-boot'"
+ok "flag file is NOT in the overlay (release: off)" "! test -e '$HERE/overlay/etc/nzeus/offtest-at-boot'"
 
 # a fake console: data area, kernel log file, fake debugfs with an RK817 regmap, fake poweroff
 F=$T/f

@@ -20,7 +20,7 @@ ok() { if eval "$2"; then echo "PASS $1"; pass=$((pass + 1)); else echo "FAIL $1
 ok "python3 compiles nzeus-testlog" "python3 -m py_compile '$L' && rm -rf '$(dirname "$L")/__pycache__'"
 ok "init.d: dash syntax, after nzeus-data, needs the flag and /data" \
    "dash -n '$I' && grep -q '^# Required-Start: *\$local_fs nzeus-data\$' '$I' && grep -q 'FLAG=/etc/nzeus/testlog-at-boot' '$I' && grep -q 'mountpoint -q /data' '$I'"
-ok "flag file in the overlay (bring-up)" "test -f '$HERE/overlay/etc/nzeus/testlog-at-boot'"
+ok "flag file NOT in the overlay (release: off)" "! test -e '$HERE/overlay/etc/nzeus/testlog-at-boot'"
 ok "build-debian enables nzeus-testlog" "grep -qE '^for n in .* nzeus-testlog( |;)' '$HERE/build-debian.sh'"
 
 F=$T/fake

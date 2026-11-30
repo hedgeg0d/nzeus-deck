@@ -1,2 +1,0 @@
-# Bring-up flag: nzeus-offtest switches the console off by itself once,
-# 90 s after start (power-off test). Remove this file before release.

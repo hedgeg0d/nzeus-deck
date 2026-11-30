@@ -136,6 +136,23 @@ else
     echo "apply-overlay: WARNING no emoji pack in $EM (python tools/make_emoji.py): text shows no emoji pictures"
 fi
 
+# Icon packs for Settings > Look (iconpack.c: /usr/local/lib/nzeus/icons), the
+# same as the HiChip's apply-overlay.sh. PNG pictures: copied as they are
+# (not put(): a PNG's header has a CR byte).
+ICONS=$DMDIR/icons
+if test -d "$ICONS"; then
+    n=0
+    for f in "$ICONS"/*/*/*.png; do
+        test -f "$f" || continue
+        to=$ROOT/usr/local/lib/nzeus/icons/${f#"$ICONS"/}
+        mkdir -p "$(dirname "$to")"
+        rm -f "$to"
+        cp "$f" "$to" && chmod 644 "$to" || die "cannot copy $f"
+        n=$((n + 1))
+    done
+    echo "apply-overlay: icon packs: $n pictures"
+fi
+
 # The NZEUS start-up picture: the same file the HiChip console shows at power-on
 # (apps/bootlogo/xgame-logo.bmp: 640x480, 32-bit, top row first = exactly this
 # screen's own pixel layout). nzeus-splash copies its pixels onto the screen.

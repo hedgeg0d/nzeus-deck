@@ -22,7 +22,7 @@ ok "syntax: init.d/nzeus-diag with dash" "dash -n '$I'"
 ok "init.d: LSB header, Provides: nzeus-diag" "grep -q '^# Provides: *nzeus-diag\$' '$I'"
 ok "init.d: needs the flag file" "grep -q 'FLAG=/etc/nzeus/diag-at-boot' '$I' && grep -q 'test -e \"\$FLAG\" || exit 0' '$I'"
 ok "build-debian.sh enables nzeus-diag" "grep -qE '^for n in .* nzeus-diag( |;)' '$HERE/build-debian.sh'"
-ok "the flag file is in the overlay (bring-up)" "test -f '$HERE/overlay/etc/nzeus/diag-at-boot'"
+ok "the flag file is NOT in the overlay (release: off)" "! test -e '$HERE/overlay/etc/nzeus/diag-at-boot'"
 
 # ---- fake console
 F=$T/fake
