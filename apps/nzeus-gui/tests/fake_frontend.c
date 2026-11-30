@@ -6890,6 +6890,11 @@ int main(int argc, char **argv)
         tap(3); tap(13); type_line("2468"); frames(5);    /* Connect, right PIN, but no PC set yet */
         check(!app_claude_terminal() && strstr(ui_toast_text(), "Set the brain's address and user first"),
               "Claude: a fresh console (no PC set) says to set the address first, connects nowhere");
+        settings_set_int("claude_brain", 1);
+        tap(13); type_line("2468"); frames(5);
+        check(!app_claude_terminal() && strstr(ui_toast_text(), "Set the brain's address and user first"),
+              "Claude: the phone profile also needs an explicit address and user");
+        settings_set_int("claude_brain", 0);
         settings_set("claude_pc_host", "192.168.1.10");     /* now a PC (what A on the Address row saves) */
         settings_set("claude_pc_user", "user");
         tap(13); type_line("1111"); frames(5);            /* Connect, wrong PIN */

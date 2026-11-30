@@ -1,17 +1,17 @@
 #!/bin/bash
 # Builds and runs the tests for NZEUS's four tool apps (Task Manager,
 # Calculator, Notes, Clock): apps/nzeus-gui/tests/test_tools.c
-#   bash build_tools_test.sh          everything: checks, memory, pictures, MIPS build, mutants
-#   bash build_tools_test.sh quick    only the checks (no pictures, no mutants)
+#   bash tools/gui/build_tools_test.sh          everything: checks, memory, pictures, MIPS build, mutants
+#   bash tools/gui/build_tools_test.sh quick    only the checks (no pictures, no mutants)
 # Run it from Windows like this (WSL):
-#   cd C:\path\to\nzeus\R36S && wsl -d Ubuntu -- bash build_tools_test.sh
+#   cd C:\path\to\nzeus\R36S && wsl -d Ubuntu -- bash tools/gui/build_tools_test.sh
 #
 # It uses its OWN build folder, ~/r36s/build/tools-test, with its own copy of
 # the sources and its own LVGL objects, so it never disturbs the main NZEUS
 # build (~/r36s/build/nzeus-gui). Pictures go to reports/gui/tools_*.png.
 set -e
 MODE=${1:-full}
-WIN="$(cd "$(dirname "$0")" && pwd)"
+WIN="$(cd "$(dirname "$0")/../.." && pwd)"
 L=~/r36s/src/lvgl
 B=~/r36s/build/tools-test
 S=$B/src

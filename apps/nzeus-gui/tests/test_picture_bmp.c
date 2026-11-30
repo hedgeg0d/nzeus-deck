@@ -1,5 +1,5 @@
 /* test_picture_bmp.c - PC test: damaged or hostile BMP files must be refused,
- * never read outside the file. Built by build_picture_test.sh with
+ * never read outside the file. Built by tools/gui/build_picture_test.sh with
  * AddressSanitizer, which stops the program at the first byte read outside
  * the file's memory (that would be a FAIL even if the picture "looked" fine). */
 #include <stdio.h>

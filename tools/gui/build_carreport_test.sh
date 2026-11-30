@@ -1,9 +1,9 @@
 #!/bin/bash
 # Builds and tests the car health report PDF maker (apps/nzeus-gui/carreport*.c).
-#   bash build_carreport_test.sh          everything: checks, PDFs + pictures, MIPS build, mutants
-#   bash build_carreport_test.sh quick    only the checks (no pictures, no MIPS, no mutants)
+#   bash tools/gui/build_carreport_test.sh          everything: checks, PDFs + pictures, MIPS build, mutants
+#   bash tools/gui/build_carreport_test.sh quick    only the checks (no pictures, no MIPS, no mutants)
 # Run it from Windows like this (WSL):
-#   cd C:\path\to\nzeus\R36S && wsl -d Ubuntu -- bash build_carreport_test.sh
+#   cd C:\path\to\nzeus\R36S && wsl -d Ubuntu -- bash tools/gui/build_carreport_test.sh
 #
 # It uses its OWN build folder, ~/r36s/build/carreport-test, with its own copy
 # of the sources and its own LVGL objects (built with a copy of lv_conf.h), so
@@ -15,7 +15,7 @@
 # Windows Python with PyMuPDF (pixel checks).
 set -e
 MODE=${1:-full}
-WIN="$(cd "$(dirname "$0")" && pwd)"
+WIN="$(cd "$(dirname "$0")/../.." && pwd)"
 L=~/r36s/src/lvgl
 B=~/r36s/build/carreport-test
 S=$B/src

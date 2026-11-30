@@ -67,7 +67,7 @@ the PC-side bridge, which is not in this repository.
 is done in 64 bits, and a colour number the table doesn't have is drawn
 black.
 
-**Proof:** `build_picture_test.sh` builds `apps/nzeus-gui/tests/test_picture_bmp.c`
+**Proof:** `tools/gui/build_picture_test.sh` builds `apps/nzeus-gui/tests/test_picture_bmp.c`
 with AddressSanitizer, a compiler option that stops a program at its first
 read outside valid memory. Five cases: one normal BMP and four hostile ones.
 Results:
@@ -223,7 +223,7 @@ shaping code, and the third-party PNG/JPG decoders that come with LVGL.
 ## Re-running the checks
 
 ```
-wsl -d Ubuntu -- bash build_picture_test.sh                     # NZD-01
+wsl -d Ubuntu -- bash tools/gui/build_picture_test.sh                     # NZD-01
 wsl -d Ubuntu -- python3 core/deck-modern/tests/test_helpers.py   # NZD-02 + update tests
 ```
 

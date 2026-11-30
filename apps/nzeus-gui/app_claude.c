@@ -86,9 +86,9 @@ const char *claude_connect_script = NZ_DIR "/bin/nzeus-claude-connect.sh";   /* 
 
 /* ---------- settings ---------- */
 static int brain(void) { return settings_get_int("claude_brain", 0) ? 1 : 0; }
-static const char *host(void) { return brain() ? settings_get("claude_phone_host", "192.168.43.1") : settings_get("claude_pc_host", ""); }
+static const char *host(void) { return settings_get(brain() ? "claude_phone_host" : "claude_pc_host", ""); }
 static const char *port(void) { return brain() ? settings_get("claude_phone_port", "8022") : settings_get("claude_pc_port", "22"); }
-static const char *user(void) { return brain() ? settings_get("claude_phone_user", "nzeus") : settings_get("claude_pc_user", ""); }
+static const char *user(void) { return settings_get(brain() ? "claude_phone_user" : "claude_pc_user", ""); }
 
 /* The kernel always has TCP/IP: what matters is whether a network with a
  * way out (a default route) is up. */
@@ -269,11 +269,11 @@ static void show_keys(void)
     pub[strcspn(pub, "\r\n")] = 0;
     /* SD Debian: no tunnel back, so no brain key here (CLAUDE-SSH.md) */
     snprintf(text, sizeof text,
-             "1. On the brain, run its setup once (R36S/brain/%s).\n"
+             "1. Set up SSH and Claude Code on your PC or phone.\n"
              "2. Choose a PIN here: it makes this console's key\n   /data/nzeus/deck/nzeus/claude/console_key.pub %s\n"
-             "3. Copy that key to the brain, ending its line in\n   nzeus-console (R36S/linux-port/deck-modern/CLAUDE-SSH.md).\n"
-             "4. Connect.",
-             brain() ? "android/setup.sh" : "pc/setup_pc_ssh.ps1",
+             "3. Add the public key to the host. See\n   core/deck-modern/CLAUDE-SSH.md on GitHub.\n"
+             "4. Set the address and user in the Address row.\n"
+             "5. Connect.",
              pub[0] ? "(made)" : "(not made yet)");
     static const char *const ok[] = { "OK" };
     nz_menu(text, ok, 1, NULL, NULL);

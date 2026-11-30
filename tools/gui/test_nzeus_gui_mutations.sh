@@ -10,7 +10,7 @@ S=$NZ_BUILD/nzeus-gui/src
 B=$NZ_BUILD/nzeus-gui/pc
 L=~/r36s/src/lvgl
 M=$NZ_BUILD/nzeus-gui/mutants
-WIN="$(cd "$(dirname "$0")" && pwd)"
+WIN="$(cd "$(dirname "$0")/../.." && pwd)"
 rm -rf $M && mkdir -p $M
 . $S/sources.sh                                   # the list of .c files
 ALL="$CONSOLE_FILES $UI_FILES"

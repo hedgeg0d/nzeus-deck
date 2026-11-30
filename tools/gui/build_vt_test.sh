@@ -1,14 +1,14 @@
 #!/bin/bash
 # Builds and tests the terminal widget (apps/nzeus-gui/vtwidget.c + libvterm).
-#   bash build_vt_test.sh                  -> PC test: checks + screenshots, mutants, MIPS build
-#   bash build_vt_test.sh --install-claude -> also installs the official Claude Code npm
+#   bash tools/gui/build_vt_test.sh                  -> PC test: checks + screenshots, mutants, MIPS build
+#   bash tools/gui/build_vt_test.sh --install-claude -> also installs the official Claude Code npm
 #                                             package into ~/r36s/tools/claude-cli (if npm exists)
 # Run it from Windows like this (WSL mangles inline commands):
-#   cd "<R36S folder>" && wsl -d Ubuntu -- bash build_vt_test.sh
+#   cd "<R36S folder>" && wsl -d Ubuntu -- bash tools/gui/build_vt_test.sh
 # Everything is built in ~/r36s/build/vt-test (the space in "nzeus lab" breaks
 # include paths). Screenshots go to reports/gui/vt_*.png.
 set -e
-WIN="$(cd "$(dirname "$0")" && pwd)"
+WIN="$(cd "$(dirname "$0")/../.." && pwd)"
 A="$WIN/apps/nzeus-gui"
 L=~/r36s/src/lvgl
 B=~/r36s/build/vt-test

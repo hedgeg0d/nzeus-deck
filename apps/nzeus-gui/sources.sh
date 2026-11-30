@@ -1,6 +1,6 @@
 # The list of NZEUS GUI source files, shared by build_nzeus_modern.sh (the
 # console program), build_nzeus_gui.sh (the PC tests) and
-# test_nzeus_gui_mutations.sh (add every new .c file here).
+# tools/gui/test_nzeus_gui_mutations.sh (add every new .c file here).
 # UI_FILES:      the screens and built-in apps (the PC preview uses only these)
 # CONSOLE_FILES: the console glue around them (libretro core, USB mouse/keyboard)
 # hw.c + hw_modern.c: the console's hardware on the SD Debian (Linux 7.2)
@@ -9,7 +9,7 @@ UI_FILES="theme.c settings.c icons.c font_mono24.c hw.c hw_modern.c app_settings
           app_editor.c editor.c highlight.c"
 # the Car app: the any-car scanner (carscan.c, Ford names in fordscan.c) + the PDF report maker.
 # (carscan_sample.c, the sample scan, is NOT here: only the report's PC test uses it -
-#  build_carreport_test.sh compiles it itself - so it never reaches the console.)
+#  tools/gui/build_carreport_test.sh compiles it itself - so it never reaches the console.)
 UI_FILES="$UI_FILES dtc_db.c carsum.c carscan.c fordscan.c carlog.c carreport.c carreport_text.c carreport_pdf.c font_report.c"
 # Bluetooth keyboards and mice (the Settings app's Bluetooth section) + headphones (btaudio.c)
 UI_FILES="$UI_FILES bt.c btaudio.c btcopy.c"

@@ -11,15 +11,16 @@
 #   NZ_PRIVATE_WORDS_DIR   your private word lists (the image privacy scan) - optional but
 #                          the release check refuses to call it clean without them
 #   NZ_STOCK_CUBEGM        folder with a stock card's cubegm/ files (proves none is shipped)
-#   NZ_ROOTFS_WORK         the Debian work folder (default /home/nzeus/nzeus-rootfs-public)
+#   NZ_ROOTFS_WORK         the Debian work folder (default $HOME/nzeus-rootfs-public)
 #   NZ_KERNEL_TREE         linux-hichip clone holding the pinned commit (see kernel-public/build.sh)
 # Tools: dtc (device tree compiler, for the rescue board file) on top of the build's own.
 # Result: dist/NZEUS-Deck-<version>.zip + dist/SHA256SUMS (not in git).
 set -euo pipefail
 R=$(cd "$(dirname "$0")" && pwd)
 : "${NZ_BOOTLOADER:?set NZ_BOOTLOADER to your factory bootloader file}"
-WORK=${1:-/home/nzeus/nzeus-release}
-ROOTFS=${NZ_ROOTFS_WORK:-/home/nzeus/nzeus-rootfs-public}
+: "${NZ_KERNEL_TREE:?set NZ_KERNEL_TREE to the pinned kernel checkout}"
+WORK=${1:-$HOME/nzeus-release}
+ROOTFS=${NZ_ROOTFS_WORK:-$HOME/nzeus-rootfs-public}
 git -C "$R" diff --quiet HEAD || { echo "STOP: the repo has uncommitted changes - a release must match a commit"; exit 1; }
 VER=$(git -C "$R" describe --always --tags)
 NAME=NZEUS-Deck-$VER

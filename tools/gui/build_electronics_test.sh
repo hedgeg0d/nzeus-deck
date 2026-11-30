@@ -5,11 +5,11 @@
 #   3. mutants: deliberate mistakes in elec_calc.c must make checks FAIL
 #   4. the console (MIPS) build of our two files, with zero warnings
 # Run it from Windows like this (WSL mangles inline commands):
-#   cd "<R36S folder>" && wsl -d Ubuntu -- bash build_electronics_test.sh
+#   cd "<R36S folder>" && wsl -d Ubuntu -- bash tools/gui/build_electronics_test.sh
 # Everything is built in ~/r36s/build/elec-test, with its own copy of LVGL
 # (~/r36s/build/nzeus-gui is rebuilt by others all the time).
 set -e
-WIN="$(cd "$(dirname "$0")" && pwd)"
+WIN="$(cd "$(dirname "$0")/../.." && pwd)"
 A="$WIN/apps/nzeus-gui"
 L=~/r36s/src/lvgl
 B=~/r36s/build/elec-test

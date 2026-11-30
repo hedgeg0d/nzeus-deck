@@ -4,31 +4,16 @@
 HC16E3100V20, any colour). Most R36S consoles use a Rockchip chip: this is not for them.
 Tested on real consoles.
 
-What happens: NZEUS is copied onto your console's SD card next to your games.
-The console's own system isn't deleted. Three of its start-up files (including
-the power-on picture) are saved first, and `uninstall.bat` puts them back. Nothing inside the console itself
-(its flash chip) is ever changed.
-
-You need: the console's SD card, a card reader, a Windows PC, and about
-5 GB free on the card. Stock cards usually come full: if yours is, `install.bat`
-offers to delete all the games to make room (it asks first; deleted games don't come back).
+Deck boots from the SD card. It does not write the console’s internal flash. Use a spare card (8 GB or larger) if possible. The new-card installer erases that card. Keep both your original card and a backup of any spare-card data you want.
 
 ## Windows
 
-1. Unzip the download into a folder.
-2. Take the SD card out of the console and put it in the card reader.
-3. Double-click **install.bat**. Windows asks once for administrator rights
-   (the card's first sector has to be written). Follow the text: type Y.
-   Copying takes a few minutes.
-4. Put the card back in the console and switch it on. NZEUS starts in about
-   30 seconds.
-
 ### On a new, empty SD card
 
-Want to keep the console's own card exactly as it is? Put NZEUS on a second card
-instead (8 GB or bigger; everything on it is erased):
+This is the recommended setup. Use a second card (8 GB or larger). Everything
+on the second card is erased.
 
-1. Double-click **install-new-card.bat**.
+1. Unzip the release, then double-click **install-new-card.bat**. Windows asks for administrator rights.
 2. Step 1: put the console's **original** card in the card reader. One small file
    is copied off it (`cubegm/Bubbles.scr`, the console's own board file, which
    NZEUS can't include). That card is only read, never changed.
@@ -39,6 +24,18 @@ instead (8 GB or bigger; everything on it is erased):
 Keep the original card: it still has the console's own system. Later releases
 update the new card with install.bat as usual; uninstall.bat has nothing to put
 back on it.
+
+### On your original SD card
+
+Use this option if you need to run Deck from your original card. Back it up first and leave about 5 GB free. If the card is full, **install.bat** may offer to delete all games to make room. Recovery from uninstall does not restore deleted games.
+
+1. Unzip the download into a folder.
+2. Take the SD card out of the console and put it in the card reader.
+3. Double-click **install.bat**. Windows asks once for administrator rights
+   (the card's first sector has to be written). Follow the text: type Y.
+   Copying takes a few minutes.
+4. Put the card back in the console and switch it on. NZEUS starts in about
+   30 seconds.
 
 ### Lost your original card?
 
@@ -61,13 +58,14 @@ Before you do:
 Nothing inside the console is changed. If it doesn't start, take the card out:
 the console is as it was.
 
-If the screen shows a message starting "NZEUS could not start", do what it
-says. If the screen stays black for 2 minutes, run **uninstall.bat**: your
-console goes back to its own system.
+If the screen shows a message starting "NZEUS could not start", follow its
+instructions. If the spare card stays black for two minutes, switch off and
+put your original card back. If you installed on the original card, run
+**uninstall.bat** to restore its original startup files.
 
 **Reporting a problem:** card in the PC, double-click **collect-logs.bat**. It copies
 NZEUS's logs off the card into a new `nzeus-logs-...` folder next to it (nothing on the
-card changes). Attach those files to your bug report.
+card changes). Review the files before attaching them to a public bug report. Remove private paths, network names and device addresses.
 
 **Going back:** card in the PC, double-click **uninstall.bat**. Your NZEUS files
 (`nzeus/nzdata.img`) are kept unless you type DELETE.

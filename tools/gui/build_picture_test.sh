@@ -2,10 +2,10 @@
 # Builds and runs the BMP safety test (apps/nzeus-gui/tests/test_picture_bmp.c)
 # on the PC, with AddressSanitizer: any read outside a picture file stops it.
 # Run it from Windows like this (WSL):
-#   cd C:\path\to\nzeus-deck && wsl -d Ubuntu -- bash build_picture_test.sh
+#   cd C:\path\to\nzeus-deck && wsl -d Ubuntu -- bash tools/gui/build_picture_test.sh
 # Needs: gcc and the LVGL source from setup_lvgl.sh (~/r36s/src/lvgl).
 set -e
-WIN="$(cd "$(dirname "$0")" && pwd)"
+WIN="$(cd "$(dirname "$0")/../.." && pwd)"
 L=~/r36s/src/lvgl
 B=~/r36s/build/picture-test
 mkdir -p "$B"
