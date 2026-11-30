@@ -27,6 +27,27 @@ if awk -v d="$dir" -v s="$NZ_DATA_DEV" '$2 == d || $1 == s { f = 1 } END { exit 
 fi
 test -b "$NZ_DATA_DEV" || { log "no $NZ_DATA_DEV: /data stays a plain folder on the root"; exit 0; }
 label=$(e2label "$NZ_DATA_DEV" 2>/dev/null)
+# A card made by the installer (installer-rk3326) has a SMALL data area labelled
+# "nzgrow" in a partition that fills the rest of the card: grow it once to the
+# whole partition (offline, after a full check), then label it nzdata. Only
+# that label grows: a test card's nzdata (1 GiB at the start of the stock games
+# partition, with the stock games still behind it) is never touched.
+if test "$label" = nzgrow; then
+    e2fsck -f -p "$NZ_DATA_DEV"
+    rc=$?
+    if test "$rc" -gt 1; then
+        log "new data area: e2fsck rc=$rc, NOT grown and NOT mounted"
+        exit 0
+    fi
+    log "new data area: growing it to the whole partition (first start, may take a minute)"
+    if ${NZ_RESIZE2FS:-resize2fs} "$NZ_DATA_DEV" && e2label "$NZ_DATA_DEV" "$NZ_DATA_LABEL"; then
+        log "new data area: grown, now $NZ_DATA_LABEL"
+    else
+        log "new data area: resize2fs FAILED, NOT mounted"
+        exit 0
+    fi
+    label=$(e2label "$NZ_DATA_DEV" 2>/dev/null)
+fi
 test "$label" = "$NZ_DATA_LABEL" || { log "label is '$label', expected $NZ_DATA_LABEL: NOT mounted"; exit 0; }
 e2fsck -p "$NZ_DATA_DEV"
 rc=$?
