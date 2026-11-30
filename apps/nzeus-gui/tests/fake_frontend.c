@@ -61,6 +61,7 @@ int app_terminal_row_line(int k);        /* the output line on screen row k */
 #include <time.h>
 const char *app_files_cwd(void);         /* app_files.c: the folder shown */
 const char *app_files_selected_name(void);
+int app_appstore_category(void);
 const char *app_editor_path(void);       /* app_editor.c: the file open in the Editor */
 #include "nzui.h"
 #include "appstore.h"
