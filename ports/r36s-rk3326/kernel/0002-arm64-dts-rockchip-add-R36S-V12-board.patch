@@ -12,10 +12,10 @@ index 761d82b4f..d9f61c4c2 100644
  dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3328-nanopi-r2c.dtb
 diff --git a/arch/arm64/boot/dts/rockchip/rk3326-r36s-v12.dts b/arch/arm64/boot/dts/rockchip/rk3326-r36s-v12.dts
 new file mode 100644
-index 000000000..58c2d02ca
+index 000000000..81b4c2b85
 --- /dev/null
 +++ b/arch/arm64/boot/dts/rockchip/rk3326-r36s-v12.dts
-@@ -0,0 +1,832 @@
+@@ -0,0 +1,839 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * R36S-style handheld on board "R36S-V12" (Rockchip RK3326),
@@ -230,10 +230,17 @@ index 000000000..58c2d02ca
 +
 +	analog_sticks: adc-joystick {
 +		compatible = "adc-joystick";
-+		io-channels = <&joystick_mux 2>,
-+			      <&joystick_mux 3>,
++		/*
++		 * Measured on the console (test card 16): the left stick is
++		 * mux 3 (left/right, left = high) + mux 1 (up/down, up = high),
++		 * the right stick mux 0 (left = low) + mux 2 (up = low).
++		 * The left stick's ranges are reversed so every axis is low =
++		 * left / up.
++		 */
++		io-channels = <&joystick_mux 3>,
 +			      <&joystick_mux 1>,
-+			      <&joystick_mux 0>;
++			      <&joystick_mux 0>,
++			      <&joystick_mux 2>;
 +		poll-interval = <20>;
 +		#address-cells = <1>;
 +		#size-cells = <0>;
@@ -242,7 +249,7 @@ index 000000000..58c2d02ca
 +			reg = <0>;
 +			abs-flat = <32>;
 +			abs-fuzz = <32>;
-+			abs-range = <0 1023>;
++			abs-range = <1023 0>;
 +			linux,code = <ABS_X>;
 +		};
 +
@@ -250,7 +257,7 @@ index 000000000..58c2d02ca
 +			reg = <1>;
 +			abs-flat = <32>;
 +			abs-fuzz = <32>;
-+			abs-range = <0 1023>;
++			abs-range = <1023 0>;
 +			linux,code = <ABS_Y>;
 +		};
 +

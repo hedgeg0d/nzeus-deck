@@ -48,9 +48,12 @@ serial shell and USB network. Merge it from a path without spaces
 ## Still to check on the hardware
 
 - Analog sticks: described like `rk3326-odroid-go3.dts` (`gpio-mux` + `io-channel-mux`
-  + `adc-joystick`), switch select GPIO2_C0/B7 and enable GPIO2_B4. Which switch
-  position is which axis, each axis direction and the range are guesses until each
-  stick is moved on the console.
+  + `adc-joystick`), switch select GPIO2_C0/B7 and enable GPIO2_B4. Measured on test
+  card 16 (2026-11-30): left stick = mux 3 (left/right, left = high) + mux 1 (up/down,
+  up = high), right stick = mux 0 (left = low) + mux 2 (up = low); the board file now
+  maps ABS_X/ABS_Y = mux 3/1 with reversed ranges, ABS_RX/ABS_RY = mux 0/2. Which pair
+  belongs to which stick comes from the L3/R3 presses in the test log (each nudged its
+  own stick); the ranges (0..1023) are still the ADC's full scale, not measured ends.
 - Two extra pins in the shipped tree's button list (GPIO3_D2, GPIO3_D3): purpose unknown.
 - USB host power switching: no switch pin in the shipped tree; the OTG port starts
   as a USB device.
