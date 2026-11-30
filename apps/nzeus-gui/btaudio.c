@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include "bgjob.h"
 #include "btaudio.h"
+#include "btcopy.h"
 #include "nzeus_tick.h"
 #include "settings.h"
 
@@ -31,7 +32,6 @@ static char state[16], why[120];
 static int svc_pid;                        /* the service's pid (from its state file) */
 static uint32_t last_read, last_start;
 static int started_once;
-static int sock_fd = -1;                   /* where btaudio_copy sends from */
 
 /* exactly AA:BB:CC:DD:EE:FF: safe to put into a command */
 static int valid_addr(const char *s)
@@ -150,9 +150,18 @@ void btaudio_poll(void)
         start_service();
 }
 
+/* hw_pcm_write's copy of the Deck's sound (btcopy.c): sent while headphones
+ * are chosen (to the socket this file uses: tests move it) */
+static int copy_wanted(void)
+{
+    btcopy_sock_path = btaudio_sock_path;
+    return out_addr[0] != 0;
+}
+
 /* ---------- choosing the output ---------- */
 int btaudio_set_output(const char *addr, const char *name)
 {
+    btcopy_wanted = copy_wanted;
     if (addr && addr[0] && !valid_addr(addr)) return -1;
     read_state();
     if (!addr || !addr[0]) {                        /* the speaker */
@@ -175,6 +184,7 @@ int btaudio_set_output(const char *addr, const char *name)
 void btaudio_init(void)
 {
     const char *a = settings_get("audio_out", ""), *n = settings_get("audio_out_name", "");
+    btcopy_wanted = copy_wanted;
     btaudio_set_volume(settings_get_int("volume", 70));
     if (valid_addr(a)) {
         snprintf(out_addr, sizeof out_addr, "%s", a);
@@ -200,26 +210,4 @@ void btaudio_set_volume(int percent)
     if (!f) return;
     fprintf(f, "%d\n", percent < 0 ? 0 : percent > 100 ? 100 : percent);
     fclose(f);
-}
-
-/* A copy of the Deck's own sound for the service. Never waits: if nobody
- * listens (or it is busy), the copy is simply dropped - the speaker still
- * has the sound. Pieces of at most 1024 samples (the service reads 4 KB). */
-void btaudio_copy(const int16_t *frames, size_t count)
-{
-    struct sockaddr_un sa;
-    if (!out_addr[0] || !count) return;
-    if (sock_fd < 0) {
-        sock_fd = socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-        if (sock_fd < 0) return;
-    }
-    memset(&sa, 0, sizeof sa);
-    sa.sun_family = AF_UNIX;
-    snprintf(sa.sun_path, sizeof sa.sun_path, "%s", btaudio_sock_path);
-    while (count > 0) {
-        size_t n = count > 1024 ? 1024 : count;
-        sendto(sock_fd, frames, n * 4, MSG_DONTWAIT | MSG_NOSIGNAL, (struct sockaddr *)&sa, sizeof sa);
-        frames += n * 2;
-        count -= n;
-    }
 }

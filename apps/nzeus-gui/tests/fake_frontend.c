@@ -71,6 +71,7 @@ const char *app_editor_path(void);       /* app_editor.c: the file open in the E
 #include "wifi.h"
 #include "audio.h"
 #include "btaudio.h"
+#include "btcopy.h"                        /* the sound copy for Bluetooth headphones (game players too) */
 #include <sys/socket.h>
 #include <sys/un.h>
 #include "obd.h"
@@ -393,9 +394,15 @@ static size_t audio_batch(const int16_t *data, size_t frames)
  * run_fullscreen, used by the Web app for NetSurf): here it just runs the
  * program and waits for it, and counts how often it was asked. */
 static int fullscreen_runs;
+static char fullscreen_last[2048];             /* the last run's words, joined by '|' */
 static int fake_fullscreen(const char *const argv[])
 {
     fullscreen_runs++;
+    fullscreen_last[0] = 0;
+    for (int i = 0; argv[i]; i++) {
+        size_t l = strlen(fullscreen_last);
+        snprintf(fullscreen_last + l, sizeof fullscreen_last - l, "%s|", argv[i]);
+    }
     fflush(stdout);
     pid_t pid = fork();
     if (pid < 0) return -1;
@@ -1651,7 +1658,8 @@ static void test_arabic(const char *pics)
     check(!strcmp(i18n_label_text(title), "الإعدادات") && shows_joined(title) &&
           area_of(title).x2 > 560 && area_of(lv_obj_get_child(bar, 0)).x1 > 600,
           "Language: the title bar at once in Arabic (joined letters), on the right with its icon");
-    check(!strcmp(app_settings_section_text(0), "المظهر") && !strcmp(app_settings_section_text(7), "Wi-Fi") &&
+    check(!strcmp(app_settings_section_text(0), "المظهر") && !strcmp(app_settings_section_text(7), "واي فاي") &&
+          !strcmp(app_settings_section_text(8), "بلوتوث") &&
           !strcmp(app_settings_row_label_text(0), "السمة") && !strcmp(app_settings_row_label_text(2), "اللغة") &&
           strstr(app_settings_row_value_text(2), "العربية") && strstr(app_settings_row_value_text(0), "الأصلية") &&
           shows_joined(app_settings_row_part(0, 1)),
@@ -1709,8 +1717,8 @@ static void test_arabic(const char *pics)
     /* ---- Home ---- */
     {
         int names_ok = !strcmp(home_tile_name(0), "الطرفية") && !strcmp(home_tile_name(1), "الملفات") &&
-                       !strcmp(home_tile_name(3), "Python") && !strcmp(home_tile_name(7), "Arduino") &&
-                       !strcmp(home_tile_name(8), "Claude") && !strcmp(home_tile_name(10), "ألعاب كلاسيكية") &&
+                       !strcmp(home_tile_name(3), "بايثون") && !strcmp(home_tile_name(7), "أردوينو") &&
+                       !strcmp(home_tile_name(8), "كلود") && !strcmp(home_tile_name(10), "ألعاب كلاسيكية") &&
                        !strcmp(home_tile_name(11), "الإعدادات");
         int fit = 1, joined = 1;
         for (int i = 0; i < 12; i++) {
@@ -1719,7 +1727,7 @@ static void test_arabic(const char *pics)
             fit &= nm && N.x1 >= T.x1 + 2 && N.x2 <= T.x2 - 2 && N.y2 <= T.y2;
             if (i != 3 && i != 7 && i != 8) joined &= shows_joined(nm);
         }
-        check(names_ok && joined, "Home in Arabic: the tiles' names (Python, Arduino and Claude kept), letters joined");
+        check(names_ok && joined, "Home in Arabic: the tiles' names (Python, Arduino and Claude in Arabic letters too), letters joined");
         check(fit, "Home in Arabic: every name fits inside its tile");
         lv_obj_t *h = home_hint_row();
         lv_area_t H = area_of(h);
@@ -3357,6 +3365,42 @@ int main(int argc, char **argv)
                 ssize_t n2 = bound ? recv(rx, got, sizeof got, MSG_DONTWAIT) : -1;
                 same = same && n2 == 476 * 4 && !memcmp(got, tone + 1024 * 2, 476 * 4);
                 check(took == 1500 && same, "Headphones: the Deck's sound goes to the service too, in pieces of 1024 samples");
+
+                /* the game players (btcopy.c with no Deck settings: btcopy_wanted NULL): they
+                 * write to the sound card themselves, often at another rate (BLACK 2026-11-30:
+                 * Pepsiman was silent on a JBL speaker) */
+                int (*deck_wanted)(void) = btcopy_wanted;
+                btcopy_wanted = NULL;
+                static int16_t at48[4800 * 2];
+                for (int i = 0; i < 4800; i++) { at48[i * 2] = (int16_t)(i * 6); at48[i * 2 + 1] = (int16_t)(-i * 6); }
+                size_t frames44 = 0;
+                int rising = 1;
+                int prevl = -1;
+                for (int k = 0; k < 2; k++) {                  /* two calls: the pieces must join up */
+                    btcopy_send(at48 + k * 2400 * 2, 2400, 48000);
+                    ssize_t r;
+                    while (bound && (r = recv(rx, got, sizeof got, MSG_DONTWAIT)) > 0)
+                        for (ssize_t j = 0; j < r / 4; j++, frames44++) {
+                            rising &= got[j * 2] >= prevl && abs(got[j * 2 + 1] + got[j * 2]) <= 1;
+                            prevl = got[j * 2];
+                        }
+                }
+                check(frames44 >= 4405 && frames44 <= 4411 && rising,
+                      "Headphones: a game's 48 kHz sound reaches the service as 44.1 kHz (4800 -> ~4410 frames, smooth across calls)");
+                if (rx >= 0) close(rx);
+                unlink(btaudio_sock_path);
+                /* nobody listening: the player keeps playing, and waits 1 s before trying again */
+                btcopy_send(tone, 1500, 44100);
+                rx = socket(AF_UNIX, SOCK_DGRAM, 0);
+                bound = rx >= 0 && bind(rx, (struct sockaddr *)&sa, sizeof sa) == 0;
+                btcopy_send(tone, 1500, 44100);
+                ssize_t quiet = bound ? recv(rx, got, sizeof got, MSG_DONTWAIT) : 0;
+                usleep(1100 * 1000);
+                btcopy_send(tone, 1500, 44100);
+                ssize_t again = bound ? recv(rx, got, sizeof got, MSG_DONTWAIT) : -1;
+                check(bound && quiet < 0 && again == 1024 * 4,
+                      "Headphones: a game with no audio service drops the copy and tries again only after 1 s");
+                btcopy_wanted = deck_wanted;
                 if (rx >= 0) close(rx);
                 unlink(btaudio_sock_path);
             }
@@ -4444,6 +4488,18 @@ int main(int argc, char **argv)
                       "NZEUS apps: the Games app has a tile on the extra Home pages (an emulator has none)");
                 tap(13); frames(3);                           /* A */
                 check(fullscreen_runs == 1, "NZEUS apps: A on the Games tile starts the Games app");
+                {   /* the games draw their menus in the Deck's colours (NZ_UI, read by the
+                     * emulators' common/gameui.c): without it they fall back to the old green */
+                    char want[120];
+                    const NzTheme *t = theme();
+                    snprintf(want, sizeof want, "|NZ_UI=%06x %06x %06x %06x %06x %06x %06x %06x %d|",
+                             (unsigned)(t->bg & 0xffffff), (unsigned)(t->surface & 0xffffff),
+                             (unsigned)(t->surface_hi & 0xffffff), (unsigned)(t->border & 0xffffff),
+                             (unsigned)(t->accent & 0xffffff), (unsigned)(t->on_accent & 0xffffff),
+                             (unsigned)(t->text & 0xffffff), (unsigned)(t->muted & 0xffffff), t->radius);
+                    check(strstr(fullscreen_last, want) != NULL,
+                          "NZEUS apps: the Games app gets the Deck's theme colours in NZ_UI (not the games' own green)");
+                }
                 for (int k = 0; k < 3 && home_page() > 1; k++) tap(10);   /* L1: back to page 1 */
                 /* the Retro Games tile on page 1 opens the installed Games app too */
                 int games_sel = home_selected();                          /* (put back afterwards) */
@@ -5155,7 +5211,7 @@ int main(int argc, char **argv)
               "USB: nzeus-usbmode.sh pc ran; the status line says what is going on (no ADB on this system)");
         WAIT_FOR(strstr(app_settings_bt_note(), "PC mode: unplug the OTG adapter") && strstr(app_settings_bt_note(), "ssh nzeus-deck"));
         check(strstr(app_settings_bt_note(), "PC mode: unplug the OTG adapter, then plug the PC in") &&
-              strstr(app_settings_bt_note(), "On the PC: copy games in This PC > NZEUS Deck > Games.") &&
+              strstr(app_settings_bt_note(), "On the PC: copy games in This PC > NZEUS Deck > Games, videos in Videos.") &&
               strstr(app_settings_bt_note(), "ssh nzeus-deck (USB network) or the serial port"),
               "USB: its last line + what to do on the PC (ssh nzeus-deck) are shown");
         if (system("printf 'mode=pc\\npc=connected\\nadb=off\\nip=192.168.77.1\\n' > /tmp/fake_usb/status") != 0) {}
@@ -5189,6 +5245,21 @@ int main(int argc, char **argv)
         frames(5);
         check(usbmode_state() == USBM_HOST && file_contains("/tmp/fake_usb/calls", "host") &&
               strstr(app_settings_bt_note(), "Devices mode on: plug in the OTG adapter"), "USB: switching back to Devices works");
+        /* Devices -> PC with a dongle still in: refused at once in a pop-up (BLACK 2026-11-30: the
+         * refusal was only in the small help text, so the switch looked like it "went back") */
+        if (system("printf 'mode=host\\ndevices=1\\n' > /tmp/fake_usb/status; : > /tmp/fake_usb/calls") != 0) {}
+        usbmode_refresh();
+        WAIT_FOR(usbmode_devices() == 1);
+        tap(5); frames(3);                               /* RIGHT: PC connection */
+        check(nzui_active() && nz_popup_title() && strstr(lv_label_get_text(nz_popup_title()), "Unplug the OTG adapter first") &&
+              usbmode_state() == USBM_HOST && !file_contains("/tmp/fake_usb/calls", "pc"),
+              "USB: Devices -> PC with a device still plugged in: a pop-up says unplug it first, nothing switches");
+        save("core_usb_3d_unplug_first");
+        tap(13); frames(10);                             /* A: OK */
+        check(!nzui_active(), "USB: OK closes the pop-up");
+        if (system("printf 'mode=host\\ndevices=0\\n' > /tmp/fake_usb/status") != 0) {}
+        usbmode_refresh();
+        WAIT_FOR(usbmode_state() == USBM_HOST && usbmode_devices() == 0);
         if (system("touch /tmp/fake_usb/pc_fail") != 0) {}
         tap(5);
         WAIT_FOR(usbmode_state() == USBM_HOST && strstr(usbmode_note(), "Problem"));

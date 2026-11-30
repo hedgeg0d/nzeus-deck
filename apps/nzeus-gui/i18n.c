@@ -32,6 +32,12 @@ static const struct { const char *en, *ar; } words[] = {
     { "Settings", "الإعدادات" },
     { "Retro Games", "ألعاب كلاسيكية" },
     { "Program", "برنامج" },
+    /* names: written in Arabic letters too (owner 2026-11-30: "still some English app names") */
+    { "Python", "بايثون" },
+    { "Arduino", "أردوينو" },
+    { "Claude", "كلود" },
+    { "Bluetooth", "بلوتوث" },
+    { "Wi-Fi", "واي فاي" },
     /* the Tools list (the Y button) */
     { "Tools", "الأدوات" },
     { "Task Manager", "مدير المهام" },
@@ -212,6 +218,8 @@ static const struct { const char *en, *ar; } words[] = {
     { "%d device, %d connected", "الأجهزة: %d، المتصلة: %d" },
     { "%d devices, %d connected", "الأجهزة: %d، المتصلة: %d" },
     { "PC connection", "الاتصال بالكمبيوتر" },
+    { "Unplug the OTG adapter first, with everything on it (the Wi-Fi dongle too). Then choose PC connection.",
+      "افصل محول OTG أولا مع كل ما عليه (ومنه دونجل Wi-Fi). ثم اختر الاتصال بالكمبيوتر." },
     { "Devices", "الأجهزة" },
     { "switching...", "جار التبديل..." },
     { "Squeezes memory so more fits in RAM", "تضغط الذاكرة ليتسع المزيد في RAM" },
@@ -497,8 +505,8 @@ static const struct { const char *en, *ar; } words[] = {
     { "Switch on to use a Bluetooth keyboard, mouse, controller or headphones (starting takes about 10 seconds).",
       "شغله لاستخدام لوحة مفاتيح أو فأرة أو وحدة تحكم أو سماعات Bluetooth (يستغرق التشغيل نحو 10 ثوان)." },
     { "Found %d. Grey ones can't be used here.", "عثر على %d. الرمادية لا يمكن استخدامها هنا." },
-    { "On the PC: copy games in This PC > NZEUS Deck > Games. ssh nzeus-deck (USB network) or the serial port. For a Wi-Fi/Bluetooth dongle, keyboard or stick: UNPLUG the PC cable, then choose Devices.",
-      "على الكمبيوتر: انسخ الألعاب في This PC > NZEUS Deck > Games. أو ssh nzeus-deck (شبكة USB) أو المنفذ التسلسلي. لمحول Wi-Fi/Bluetooth أو لوحة مفاتيح أو ذاكرة: افصل كابل الكمبيوتر، ثم اختر الأجهزة." },
+    { "On the PC: copy games in This PC > NZEUS Deck > Games, videos in Videos. ssh nzeus-deck (USB network) or the serial port. For a Wi-Fi/Bluetooth dongle, keyboard or stick: UNPLUG the PC cable, then choose Devices.",
+      "على الكمبيوتر: انسخ الألعاب في This PC > NZEUS Deck > Games، والفيديو في Videos. أو ssh nzeus-deck (شبكة USB) أو المنفذ التسلسلي. لمحول Wi-Fi/Bluetooth أو لوحة مفاتيح أو ذاكرة: افصل كابل الكمبيوتر، ثم اختر الأجهزة." },
 };
 #define WORD_COUNT ((int)(sizeof words / sizeof words[0]))
 

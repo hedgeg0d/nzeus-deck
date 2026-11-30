@@ -34,7 +34,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sound/asound.h>
-#include "btaudio.h"
+#include "btcopy.h"
 #include "hw.h"
 
 const char *hw_backlight_file = "/sys/class/backlight/r36s-avp/brightness";
@@ -338,11 +338,11 @@ size_t hw_pcm_write(const int16_t *frames, size_t count)
     if (pcm_fd < 0) {
         struct timespec ts;
         clock_gettime(CLOCK_MONOTONIC, &ts);
-        if (ts.tv_sec < pcm_retry_at) { btaudio_copy(frames, count); return count; }
+        if (ts.tv_sec < pcm_retry_at) { btcopy_send(frames, count, pcm_rate); return count; }
         pcm_fd = pcm_open();
         if (pcm_fd < 0) {
             pcm_retry_at = ts.tv_sec + 2;
-            btaudio_copy(frames, count);                           /* (Bluetooth headphones still get it) */
+            btcopy_send(frames, count, pcm_rate);                  /* (Bluetooth headphones still get it) */
             return count;
         }
     }
@@ -359,7 +359,7 @@ size_t hw_pcm_write(const int16_t *frames, size_t count)
         if ((errno != EPIPE && errno != ESTRPIPE && errno != EBADFD) || recoveries++ >= 2) break;
         if (ioctl(pcm_fd, SNDRV_PCM_IOCTL_PREPARE) < 0) break;
     }
-    btaudio_copy(frames, taken);                                   /* the same sound to Bluetooth headphones (btaudio.c) */
+    btcopy_send(frames, taken, pcm_rate);                          /* the same sound to Bluetooth headphones (btcopy.c) */
     return taken;
 }
 

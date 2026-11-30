@@ -11,7 +11,7 @@
  *   - remembers the chosen output (settings "audio_out" + "audio_out_name")
  *     and keeps the service running while headphones are chosen;
  *   - sends a copy of its own sound (Media, voice messages) to the service
- *     (btaudio_copy, from hw_pcm_write);
+ *     (hw_pcm_write -> btcopy.c, while headphones are chosen);
  *   - writes an ALSA setting (/etc/asound.conf) so that full-screen programs
  *     (Retro Games...) send their sound there too, through `nzeus-bt feed`;
  *   - passes the volume on (the service applies it: the console's own
@@ -34,6 +34,5 @@ int  btaudio_playing(void);               /* 1 = the sound goes to them right no
 const char *btaudio_state(void);          /* the service's state word: streaming, connecting, waiting... */
 const char *btaudio_why(void);            /* why it waits ("" = nothing to say) */
 void btaudio_set_volume(int percent);
-void btaudio_copy(const int16_t *frames, size_t count);   /* stereo frames, 44.1 kHz */
 
 #endif

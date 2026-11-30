@@ -11,6 +11,7 @@
 #include "nzapps.h"
 #include "nzui.h"
 #include "settings.h"           /* NZ_DIR */
+#include "theme.h"              /* the colours handed to the games (NZ_UI) */
 #include "ui.h"                 /* ui_toast */
 
 #define MAX_GAMES   32          /* the game list shows at most this many (A to Z) */
@@ -133,7 +134,7 @@ static int ngames;
 static void start(const char *words, int g)
 {
     char prog[600], home[340], file[1300], buf[300], *save = NULL;
-    char roms[340], bios[340], saves[340], cores[340];
+    char roms[340], bios[340], saves[340], cores[340], ui[120];
     const char *argv[MAX_ARGS + 8];
     int n = 0;
     if (app.system[0]) snprintf(home, sizeof home, "HOME=%s/%s", nzapps_saves_dir(), app.system);
@@ -142,6 +143,13 @@ static void start(const char *words, int g)
     snprintf(bios, sizeof bios, "NZ_GAMES_BIOS=%s", nzapps_bios_dir());
     snprintf(saves, sizeof saves, "NZ_GAMES_SAVES=%s", nzapps_saves_dir());
     snprintf(cores, sizeof cores, "NZ_GAMES_CORES=%s", nzapps_cores_dir());
+    /* the Deck's colours for the games' own menus (the emulators' common/gameui.c reads
+     * NZ_UI; without it they draw in their built-in green) */
+    const NzTheme *t = theme();
+    snprintf(ui, sizeof ui, "NZ_UI=%06x %06x %06x %06x %06x %06x %06x %06x %d",
+             (unsigned)(t->bg & 0xffffff), (unsigned)(t->surface & 0xffffff), (unsigned)(t->surface_hi & 0xffffff),
+             (unsigned)(t->border & 0xffffff), (unsigned)(t->accent & 0xffffff), (unsigned)(t->on_accent & 0xffffff),
+             (unsigned)(t->text & 0xffffff), (unsigned)(t->muted & 0xffffff), t->radius);
     if (g >= 0) snprintf(file, sizeof file, "%s/%s/%s", nzapps_roms_dir(), app.system, games[g]);
     mkdir(nzapps_games_home(), 0755);                /* (its saves folder must be there) */
     mkdir(nzapps_saves_dir(), 0755);
@@ -153,6 +161,7 @@ static void start(const char *words, int g)
     argv[n++] = bios;
     argv[n++] = saves;
     argv[n++] = cores;
+    argv[n++] = ui;
     snprintf(buf, sizeof buf, "%s", app.run);
     char *first = strtok_r(buf, " ", &save);
     if (!first) return;

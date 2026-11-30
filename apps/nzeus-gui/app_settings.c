@@ -493,6 +493,13 @@ static void usb_change(int dir)
     else if (st == USBM_PC)
         nz_confirm(tr("Is the PC cable UNPLUGGED? Devices mode puts power on the port: never connect the PC in Devices mode."),
                    usb_host_answer, NULL);
+    else if (st == USBM_HOST && usbmode_devices() > 0) {
+        /* nzeus-usbmode.sh refuses this anyway (switching with a dongle in once cut
+         * the power), but only in the small help text: say it at once, in a pop-up */
+        static const char *const ok[] = { "OK" };
+        nz_menu(tr("Unplug the OTG adapter first, with everything on it (the Wi-Fi dongle too). Then choose PC connection."),
+                ok, 1, NULL, NULL);
+    }
     else if (usbmode_switch(st == USBM_HOST) == 0)
         bt_toast(st == USBM_HOST ? "Switching to PC connection..." : "Switching to Devices...");
 }
@@ -1248,7 +1255,7 @@ static void usb_tick(void)
     show_values();
     int st = usbmode_state();
     snprintf(msg, sizeof msg, "%s%s%s", usbmode_note(), usbmode_note()[0] ? "\n" : "",
-             tr(st == USBM_PC ? "On the PC: copy games in This PC > NZEUS Deck > Games. "
+             tr(st == USBM_PC ? "On the PC: copy games in This PC > NZEUS Deck > Games, videos in Videos. "
                                 "ssh nzeus-deck (USB network) or the serial port. "
                                 "For a Wi-Fi/Bluetooth dongle, keyboard or stick: UNPLUG the PC cable, then choose Devices."
               : st == USBM_MISSING ? "The USB files are missing (/usr/local/lib/nzeus/deck-bin)."
