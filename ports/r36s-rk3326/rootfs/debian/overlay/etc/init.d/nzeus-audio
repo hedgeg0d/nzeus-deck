@@ -1,0 +1,22 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          nzeus-audio
+# Required-Start:    $local_fs
+# Required-Stop:
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: NZEUS: speaker or headphones (RK817 "Playback Mux")
+### END INIT INFO
+# See /usr/local/sbin/nzeus-audio. Its messages: /run/nzeus-audio.log
+case "$1" in
+    start)
+        start-stop-daemon --start --quiet --background --make-pidfile --pidfile /run/nzeus-audio.pid \
+            --startas /bin/sh -- -c "exec /usr/bin/python3 /usr/local/sbin/nzeus-audio >> /run/nzeus-audio.log 2>&1"
+        echo "nzeus-audio: speaker/headphone switch started"
+        ;;
+    stop) start-stop-daemon --stop --quiet --oknodo --pidfile /run/nzeus-audio.pid --retry TERM/3 ;;
+    restart|force-reload) "$0" stop; "$0" start ;;
+    status) ;;
+    *) echo "Usage: $0 start|stop|restart" >&2; exit 3 ;;
+esac
+exit 0

@@ -1,0 +1,25 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          nzeus-diag
+# Required-Start:    $local_fs
+# Required-Stop:
+# Default-Start:     2 3 4 5
+# Default-Stop:
+# Short-Description: NZEUS bring-up: screen/backlight/USB report on the serial console
+### END INIT INFO
+# Only if /etc/nzeus/diag-at-boot exists (bring-up of a new console; remove the
+# file when the screen and USB work). Prints the report twice in the background:
+# 25 s after this point (the Deck and USB have started) and 90 s later.
+# Reads only; see /usr/local/sbin/nzeus-diag.
+FLAG=/etc/nzeus/diag-at-boot
+case "$1" in
+    start)
+        test -e "$FLAG" || exit 0
+        start-stop-daemon --start --quiet --background --make-pidfile --pidfile /run/nzeus-diag.pid --startas /bin/sh -- \
+            -c "sleep 25; /usr/local/sbin/nzeus-diag first; sleep 90; /usr/local/sbin/nzeus-diag second"
+        echo "nzeus-diag: screen/USB report in 25 s and 115 s on this console"
+        ;;
+    stop|restart|force-reload|status) ;;
+    *) echo "Usage: $0 start" >&2; exit 3 ;;
+esac
+exit 0

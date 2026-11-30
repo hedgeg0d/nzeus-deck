@@ -22,6 +22,7 @@
 #include "apps.h"
 #include "bgjob.h"
 #include "bt.h"
+#include "console_conf.h"
 #include "home.h"
 #include "hw.h"
 #include "icons.h"
@@ -335,7 +336,8 @@ static void wifi_status_value(char *b, size_t n)
 /* About */
 static void ver_value(char *b, size_t n) { snprintf(b, n, "NZEUS Deck 0.9"); }
 static void kernel_value(char *b, size_t n) { sysinfo_kernel(b, n); }
-static void cpu_value(char *b, size_t n) { snprintf(b, n, "HiChip HC16xx, MIPS 74Kc"); }
+/* the processor line: console.conf "cpu_name" (e.g. the RK3326 port); no setting = the HiChip */
+static void cpu_value(char *b, size_t n) { snprintf(b, n, "%s", console_conf_get("cpu_name", "HiChip HC16xx, MIPS 74Kc")); }
 static void credits_value(char *b, size_t n) { snprintf(b, n, "LVGL (MIT), unscii (public domain)"); }
 
 /* Power */

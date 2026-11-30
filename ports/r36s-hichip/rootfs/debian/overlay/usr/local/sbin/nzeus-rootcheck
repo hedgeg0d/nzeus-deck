@@ -23,6 +23,8 @@ MOUNTS=${NZ_MOUNTS:-/proc/mounts}
 RUN=${NZ_RUN:-/run}
 KMSG=${NZ_KMSG:-/dev/kmsg}
 MOUNT=${NZ_MOUNT:-mount}
+MOUNTINFO=${NZ_MOUNTINFO:-/proc/self/mountinfo}
+SYSBLOCK=${NZ_SYSBLOCK:-/sys/class/block}
 
 log() {
     echo "nzroot: $*"
@@ -46,6 +48,16 @@ case ",$opts," in
         state "rw already"
         exit 0 ;;
 esac
+# A console whose kernel mounts the root itself, without a RAM system
+# (sdroot.conf NZ_ROOT_BY_NUMBER=1, e.g. the RK3326 port), shows it as
+# "/dev/root". Then the device NUMBER of "/" (major:minor) must be the one of
+# NZ_ROOT_DEV. Unset (the HiChip console): "/dev/root" stays a wrong root.
+if test "$dev" = /dev/root && test "${NZ_ROOT_BY_NUMBER:-}" = 1; then
+    have=$(awk '$5 == "/" { n = $3 } END { print n }' "$MOUNTINFO" 2>/dev/null)
+    want=$(cat "$SYSBLOCK/${NZ_ROOT_DEV##*/}/dev" 2>/dev/null)
+    test -n "$have" && test "$have" = "$want" || stay_ro "root is /dev/root ($have), expected $NZ_ROOT_DEV ($want)"
+    dev=$NZ_ROOT_DEV
+fi
 test "$dev" = "$NZ_ROOT_DEV" || stay_ro "root is '$dev', expected $NZ_ROOT_DEV"
 test -b "$dev" || stay_ro "$dev is not a block device"
 

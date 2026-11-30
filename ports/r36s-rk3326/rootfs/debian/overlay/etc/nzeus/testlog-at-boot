@@ -1,0 +1,3 @@
+# While this file exists, /etc/init.d/nzeus-testlog writes a test log (buttons,
+# sticks, headphones, battery, USB, kernel messages) to /data/nzeus/testlog/.
+# Bring-up only: delete this file once the RK3326 console is tested.

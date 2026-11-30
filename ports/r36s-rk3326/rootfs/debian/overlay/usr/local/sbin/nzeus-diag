@@ -1,0 +1,97 @@
+#!/bin/sh
+# nzeus-diag [LABEL] - bring-up report for the RK3326 console: prints the state of
+# the screen, backlight and USB-device port to the serial console (and saves a
+# copy in /run/nzeus-diag-LABEL.txt). It only READS: files in /sys and /proc and
+# the kernel's debug folder (it mounts debugfs if it is not mounted yet).
+# It never changes a setting, never writes a disk or a device.
+#
+# Why: on the first boots (2026-11-29) the screen stayed black and the PC saw no
+# USB device, while the serial log showed no errors. This report shows what the
+# drivers really did. Started by /etc/init.d/nzeus-diag only if
+# /etc/nzeus/diag-at-boot exists (remove that file when the console works).
+# NZ_* variables are for the PC test only.
+
+LABEL=${1:-now}
+SYS=${NZ_SYS:-/sys}
+PROC=${NZ_PROC:-/proc}
+DBG=$SYS/kernel/debug
+OUT=${NZ_OUT:-/dev/console}
+SAVE=${NZ_SAVE:-/run/nzeus-diag-$LABEL.txt}
+DMESG=${NZ_DMESG:-dmesg}
+
+# the kernel's debug folder (pwm, regulators, gpio, dri, usb) - reading only
+if test -z "${NZ_SYS:-}" && ! grep -q " $DBG debugfs " "$PROC/mounts" 2>/dev/null; then
+    mount -t debugfs debugfs "$DBG" 2>/dev/null
+fi
+
+# show FILE [MAX_LINES]: every line of FILE with the file name in front
+show() {
+    if test -r "$1"; then
+        head -n "${2:-40}" "$1" 2>/dev/null | sed "s|^|$1: |"
+    else
+        echo "$1: (missing)"
+    fi
+}
+# section TITLE
+section() { echo "===== $*"; }
+
+report() {
+    section "nzeus-diag $LABEL: $(uname -r) up $(cut -d' ' -f1 "$PROC/uptime" 2>/dev/null) s"
+    show "$PROC/cmdline" 2
+
+    section "backlight"
+    found=
+    for b in "$SYS"/class/backlight/*; do
+        test -d "$b" || continue
+        found=1
+        for f in type max_brightness brightness actual_brightness bl_power; do show "$b/$f" 2; done
+    done
+    test -n "$found" || echo "no backlight device in $SYS/class/backlight"
+    show "$DBG/pwm" 30
+
+    section "screen (DRM + frame buffer)"
+    for c in "$SYS"/class/drm/card*-*; do
+        test -d "$c" || continue
+        for f in status enabled dpms modes; do show "$c/$f" 4; done
+    done
+    for f in name blank mode virtual_size bits_per_pixel; do show "$SYS/class/graphics/fb0/$f" 3; done
+    show "$DBG/dri/0/state" 80
+    show "$DBG/dri/0/clients" 10
+
+    section "power rails, pins, clocks"
+    show "$DBG/regulator/regulator_summary" 70
+    show "$DBG/gpio" 90
+    if test -r "$DBG/pinctrl/pinctrl-rockchip-pinctrl/pinmux-pins"; then
+        grep -E "^pin (13|16|111) " "$DBG/pinctrl/pinctrl-rockchip-pinctrl/pinmux-pins" | sed 's|^|pinmux: |'
+    else
+        for p in "$DBG"/pinctrl/*/pinmux-pins; do
+            test -r "$p" && grep -E "^pin (13|16|111) " "$p" | sed "s|^|$p: |"
+        done
+    fi
+    if test -r "$DBG/clk/clk_summary"; then
+        grep -iE "dsi|vop|pwm|mipi|dclk|otg|usb|480" "$DBG/clk/clk_summary" | head -40 | sed 's|^|clk: |'
+    fi
+
+    section "USB device port (ff300000.usb)"
+    for u in "$SYS"/class/udc/*; do
+        test -d "$u" || continue
+        for f in state current_speed maximum_speed function is_selfpowered; do show "$u/$f" 2; done
+    done
+    for f in dr_mode params hw_params; do show "$DBG/usb/ff300000.usb/$f" 40; done
+    if test -r "$DBG/usb/ff300000.usb/regdump"; then
+        grep -E "GOTGCTL|GOTGINT|GUSBCFG|GINTSTS|GINTMSK|DCFG|DCTL|DSTS|HPRT0|PCGCTL" "$DBG/usb/ff300000.usb/regdump" | sed 's|^|regdump: |'
+    fi
+    grep -iE "otg|bvalid|linestate|dwc2|ff300000|usb" "$PROC/interrupts" 2>/dev/null | sed 's|^|interrupts: |'
+
+    section "kernel messages about screen, backlight, power, USB"
+    $DMESG 2>/dev/null | grep -iE "dsi|panel|drm|backlight|pwm|vop|nv3051|regulator|dwc2|phy|usb|gadget|udc|vbus|error|fail|timeout|defer" | tail -n 80
+
+    section "NZEUS Deck"
+    echo "nzeus-modern pid: $(pidof nzeus-modern 2>/dev/null || echo none)"
+    show /run/nzeus-modern.log 25
+    section "end of nzeus-diag $LABEL"
+}
+
+# each line gets "nzdiag| " in front so it is easy to find in the serial log
+report 2>&1 | sed 's/^/nzdiag| /' | tee "$SAVE" > "$OUT" 2>/dev/null
+exit 0

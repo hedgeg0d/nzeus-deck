@@ -1,33 +1,33 @@
 NZEUS SD Linux root file system - Debian manifest (written by build-debian.sh)
-built_utc=2026-11-28T02:34:56Z
+built_utc=2026-11-30T09:52:45Z
 suite=bookworm arch=arm64 variant=minbase mirror=http://deb.debian.org/debian
 debian_release_Date: Sat, 11 Jul 2026 10:16:37 UTC
-repo_commit=61414fd310c7ac7a42cba21ee683118e97d1bf29
+repo_commit=b3b048bf0e1a269af6c43ae4f6b824e7d9481980
 repo_tracked_changes=yes
-repo_tracked_diff_sha256=1a7ab1f4596f1c66525efa58e3197a1b08e81c3bfa23b2dfc882e0eb60d29e05
-deck_helpers_manifest_sha256=dbba7aafdf2e58dee1dbbd502b487d66630020e178f862b512399beeaff61b60
-tree_bytes=322928105
-tree_files=10601
+repo_tracked_diff_sha256=35b75a93093972937e9d97a3d19f6183ac8a46b981dcd05c43fba8b36848ddf8
+deck_helpers_manifest_sha256=70e6317e699fd5bd2052a8a7117e3e6f2859f9949aa6b67317b049d629f1ea81
+tree_bytes=321948044
+tree_files=10620
 authorized_keys=no
-nzeus_modern_sha256=44197a84547a5259a8f3b7cba99618991cc1cb280e7fea650ce7c2922c4f2877
+nzeus_modern_sha256=f6619d9e99ee0f1e408b8577ff737d107342396a69a96ef152571f640043e123
 kernel_release=7.2.0-nzeus-rk3326-dirty
-kernel_image_sha256=000189c760fdc8abd43d74639cc0e38a7b9657a3f2851d5ef4f4f2f3f092de3f
-dtb_sha256=b08b95f45bd1e3672625a916c0c4ca8fc161eeb5b747ba03e51cc4b50e545556
-modules=1657
+kernel_image_sha256=857e8386ee93949b12b7c2e029c1f92b0b2a206fff417069f4a1e29ff47588d7
+dtb_sha256=9c5dcceb6bfbf35c2564cbcc2943ca459a0284767a73de828687e5c9da63d80d
+modules=1639
 image=rootfs.ext4
-sha256=f2de08534bd1b550444e8ff5a29f6c6a657e1e95825fe4d909ebd06170983b92
+sha256=bdd6da7ad90083c0d2d916396a4ff1f9d0fcc823129b265c71343afce31273aa
 bytes=4294967296
-allocated_bytes=447840256
-used_bytes=462651392
+allocated_bytes=446849024
+used_bytes=461660160
 label=nzroot
-uuid=b831fe19-b2b6-43db-b22d-ed43efd5f407
+uuid=8adf8fa7-cc97-4613-a8a1-7e223af3748b
 features=has_journal ext_attr resize_inode dir_index filetype extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum
-inodes=262144 free_inodes=251535
+inodes=262144 free_inodes=251516
 max_mount_count=-1 check_interval=0 (<none>)
 errors=Remount read-only
 mke2fs=mke2fs 1.47.0 (5-Feb-2023)
 
-rcS order: hostname.sh mountkernfs.sh mountdevsubfs.sh nzeus-usb checkroot.sh kmod nzeus-rootfs checkfs.sh checkroot-bootclean.sh mount-configfs mountall.sh mountall-bootclean.sh nzeus-data nzeus-clock procps urandom mountnfs.sh mountnfs-bootclean.sh alsa-utils bootmisc.sh 
+rcS order: hostname.sh mountkernfs.sh mountdevsubfs.sh nzeus-usb checkroot.sh kmod nzeus-rootfs checkfs.sh checkroot-bootclean.sh mount-configfs nzeus-splash mountall.sh mountall-bootclean.sh nzeus-data nzeus-clock procps urandom mountnfs.sh mountnfs-bootclean.sh alsa-utils bootmisc.sh 
 
 installed packages (name version arch installed-size-KiB):
   adduser 3.134 all 686

@@ -6,7 +6,10 @@
 # and starts the nzeus-bt service. The dongle is on the only USB port, so
 # Settings > USB must be "Devices" first. Last line = what the Deck shows.
 HERE=$(cd "$(dirname "$0")" && pwd)
-SW=${NZ_ROLEDIR:-/sys/class/usb_role}/18844000.usb-role-switch
+# the USB role switch's name: console.conf (usb_role_switch), else the HiChip's
+CCONF=${NZ_CONSOLE_CONF:-/etc/nzeus/console.conf}
+RSW=$(sed -n 's/^[[:space:]]*usb_role_switch[[:space:]]*=[[:space:]]*\([^[:space:]#]*\).*/\1/p' "$CCONF" 2>/dev/null | tail -n 1)
+SW=${NZ_ROLEDIR:-/sys/class/usb_role}/${RSW:-18844000.usb-role-switch}
 LOG=${LOG:-/tmp/nzeus-bt.log}
 PIDFILE=${PIDFILE:-/tmp/nzeus-bt-daemon.pid}
 BT=$HERE/nzeus-bt

@@ -1,0 +1,103 @@
+#!/usr/bin/python3
+"""nzeus-audio - speaker or headphones on the RK3326 console (R36S-V12).
+
+The RK817 sound chip has ONE output switch, the ALSA control "Playback Mux":
+  SPK = the speaker (the chip's class-D SPK output -> the speaker amp)
+  HP  = the headphone socket
+It does not follow the headphone socket by itself, so this small helper does:
+  - at start: HP if headphones are plugged in (ALSA "Headphones Jack"), else SPK
+  - then it waits for the socket's switch events ("rk817_ext Headphones" input
+    device, SW_HEADPHONE_INSERT) and sets HP / SPK each time
+It only ever changes that one control. Started by /etc/init.d/nzeus-audio.
+NZ_* variables are for the PC test only.
+"""
+import glob
+import os
+import select
+import struct
+import subprocess
+import sys
+import time
+
+SYS = os.environ.get("NZ_SYS", "/sys")
+DEV = os.environ.get("NZ_DEV", "/dev")
+AMIXER = os.environ.get("NZ_AMIXER", "amixer")
+CARD = os.environ.get("NZ_CARD", "0")
+JACK_NAME = os.environ.get("NZ_JACK_NAME", "rk817_ext Headphones")
+STOP_AFTER = float(os.environ.get("NZ_AUDIO_SECONDS", "0"))      # 0 = run until stopped
+
+EVENT = struct.Struct("qqHHi")        # struct input_event (64-bit)
+EV_SW, SW_HEADPHONE_INSERT = 5, 2
+
+
+def say(text):
+    print(f"nzeus-audio: {text}", flush=True)
+
+
+def amixer(*args):
+    r = subprocess.run([AMIXER, "-c", CARD, *args], capture_output=True, text=True)
+    return r.returncode, r.stdout
+
+
+def set_output(headphones, why):
+    item = "HP" if headphones else "SPK"
+    rc, _ = amixer("cset", "name=Playback Mux", item)
+    say(f"{'headphones' if headphones else 'speaker'} ({why}){'' if rc == 0 else ' - FAILED, rc %d' % rc}")
+
+
+def jack_now():
+    """True when ALSA says headphones are plugged in (None = unknown)."""
+    rc, out = amixer("cget", "name=Headphones Jack")
+    if rc != 0:
+        return None
+    for line in out.splitlines():
+        if line.strip().startswith(": values="):
+            return line.strip().endswith("on")
+    return None
+
+
+def find_jack_device():
+    for p in sorted(glob.glob(os.path.join(DEV, "input", "event*"))):
+        name_file = os.path.join(SYS, "class", "input", os.path.basename(p), "device", "name")
+        try:
+            with open(name_file) as f:
+                if f.read().strip() == JACK_NAME:
+                    return p
+        except OSError:
+            continue
+    return None
+
+
+def main():
+    j = jack_now()
+    set_output(bool(j), "start" if j is not None else "start, jack unknown")
+    path = find_jack_device()
+    if not path:
+        say(f"no '{JACK_NAME}' input device: the output stays as set")
+        return 0
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    buf, start = b"", time.monotonic()
+    while True:
+        r, _, _ = select.select([fd], [], [], 1.0)
+        if r:
+            try:
+                data = os.read(fd, EVENT.size * 16)
+            except BlockingIOError:
+                data = b""
+            if not data and STOP_AFTER:            # (PC test: end of the fake event file)
+                time.sleep(0.05)
+            buf += data
+            while len(buf) >= EVENT.size:
+                _, _, typ, code, val = EVENT.unpack(buf[:EVENT.size])
+                buf = buf[EVENT.size:]
+                if typ == EV_SW and code == SW_HEADPHONE_INSERT:
+                    set_output(val == 1, "plugged in" if val else "unplugged")
+        if STOP_AFTER and time.monotonic() - start >= STOP_AFTER:
+            return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(0)

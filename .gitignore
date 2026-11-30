@@ -32,3 +32,5 @@ core/deck-modern/dropbearmulti
 .impeccable/
 # the console board file install-new-card.bat copies off a user's own card (never shipped)
 installer/your-console/
+# arm64 build of nz-cdeject (ports/r36s-rk3326/usbhost/build-nz-cdeject.sh; checked by SHA256SUMS)
+ports/r36s-rk3326/usbhost/nz-cdeject-arm64

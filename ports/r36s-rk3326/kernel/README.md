@@ -7,12 +7,14 @@ git clone --depth 1 --branch v7.2 https://github.com/torvalds/linux.git
 cd linux
 git apply ../ports/r36s-rk3326/kernel/0001-drm-panel-nv3051d-add-R36S-V12-panel.patch
 git apply ../ports/r36s-rk3326/kernel/0002-arm64-dts-rockchip-add-R36S-V12-board.patch
+git apply ../ports/r36s-rk3326/kernel/0003-phy-rockchip-inno-usb2-keep-OTG-port-on-without-VBUS.patch
 ```
 
 | Patch | What it does |
 |---|---|
 | `0001-drm-panel-nv3051d-add-R36S-V12-panel.patch` | Lets each NV3051D panel entry have its own start-up routine, and adds the R36S panel (149 start-up commands, 640x480, 4 lanes) |
-| `0002-arm64-dts-rockchip-add-R36S-V12-board.patch` | Adds `rk3326-r36s-v12.dts`: screen, backlight, 17 buttons, analog sticks, volume keys, LEDs, sound, battery/charger, SD card, debug serial |
+| `0002-arm64-dts-rockchip-add-R36S-V12-board.patch` | Adds `rk3326-r36s-v12.dts`: screen, backlight, 17 buttons, analog sticks, volume keys, LEDs, sound, battery/charger, SD card, debug serial, USB-C OTG port both ways (5 V switch GPIO3_A4) |
+| `0003-phy-rockchip-inno-usb2-keep-OTG-port-on-without-VBUS.patch` | New board property `nzeus,vbus-not-wired` on the PHY's otg-port: this board never feeds VBUS to the SoC, so the PHY must not suspend the port for "no cable" (without it, dr_mode "otg" hangs dwc2 at the first gadget restart) |
 
 `r36s-rk3326.config` lists the kernel options this board needs on top of the
 arm64 `defconfig`: the release name `-nzeus-rk3326` (the NZEUS start-up scripts

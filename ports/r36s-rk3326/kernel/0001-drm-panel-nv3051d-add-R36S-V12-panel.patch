@@ -11,7 +11,7 @@ index d3a25a8fd..2e87b8187 100644
        - const: newvision,nv3051d
  
 diff --git a/drivers/gpu/drm/panel/panel-newvision-nv3051d.c b/drivers/gpu/drm/panel/panel-newvision-nv3051d.c
-index 22560384e..4ec34408c 100644
+index 22560384e..0644173cc 100644
 --- a/drivers/gpu/drm/panel/panel-newvision-nv3051d.c
 +++ b/drivers/gpu/drm/panel/panel-newvision-nv3051d.c
 @@ -23,12 +23,16 @@
@@ -237,7 +237,7 @@ index 22560384e..4ec34408c 100644
  static const struct nv3051d_panel_info nv3051d_rg351v_info = {
  	.display_modes = nv3051d_rgxx3_modes,
  	.num_modes = ARRAY_SIZE(nv3051d_rgxx3_modes),
-@@ -517,10 +704,23 @@ static const struct nv3051d_panel_info nv3051d_rk2023_info = {
+@@ -517,10 +704,29 @@ static const struct nv3051d_panel_info nv3051d_rk2023_info = {
  		      MIPI_DSI_MODE_LPM | MIPI_DSI_MODE_NO_EOT_PACKET,
  };
  
@@ -248,8 +248,14 @@ index 22560384e..4ec34408c 100644
 +	.width_mm = 71,
 +	.height_mm = 53,
 +	.bus_flags = DRM_BUS_FLAG_DE_LOW | DRM_BUS_FLAG_PIXDATA_DRIVE_NEGEDGE,
++	/*
++	 * Continuous clock gave a black screen on the R36S-V12 (backlight on,
++	 * DSI and VOP running). Non-continuous clock as on the RG351V, which
++	 * has the same RK3326 + NV3051D pair.
++	 */
 +	.mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST |
-+		      MIPI_DSI_MODE_LPM | MIPI_DSI_MODE_NO_EOT_PACKET,
++		      MIPI_DSI_MODE_LPM | MIPI_DSI_MODE_NO_EOT_PACKET |
++		      MIPI_DSI_CLOCK_NON_CONTINUOUS,
 +	.init_sequence = panel_nv3051d_r36s_init_sequence,
 +};
 +

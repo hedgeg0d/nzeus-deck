@@ -6,7 +6,10 @@
 # owner's file for usb-host-trial --wifi), that network is saved once from it;
 # its password never leaves the console and is never printed.
 # Last line = what the Deck shows. NZ_* variables: PC tests only.
-SW=${NZ_ROLEDIR:-/sys/class/usb_role}/18844000.usb-role-switch
+# the USB role switch's name: console.conf (usb_role_switch), else the HiChip's
+CCONF=${NZ_CONSOLE_CONF:-/etc/nzeus/console.conf}
+RSW=$(sed -n 's/^[[:space:]]*usb_role_switch[[:space:]]*=[[:space:]]*\([^[:space:]#]*\).*/\1/p' "$CCONF" 2>/dev/null | tail -n 1)
+SW=${NZ_ROLEDIR:-/sys/class/usb_role}/${RSW:-18844000.usb-role-switch}
 NET=${NZ_SYSNET:-/sys/class/net}
 USBDEV=${NZ_USBDEV:-/sys/bus/usb/devices}
 HERE=$(cd "$(dirname "$0")" && pwd)

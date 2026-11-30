@@ -1,0 +1,267 @@
+#!/usr/bin/python3
+"""nzeus-testlog - bring-up test log for the RK3326 console, saved on the NZEUS
+data area (no serial wires needed). It never changes a setting; the only thing
+it DOES is play a short test tone (card 7, sound check):
+  - 45 s after it starts, and 1 s after every headphone plug-in / unplug,
+    a 3-second 440 Hz tone (speaker-test on the ALSA card), so the owner can
+    tell speaker vs headphones by ear; the result (rc + errors) is logged
+  - the sound card's full control list (amixer contents) is logged at the start
+    and after every headphone change
+
+While it runs it writes one file per start-up, /data/nzeus/testlog/boot-N.txt:
+  - every button press/release and stick movement (with the device's name)
+  - the headphone jack (plug in / out)
+  - battery + charger every 10 s (/sys/class/power_supply)
+  - the USB port: device-mode state + role switch, when they change
+  - every new kernel message (/dev/kmsg): USB plug-ins, errors...
+  - a copy of the nzeus-diag reports (/run/nzeus-diag-*.txt) when they appear
+  - every 30 s a summary: buttons seen so far, stick ranges
+Each line starts with the seconds since power-on. The file is flushed to the
+card every few seconds, so a sudden power-off loses at most a few seconds.
+
+Started by /etc/init.d/nzeus-testlog only if /etc/nzeus/testlog-at-boot exists
+(bring-up; delete that file when the console is tested).
+NZ_* variables are for the PC test only.
+"""
+import glob
+import os
+import select
+import struct
+import sys
+import time
+
+DATA = os.environ.get("NZ_TESTLOG_DIR", "/data/nzeus/testlog")
+SYS = os.environ.get("NZ_SYS", "/sys")
+DEV = os.environ.get("NZ_DEV", "/dev")
+KMSG = os.environ.get("NZ_KMSG", "/dev/kmsg")
+RUN = os.environ.get("NZ_RUN", "/run")
+UPTIME = os.environ.get("NZ_UPTIME", "/proc/uptime")
+STOP_AFTER = float(os.environ.get("NZ_TESTLOG_SECONDS", "0"))   # 0 = until power-off
+TONE_CMD = os.environ.get("NZ_TONE_CMD",
+                          "timeout 3 speaker-test -D plughw:0,0 -c 2 -t sine -f 440 -l 0")
+AMIXER_CMD = os.environ.get("NZ_AMIXER_CMD", "amixer -c 0 contents")
+TONE_FIRST = float(os.environ.get("NZ_TONE_FIRST", "45"))        # seconds after the start
+
+EVENT = struct.Struct("qqHHi")   # struct input_event on 64-bit Linux: time, type, code, value
+EV_KEY, EV_ABS, EV_SW = 1, 3, 5
+KEYS = {114: "VOLUME-DOWN", 115: "VOLUME-UP", 116: "POWER",
+        304: "A(south)", 305: "B(east)", 307: "X(north)", 308: "Y(west)",
+        310: "L1", 311: "R1", 312: "L2", 313: "R2", 314: "SELECT", 315: "START",
+        316: "MODE/FN", 317: "L3(left stick)", 318: "R3(right stick)",
+        544: "DPAD-UP", 545: "DPAD-DOWN", 546: "DPAD-LEFT", 547: "DPAD-RIGHT"}
+AXES = {0: "left-X", 1: "left-Y", 2: "Z", 3: "right-X", 4: "right-Y", 5: "RZ"}
+SWITCHES = {2: "headphones", 4: "line-out", 6: "line-in"}
+
+
+def now():
+    try:
+        with open(UPTIME) as f:
+            return float(f.read().split()[0])
+    except (OSError, ValueError):
+        return 0.0
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+class Log:
+    def __init__(self):
+        os.makedirs(DATA, exist_ok=True)
+        n = 1
+        while os.path.exists(os.path.join(DATA, f"boot-{n}.txt")):
+            n += 1
+        self.path = os.path.join(DATA, f"boot-{n}.txt")
+        self.f = open(self.path, "a", encoding="utf-8", errors="replace")
+        self.last_sync = 0.0
+
+    def line(self, text):
+        self.f.write(f"[{now():9.2f}] {text}\n")
+
+    def sync(self, force=False):
+        t = time.monotonic()
+        if force or t - self.last_sync > 3:
+            self.f.flush()
+            os.fsync(self.f.fileno())
+            self.last_sync = t
+
+
+def open_inputs(log):
+    devs = {}
+    for p in sorted(glob.glob(os.path.join(DEV, "input", "event*"))):
+        name = read(os.path.join(SYS, "class", "input", os.path.basename(p), "device", "name")) or "?"
+        try:
+            fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK)
+        except OSError as e:
+            log.line(f"INPUT cannot open {p} ({name}): {e}")
+            continue
+        devs[fd] = {"path": p, "name": name, "buf": b""}
+        log.line(f"INPUT {os.path.basename(p)} = {name}")
+    return devs
+
+
+def power_lines():
+    out = []
+    for d in sorted(glob.glob(os.path.join(SYS, "class", "power_supply", "*"))):
+        vals = []
+        for k in ("online", "status", "capacity", "voltage_now", "current_now", "health"):
+            v = read(os.path.join(d, k))
+            if v:
+                vals.append(f"{k}={v}")
+        out.append(f"POWER {os.path.basename(d)}: {' '.join(vals) or '(nothing readable)'}")
+    return out or ["POWER no /sys/class/power_supply devices"]
+
+
+def usb_state():
+    udc = " ".join(f"{os.path.basename(u)}={read(os.path.join(u, 'state'))}"
+                   for u in sorted(glob.glob(os.path.join(SYS, "class", "udc", "*"))))
+    role = " ".join(f"{os.path.basename(r)}={read(os.path.join(r, 'role'))}"
+                    for r in sorted(glob.glob(os.path.join(SYS, "class", "usb_role", "*"))))
+    # USB devices plugged into the console (host mode): their maker/product names
+    plugged = []
+    for d in sorted(glob.glob(os.path.join(SYS, "bus", "usb", "devices", "*"))):
+        b = os.path.basename(d)
+        if ":" in b or b.startswith("usb") or not os.path.exists(os.path.join(d, "idVendor")):
+            continue
+        plugged.append(f"{b}={read(os.path.join(d, 'idVendor'))}:{read(os.path.join(d, 'idProduct'))} "
+                       f"'{read(os.path.join(d, 'manufacturer'))} {read(os.path.join(d, 'product'))}'".strip())
+    return (f"USB udc: {udc or 'none'} | role switch: {role or 'none'} | "
+            f"devices plugged in: {', '.join(plugged) or 'none'}")
+
+
+def run_cmd(log, tag, cmd, limit=40):
+    """Run CMD (a shell line), log its exit code and up to LIMIT output lines."""
+    import subprocess
+    try:
+        r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=15)
+        lines = (r.stdout + r.stderr).splitlines()
+        log.line(f"{tag} rc={r.returncode} ({cmd})")
+    except Exception as e:                      # timeout, missing program...
+        lines = []
+        log.line(f"{tag} could not run '{cmd}': {e}")
+    for l in lines[-limit:] if tag == "TONE" else lines[:limit * 4]:
+        log.line(f"{tag}| {l}")
+
+
+def tone(log, why):
+    log.line(f"TONE playing 3 s at 440 Hz ({why}) - listen: speaker or headphones?")
+    log.sync(True)
+    run_cmd(log, "TONE", TONE_CMD, limit=6)
+    log.line("TONE (rc=124 = stopped by the 3 s timer, the normal end)")
+
+
+def main():
+    log = Log()
+    log.line(f"nzeus-testlog start: {read('/proc/version') or 'kernel ?'}")
+    log.line(f"log file {log.path}")
+    devs = open_inputs(log)
+    try:
+        kfd = os.open(KMSG, os.O_RDONLY | os.O_NONBLOCK)
+        os.lseek(kfd, 0, os.SEEK_END)     # only NEW kernel messages from here on
+    except OSError as e:
+        kfd = None
+        log.line(f"KMSG not readable: {e}")
+    seen, ranges, copied = {}, {}, set()
+    last_power = last_summary = -1e9
+    last_usb = ""
+    start = time.monotonic()
+    run_cmd(log, "SOUND", AMIXER_CMD)
+    first_tone_done = False
+    tone_at = None                              # when to play the next tone (after a jack change)
+    log.sync(True)
+    while True:
+        fds = list(devs) + ([kfd] if kfd is not None else [])
+        ready, _, _ = select.select(fds, [], [], 1.0)
+        for fd in ready:
+            if fd == kfd:
+                while True:
+                    try:
+                        rec = os.read(kfd, 8192).decode("utf-8", "replace")
+                    except BlockingIOError:
+                        break
+                    except OSError as e:
+                        if e.errno == 32:           # EPIPE: a message was overwritten; next one is fine
+                            continue
+                        break
+                    if not rec:
+                        break
+                    msg = rec.split(";", 1)[-1].strip()
+                    log.line(f"KERNEL {msg}")
+                continue
+            d = devs[fd]
+            try:
+                d["buf"] += os.read(fd, EVENT.size * 64)
+            except BlockingIOError:
+                continue
+            except OSError as e:
+                log.line(f"INPUT {d['name']} gone: {e}")
+                os.close(fd)
+                del devs[fd]
+                continue
+            while len(d["buf"]) >= EVENT.size:
+                _, _, typ, code, val = EVENT.unpack(d["buf"][:EVENT.size])
+                d["buf"] = d["buf"][EVENT.size:]
+                if typ == EV_KEY and val in (0, 1):
+                    name = KEYS.get(code, f"key{code}")
+                    log.line(f"BUTTON {name} {'pressed' if val else 'released'} ({d['name']})")
+                    if val:
+                        seen[name] = seen.get(name, 0) + 1
+                elif typ == EV_ABS:
+                    ax = f"{d['name']}:{AXES.get(code, f'axis{code}')}"
+                    lo, hi = ranges.get(ax, (val, val))
+                    if val < lo or val > hi:
+                        ranges[ax] = (min(lo, val), max(hi, val))
+                        # log only new extremes, not every tiny movement
+                        log.line(f"STICK {ax} = {val} (range so far {ranges[ax][0]}..{ranges[ax][1]})")
+                    else:
+                        ranges.setdefault(ax, (lo, hi))
+                elif typ == EV_SW:
+                    log.line(f"SWITCH {SWITCHES.get(code, f'switch{code}')} {'IN' if val else 'OUT'} ({d['name']})")
+                    if code == 2:                       # headphones: tone + controls 1 s later
+                        tone_at = (time.monotonic() + 1, "headphones " + ("IN" if val else "OUT"))
+        t = time.monotonic()
+        if not first_tone_done and t - start >= TONE_FIRST:
+            first_tone_done = True
+            tone(log, f"{TONE_FIRST:.0f} s after start")
+        if tone_at and t >= tone_at[0]:
+            why = tone_at[1]
+            tone_at = None
+            run_cmd(log, "SOUND", AMIXER_CMD)
+            tone(log, why)
+            t = time.monotonic()
+        if t - last_power >= 10:
+            for l in power_lines():
+                log.line(l)
+            last_power = t
+        u = usb_state()
+        if u != last_usb:
+            log.line(u)
+            last_usb = u
+        for rep in sorted(glob.glob(os.path.join(RUN, "nzeus-diag-*.txt"))):
+            if rep not in copied and os.path.getsize(rep) > 0 and "end of nzeus-diag" in read(rep):
+                log.line(f"DIAG report {os.path.basename(rep)} follows")
+                with open(rep, encoding="utf-8", errors="replace") as f:
+                    for l in f:
+                        log.f.write(l)
+                copied.add(rep)
+        if t - last_summary >= 30:
+            log.line("SUMMARY buttons seen: " + (", ".join(f"{k} x{v}" for k, v in sorted(seen.items())) or "none yet"))
+            for ax, (lo, hi) in sorted(ranges.items()):
+                log.line(f"SUMMARY stick {ax}: {lo}..{hi}")
+            last_summary = t
+        log.sync()
+        if STOP_AFTER and t - start >= STOP_AFTER:
+            log.line("nzeus-testlog stop (time limit)")
+            log.sync(True)
+            return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(0)

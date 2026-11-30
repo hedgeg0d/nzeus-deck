@@ -12,11 +12,17 @@
 #   ../../../../core/deck-modern/bt/nzeus-bt-arm64
 #                                    -> /usr/local/lib/nzeus/deck-bin/nzeus-bt.bin (sha256 checked)
 #   (no static Dropbear: Debian's own arm64 dropbear-bin + openssh-client's scp;
-#    no HiChip USB-host tools: another USB controller)
+#    no HiChip USB register tools: another USB controller)
+#   ../../../r36s-hichip/usbhost/udhcpc.script
+#                                    -> /usr/local/lib/nzeus/usbhost/udhcpc.script (Wi-Fi DHCP)
+#   ../../usbhost/nz-cdeject-arm64   -> /usr/local/sbin/nz-cdeject (sha256 checked;
+#                                       the Wi-Fi + Bluetooth dongle's "driver CD" eject)
 #   ../../../../core/deck-modern/python-examples/*.py
 #                                    -> /usr/local/lib/nzeus/python-examples/ (the Python app's examples)
 #   emoji pack (tools/make_emoji.py) -> /usr/local/lib/nzeus/emoji/ (skipped with a warning if
 #                                       not made; nzeus-deck links NZ_DIR/emoji to it)
+#   ../../../../apps/bootlogo/xgame-logo.bmp
+#                                    -> /usr/local/share/nzeus/splash.bmp (start-up picture)
 #   nzeus-modern (static)            -> /usr/local/bin/nzeus-modern
 #   /etc/nzeus-rootfs-release        (the RAM system checks NZEUS_ROOTFS_LAYOUT=1)
 #   NZ_AUTHORIZED_KEYS=FILE          -> /root/.ssh/authorized_keys (public keys only;
@@ -69,6 +75,16 @@ for s in usbnet-up.sh usbnet-down.sh usbnet-confirm.sh; do
     put "$REPO/ports/r36s-rk3326/usbnet/$s" "$ROOT/usr/local/lib/nzeus/usbnet/$s" 755
 done
 
+# Wi-Fi + Bluetooth dongle (LB-Link BL-WN650BT, RTL8821CU), same helpers as the
+# HiChip: the DHCP script the Deck's nzeus-net-up.sh uses, and nz-cdeject built
+# for arm64 from the same nz-cdeject.c (ports/r36s-rk3326/usbhost/build-nz-cdeject.sh)
+put "$REPO/ports/r36s-hichip/usbhost/udhcpc.script" "$ROOT/usr/local/lib/nzeus/usbhost/udhcpc.script" 755
+UHDIR=$REPO/ports/r36s-rk3326/usbhost
+want=$(awk '$2 == "nz-cdeject-arm64" { print $1 }' "$UHDIR/SHA256SUMS")
+got=$(sha256sum "$UHDIR/nz-cdeject-arm64" | cut -d' ' -f1)
+test -n "$want" && test "$want" = "$got" || die "nz-cdeject-arm64 does not match ports/r36s-rk3326/usbhost/SHA256SUMS"
+put "$UHDIR/nz-cdeject-arm64" "$ROOT/usr/local/sbin/nz-cdeject" 755
+
 # NZEUS Deck's helper programs for the SD Debian (core/deck-modern/README.md):
 # the Deck runs NZ_DIR/bin/<helper>; nzeus-deck links that folder to here.
 DMDIR=$REPO/core/deck-modern
@@ -119,6 +135,15 @@ if test -s "$EM/index.txt" && test -f "$EM/LICENSE.txt"; then
 else
     echo "apply-overlay: WARNING no emoji pack in $EM (python tools/make_emoji.py): text shows no emoji pictures"
 fi
+
+# The NZEUS start-up picture: the same file the HiChip console shows at power-on
+# (apps/bootlogo/xgame-logo.bmp: 640x480, 32-bit, top row first = exactly this
+# screen's own pixel layout). nzeus-splash copies its pixels onto the screen.
+# Binary: copied as it is (it may contain CR bytes).
+LOGO=$REPO/apps/bootlogo/xgame-logo.bmp
+test "$(wc -c < "$LOGO")" = 1228854 || die "$LOGO is not the 640x480 32-bit start-up picture"
+mkdir -p "$ROOT/usr/local/share/nzeus"
+cp "$LOGO" "$ROOT/usr/local/share/nzeus/splash.bmp" && chmod 644 "$ROOT/usr/local/share/nzeus/splash.bmp" || die "cannot copy $LOGO"
 
 # NZEUS Deck (static arm64: NZ_ARCH=arm64 bash build_nzeus_modern.sh)
 MB=${NZ_MODERN_BIN:-$REPO/apps/frontend-modern/arm64/nzeus-modern}

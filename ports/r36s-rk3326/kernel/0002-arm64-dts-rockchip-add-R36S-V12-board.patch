@@ -12,10 +12,10 @@ index 761d82b4f..d9f61c4c2 100644
  dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3328-nanopi-r2c.dtb
 diff --git a/arch/arm64/boot/dts/rockchip/rk3326-r36s-v12.dts b/arch/arm64/boot/dts/rockchip/rk3326-r36s-v12.dts
 new file mode 100644
-index 000000000..ecc0f8055
+index 000000000..58c2d02ca
 --- /dev/null
 +++ b/arch/arm64/boot/dts/rockchip/rk3326-r36s-v12.dts
-@@ -0,0 +1,783 @@
+@@ -0,0 +1,832 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * R36S-style handheld on board "R36S-V12" (Rockchip RK3326),
@@ -316,8 +316,15 @@ index 000000000..ecc0f8055
 +			"Headphones", "HPOR",
 +			"Internal Speakers", "Speaker Amp OUTL",
 +			"Internal Speakers", "Speaker Amp OUTR",
-+			"Speaker Amp INL", "HPOL",
-+			"Speaker Amp INR", "HPOR";
++			"Speaker Amp INL", "SPKO",
++			"Speaker Amp INR", "SPKO";
++		/*
++		 * The speaker hangs on the RK817's SPK (class-D) output, not on the
++		 * headphone outputs: the shipped tree has a separate spk-volume and
++		 * the speaker stayed silent with "Playback Mux" = HP (test card 8).
++		 * Userspace (nzeus-audio) sets the mux: SPK, or HP while headphones
++		 * are plugged in.
++		 */
 +		simple-audio-card,pin-switches = "Internal Speakers";
 +
 +		simple-audio-card,codec {
@@ -351,6 +358,23 @@ index 000000000..ecc0f8055
 +		regulator-state-mem {
 +			regulator-off-in-suspend;
 +		};
++	};
++
++	/*
++	 * 5 V out of the USB-C "OTG" port, switched by GPIO3_A4 (shipped tree:
++	 * otg-gpio = <gpio3 4>; ROCKNIX eeclone: vcc_host). dwc2 switches it on
++	 * only while the port is a USB host (Settings > USB > Devices).
++	 */
++	vcc_host: regulator-vcc-host {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_host";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		gpio = <&gpio3 RK_PA4 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		pinctrl-names = "default";
++		pinctrl-0 = <&vcc5_usb>;
++		vin-supply = <&usb_midu>;
 +	};
 +};
 +
@@ -708,13 +732,32 @@ index 000000000..ecc0f8055
 +	};
 +
 +	u2phy_otg: otg-port {
++		/*
++		 * VBUS from a PC never reaches the SoC on this board (B-valid
++		 * stays 0): without this the PHY suspends the port a few seconds
++		 * after start, and in dr_mode "otg" the next gadget restart then
++		 * hangs dwc2 (test card 7).
++		 */
++		nzeus,vbus-not-wired;
 +		status = "okay";
 +	};
 +};
 +
-+/* USB-C "OTG" port. Starts as a USB device (for USB networking to a PC). */
++/*
++ * USB-C "OTG" port, both ways: starts as a USB device (USB networking to a
++ * PC); Settings > USB > Devices switches the role to host, and dwc2 then
++ * powers the port from vcc_host.
++ */
 +&usb20_otg {
-+	dr_mode = "peripheral";
++	dr_mode = "otg";
++	vbus-supply = <&vcc_host>;
++	/*
++	 * The SoC never sees VBUS from the PC on this board (B-session valid
++	 * stays 0, measured 2026-11-29), so the gadget never connects. A role
++	 * switch with peripheral default makes dwc2 override B-valid.
++	 */
++	usb-role-switch;
++	role-switch-default-mode = "peripheral";
 +	status = "okay";
 +};
 +
@@ -790,6 +833,12 @@ index 000000000..ecc0f8055
 +	pmic {
 +		pmic_int: pmic-int {
 +			rockchip,pins = <0 RK_PB2 RK_FUNC_GPIO &pcfg_pull_up>;
++		};
++	};
++
++	vcc5-usb {
++		vcc5_usb: vcc5-usb {
++			rockchip,pins = <3 RK_PA4 RK_FUNC_GPIO &pcfg_pull_none>;
 +		};
 +	};
 +

@@ -1,0 +1,38 @@
+diff --git a/drivers/phy/rockchip/phy-rockchip-inno-usb2.c b/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
+index 7d8a533f2..180c5b521 100644
+--- a/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
++++ b/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
+@@ -205,6 +205,8 @@ struct rockchip_usb2phy_cfg {
+  * @event_nb: hold event notification callback.
+  * @state: define OTG enumeration states before device reset.
+  * @mode: the dr_mode of the controller.
++ * @vbus_unwired: the board does not wire VBUS to the PHY, so a missing
++ *		  B-valid does not mean "no cable": never suspend the port for it.
+  */
+ struct rockchip_usb2phy_port {
+ 	struct phy	*phy;
+@@ -224,6 +226,7 @@ struct rockchip_usb2phy_port {
+ 	struct notifier_block	event_nb;
+ 	enum usb_otg_state	state;
+ 	enum usb_dr_mode	mode;
++	bool			vbus_unwired;
+ };
+ 
+ /**
+@@ -692,7 +695,7 @@ static void rockchip_usb2phy_otg_sm_work(struct work_struct *work)
+ 	switch (rport->state) {
+ 	case OTG_STATE_UNDEFINED:
+ 		rport->state = OTG_STATE_B_IDLE;
+-		if (!vbus_attach)
++		if (!vbus_attach && !rport->vbus_unwired)
+ 			rockchip_usb2phy_power_off(rport->phy);
+ 		fallthrough;
+ 	case OTG_STATE_B_IDLE:
+@@ -1305,6 +1308,7 @@ static int rockchip_usb2phy_otg_port_init(struct rockchip_usb2phy *rphy,
+ 	 */
+ 	rport->suspended = true;
+ 	rport->vbus_attached = false;
++	rport->vbus_unwired = of_property_read_bool(child_np, "nzeus,vbus-not-wired");
+ 
+ 	mutex_init(&rport->mutex);
+ 

@@ -282,7 +282,7 @@ say "modules: $(find "$ROOT/lib/modules/$KREL" -name '*.ko*' | wc -l) installed,
 # Enable in dependency order (insserv refuses a service whose Required-Start
 # service is not enabled yet: nzeus-clock needs nzeus-data needs nzeus-rootfs).
 enabled=" "
-for n in nzeus-usb nzeus-rootfs nzeus-data nzeus-clock nzeus-ssh nzeus-usbnet nzeus-modern; do
+for n in nzeus-usb nzeus-splash nzeus-rootfs nzeus-data nzeus-clock nzeus-ssh nzeus-usbnet nzeus-audio nzeus-modern nzeus-diag nzeus-testlog nzeus-offtest; do
     test -e "$ROOT/etc/init.d/$n" || die "overlay has no init script $n"
     in_chroot update-rc.d "$n" defaults || die "update-rc.d $n failed"
     enabled="$enabled$n "
@@ -379,8 +379,11 @@ cat > "$BOOT/extlinux/extlinux.conf" <<EOF
 LABEL NZEUS
   LINUX /Image
   FDT /rk3326-r36s-v12.dtb
-  APPEND root=/dev/mmcblk0p2 ro rootwait rootfstype=ext4 console=ttyS5,1500000n8 console=tty0 loglevel=7
+  APPEND root=/dev/mmcblk0p2 ro rootwait rootfstype=ext4 earlycon console=ttyS5,1500000n8 loglevel=7 vt.global_cursor_default=0
 EOF
+# Kernel messages go to the serial port only (no console=tty0) and the text
+# cursor is off: the screen shows only the NZEUS picture (nzeus-splash) and
+# then NZEUS Deck, like the HiChip console.
 (cd "$BOOT" && sha256sum Image rk3326-r36s-v12.dtb extlinux/extlinux.conf > SHA256SUMS)
 if test -n "${SUDO_UID:-}"; then chown -R "$SUDO_UID:${SUDO_GID:-$SUDO_UID}" "$BOOT"; fi
 say "boot files: $BOOT (Image, dtb, extlinux/extlinux.conf)"

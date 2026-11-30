@@ -1,0 +1,17 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          nzeus-splash
+# Required-Start:    kmod
+# Required-Stop:
+# Default-Start:     S
+# Default-Stop:
+# Short-Description: NZEUS: start-up picture on the screen, kernel text off the screen
+### END INIT INFO
+# Runs right after kmod has loaded the screen driver (/etc/modules), so the
+# picture appears as early as Linux can show it. See /usr/local/sbin/nzeus-splash.
+case "$1" in
+    start) /usr/local/sbin/nzeus-splash ;;
+    stop|restart|force-reload|status) ;;
+    *) echo "Usage: $0 start" >&2; exit 3 ;;
+esac
+exit 0

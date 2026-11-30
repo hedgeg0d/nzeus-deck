@@ -37,6 +37,16 @@ K_UP, K_DOWN, K_LEFT, K_RIGHT = 103, 108, 105, 106
 K_A, K_B, K_X, K_Y = 29, 56, 57, 42                 # Left Ctrl, Left Alt, Space, Left Shift
 K_L1, K_R1, K_L2, K_R2 = 15, 14, 104, 109           # Tab, Backspace, Page Up, Page Down
 K_SELECT, K_START = 1, 28                            # Esc, Enter
+# consoles whose buttons are GAMEPAD buttons (mainline gpio-keys, e.g. the RK3326
+# R36S-V12): their BTN_* codes are turned into the keyboard codes above first
+GAMEPAD = {
+    544: K_UP, 545: K_DOWN, 546: K_LEFT, 547: K_RIGHT,   # BTN_DPAD_UP/DOWN/LEFT/RIGHT
+    305: K_A, 304: K_B, 307: K_X, 308: K_Y,              # BTN_EAST (A), SOUTH (B), NORTH (X), WEST (Y)
+    310: K_L1, 311: K_R1, 312: K_L2, 313: K_R2,          # BTN_TL, TR, TL2, TR2
+    314: K_SELECT, 315: K_START,                         # BTN_SELECT, BTN_START
+}
+CONSOLE_CONF = os.environ.get('NZ_CONSOLE_CONF', '/etc/nzeus/console.conf')
+HICHIP_BUTTONS = 'r36s-keys, serializer-keys'
 # keys typed into NetSurf
 OUT_UP, OUT_DOWN, OUT_PGUP, OUT_PGDN = 103, 108, 104, 109
 OUT_CTRL, OUT_EQUAL, OUT_0 = 29, 13, 11              # NetSurf zooms with Ctrl + '=' / Ctrl + '0'
@@ -63,8 +73,28 @@ def ioctl_int(fd, request, value):
     fcntl.ioctl(fd, request, value)
 
 
+def conf_get(key, fallback):
+    """a "key = value" from console.conf (the last one wins), else fallback"""
+    value = fallback
+    try:
+        with open(CONSOLE_CONF) as f:
+            for line in f:
+                name, sep, rest = line.split('#', 1)[0].partition('=')
+                if sep and name.strip() == key and rest.strip():
+                    value = rest.strip()
+    except OSError:
+        pass
+    return value
+
+
+def button_names():
+    """the input device names to grab: console.conf browser_button_devices, else the HiChip's"""
+    return [n.strip() for n in conf_get('browser_button_devices', HICHIP_BUTTONS).split(',') if n.strip()]
+
+
 def button_devices():
     """the console's own button devices, grabbed (nothing else gets their keys now)"""
+    names = button_names()
     found = []
     for name in sorted(os.listdir('/dev/input')):
         if not name.startswith('event'):
@@ -74,7 +104,7 @@ def button_devices():
                 dev = f.read().strip()
         except OSError:
             continue
-        if dev in ('r36s-keys', 'serializer-keys'):
+        if dev in names:
             fd = os.open('/dev/input/' + name, os.O_RDONLY | os.O_NONBLOCK)
             try:
                 ioctl_int(fd, EVIOCGRAB, 1)
@@ -176,6 +206,7 @@ def main():
                     _, _, kind, code, value = EVENT.unpack_from(data, i)
                     if kind != EV_KEY or value == 2:
                         continue
+                    code = GAMEPAD.get(code, code)       # gamepad buttons -> the keys above
                     if value:
                         held.add(code)
                     else:
