@@ -217,6 +217,8 @@ static int job_running(void)
     return bgjob_poll(&job) || lock_alive();
 }
 
+int app_appstore_busy(void) { return bgjob_active(&job) || lock_alive(); }
+
 /* job.txt -> S.kind and S.name (JOB_NONE: no job.txt, not a job of the store's) */
 static void read_job_info(void)
 {

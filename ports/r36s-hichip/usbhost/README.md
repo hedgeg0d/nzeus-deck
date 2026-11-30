@@ -375,6 +375,25 @@ copies of the existing builds. The kernel was NOT rebuilt after the rebase
 
 ## Not known yet (needs the console) - guesses are marked
 
+### Suspend-to-idle and USB host recovery
+
+On BLACK / HiChip V2.7, the host's devices disappeared after waking with
+Power. Switching from Devices to PC and back restored the Wi-Fi dongle.
+
+The HiChip glue sets `MUSB_PRESERVE_SESSION` to keep the host connection
+across system sleep. Otherwise the pinned MUSB core clears `DEVCTL` before
+saving its context and starts a new session on resume. Preserving SESSION
+lets the USB core resume the existing root hub and its children.
+
+Tested on an HC16xx R36S clone with a high-speed Kingston DataTraveler 3.0
+(`0951:1666`): two sleep/wake cycles, no USB reset or re-enumeration,
+SESSION and host mode retained, and the owner reports the drive remained
+usable. Returning to PC mode and USB networking also worked. Wi-Fi on
+BLACK and an old/new kernel comparison remain untested. Sleep is offered
+when the power driver, its wake IRQ and s2idle are available; use
+`power_sleep=off` in Deck's `settings.ini` to hide it on a board that still
+has resume problems. Short-press sleep remains a separate kernel setting.
+
 - **VBUS:** does the console power the port in host mode by itself (charger/boost
   chip, no GPIO found)? Stock powers the dongle, so the hardware can. Whether it
   depends on anything software does: unknown. What happens with a PC attached

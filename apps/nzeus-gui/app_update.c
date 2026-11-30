@@ -37,6 +37,8 @@ enum { ST_IDLE, ST_CHECKING, ST_READY, ST_NOTHING, ST_INSTALLING, ST_DONE, ST_ER
  * would leave a half-installed update), so its job lives outside the app */
 static BgJob install_job;
 
+int app_update_busy(void) { return bgjob_active(&install_job); }
+
 static struct {
     int state;
     char version[48], notes[200], error[200], progress[160];

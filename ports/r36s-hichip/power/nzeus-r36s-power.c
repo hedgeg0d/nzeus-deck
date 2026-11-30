@@ -254,7 +254,16 @@ static void r36s_button_poll(struct work_struct *work)
 		input_sync(input);
 		return;
 	}
-	input_report_key(input, KEY_POWER, pressed);
+	/* Wake is not the first half of a new double press. Hide the wake
+	 * press from userspace just as we exclude it from short-press sleep.
+	 * Keep held_ms below so holding Power still switches the console off.
+	 */
+	if (pressed && (atomic_read(&p->sleep_in_progress) ||
+			pm_suspend_target_state == PM_SUSPEND_TO_IDLE)) {
+		WRITE_ONCE(p->wake_press, true);
+		pm_system_wakeup();
+	}
+	input_report_key(input, KEY_POWER, pressed && !READ_ONCE(p->wake_press));
 	input_sync(input);
 	if (!pressed) {
 		if (p->held_ms && !p->off_requested && !READ_ONCE(p->wake_press) &&
@@ -272,13 +281,6 @@ static void r36s_button_poll(struct work_struct *work)
 		p->suppress_short = true;
 	}
 
-	/* Suppress another suspend when the wake press is released. */
-	if (atomic_read(&p->sleep_in_progress))
-		WRITE_ONCE(p->wake_press, true);
-	if (pm_suspend_target_state == PM_SUSPEND_TO_IDLE) {
-		WRITE_ONCE(p->wake_press, true);
-		pm_system_wakeup();
-	}
 	p->held_ms += BUTTON_POLL_MS;
 	if (p->held_ms >= HOLD_TO_OFF_MS && !p->off_requested) {
 		p->off_requested = true;

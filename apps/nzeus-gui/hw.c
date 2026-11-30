@@ -32,6 +32,27 @@ int hw_battery_from_adc(int b)
     return (b - HW_BATT_EMPTY) * 100 / (HW_BATT_FULL - HW_BATT_EMPTY);
 }
 
+const char *hw_sleep_state_file = "/sys/power/state";
+const char *hw_wake_irqs_file = "/proc/interrupts";
+
+/* Only offer sleep when the console can enter s2idle and wake with Power. */
+int hw_can_sleep(void)
+{
+    char line[256], state[32];
+    int wake = 0, freeze = 0;
+    if (access(hw_power_driver, F_OK) != 0 || access(hw_sleep_state_file, W_OK) != 0) return 0;
+    FILE *f = fopen(hw_wake_irqs_file, "r");
+    if (!f) return 0;
+    while (!wake && fgets(line, sizeof line, f)) wake = strstr(line, "r36s-power-wake") != NULL;
+    fclose(f);
+    if (!wake) return 0;
+    f = fopen(hw_sleep_state_file, "r");
+    if (!f) return 0;
+    while (!freeze && fscanf(f, "%31s", state) == 1) freeze = !strcmp(state, "freeze");
+    fclose(f);
+    return freeze;
+}
+
 #ifdef NZ_TESTING                   /* PC tests: never touch the PC's own power or clock */
 void hw_sync(void) {}
 int hw_reboot(void) { return -1; }
@@ -46,20 +67,10 @@ time_t hw_now(void) { return fake_base ? fake_base + (time(NULL) - fake_set_at) 
 static int set_system_time(time_t t) { hw_test_set_now(t); return 0; }   /* only the pretend clock moves */
 #else
 void hw_sync(void) { sync(); }
-/* Suspend-to-idle stops the timers, so only the power driver's wake IRQ can
- * wake the console: without it (an older driver, or the IRQ was refused) there
- * is no sleep. */
 int hw_sleep(void)
 {
-    char line[256];
-    int wake = 0;
-    if (access(hw_power_driver, F_OK) != 0) return -1;
-    FILE *f = fopen("/proc/interrupts", "r");
-    if (!f) return -1;
-    while (!wake && fgets(line, sizeof line, f)) wake = strstr(line, "r36s-power-wake") != NULL;
-    fclose(f);
-    if (!wake) return -1;
-    f = fopen("/sys/power/state", "w");
+    if (!hw_can_sleep()) return -1;
+    FILE *f = fopen(hw_sleep_state_file, "w");
     if (!f) return -1;
     int ok = fputs("freeze", f) >= 0 && fflush(f) == 0;
     if (fclose(f) != 0) ok = 0;

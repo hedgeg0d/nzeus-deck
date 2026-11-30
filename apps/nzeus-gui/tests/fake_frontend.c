@@ -65,6 +65,7 @@ int app_appstore_category(void);
 const char *app_editor_path(void);       /* app_editor.c: the file open in the Editor */
 #include "nzui.h"
 #include "appstore.h"
+#include "bgjob.h"
 #include "iconpack.h"
 #include "icons.h"
 #include "settings.h"
@@ -1992,6 +1993,8 @@ int main(int argc, char **argv)
     hw_charger_file = "/tmp/fake_power/online";
     hw_levels_file = FAKE_LEVELS;
     hw_power_driver = "/tmp/fake_power/driver";
+    hw_sleep_state_file = "/tmp/fake_power/state";
+    hw_wake_irqs_file = "/tmp/fake_power/interrupts";
     hw_backlight_file = "/tmp/fake_backlight/r36s-avp/brightness";
     hw_backlight_glob = "/tmp/fake_backlight/*";
     hw_avp_check_glob = "/tmp/no_such_avp_check";   /* (no AVP check: the brightness is set at once) */
@@ -2013,10 +2016,35 @@ int main(int argc, char **argv)
     frames(5);
     {
         nz_power_menu(); frames(2);
-        check(nzui_active() && nzui_selected() == 1, "Power: Sleep is hidden by default (Shutdown, Reboot; Reboot selected)");
+        check(nzui_active() && nzui_selected() == 1, "Power: Sleep is hidden without kernel wake support");
         tap(5); check(nzui_selected() == 1, "Power: RIGHT stays on Reboot (no Sleep tile)");
         tap(14); frames(2);
-        settings_set("power_sleep", "on");                /* (the checks below: with Sleep offered) */
+        file_put(hw_sleep_state_file, "freeze mem\n");
+        file_put(hw_wake_irqs_file, "14: 0 hc16xx-gpio 14 r36s-power-wake\n");
+        check(!hw_can_sleep(), "Power: wake support also requires the power driver");
+        file_put(hw_power_driver, "");
+        nz_power_menu(); frames(2);
+        check(hw_can_sleep() && nzui_selected() == 2,
+              "Power: Sleep is offered by default with a driver, wake IRQ and s2idle");
+        tap(14);
+        settings_set("power_sleep", "off");
+        nz_power_menu(); frames(2);
+        check(nzui_selected() == 1, "Power: power_sleep=off hides Sleep on a supported console");
+        tap(14);
+        settings_set("power_sleep", "on");
+        file_put(hw_wake_irqs_file, "14: 0 hc16xx-gpio 14 other-irq\n");
+        nz_power_menu(); frames(2);
+        check(!hw_can_sleep() && nzui_selected() == 1,
+              "Power: power_sleep=on cannot offer Sleep without the wake IRQ");
+        tap(14);
+        file_put(hw_wake_irqs_file, "14: 0 hc16xx-gpio 14 r36s-power-wake\n");
+        file_put(hw_sleep_state_file, "mem\n");
+        nz_power_menu(); frames(2);
+        check(!hw_can_sleep() && nzui_selected() == 1, "Power: Sleep needs the freeze state, not just mem");
+        tap(14);
+        file_put(hw_sleep_state_file, "freezer mem\n");
+        check(!hw_can_sleep(), "Power: the s2idle state is a whole token");
+        file_put(hw_sleep_state_file, "freeze mem\n");
         fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
         check(!nzui_active(), "Power: a single press does not open the menu");
         fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
@@ -2036,6 +2064,7 @@ int main(int argc, char **argv)
         nz_power_menu(); tap(7); tap(7); tap(13);
         check(!nzui_active() && hw_test_power_offs == power_offs + 1,
               "Power: selecting Shutdown calls the hardware layer");
+        fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
         frames(40);
         fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
         check(!nzui_active(), "Power: presses outside the double-press window do not open the menu");
@@ -2045,11 +2074,61 @@ int main(int argc, char **argv)
         check(nzui_active(), "Power: cancel restores the previous dialog");
         tap(14);
         check(!nzui_active(), "Power: the restored dialog still accepts input");
+        frames(2);
+        unsigned layers = lv_obj_get_child_cnt(lv_layer_top());
+        for (int replacement = 0; replacement < 3; replacement++) {
+            accept_test_result = -99;
+            nz_confirm("Discard this dialog", accept_test_confirm, NULL);
+            nz_power_menu(); frames(2);
+            if (replacement == 0) {
+                static const char *const items[] = { "New item" };
+                nz_menu("New menu", items, 1, accept_test_menu, NULL);
+            } else if (replacement == 1)
+                nz_prompt("New prompt", "", accept_test_prompt, NULL);
+            else nz_confirm("New question", accept_test_confirm, NULL);
+            frames(2);
+            check(accept_test_result == -99, "Power: replacement does not call the saved dialog's callback");
+            tap(14); frames(2);
+            check(!nzui_active() && lv_obj_get_child_cnt(lv_layer_top()) == layers,
+                  "Power: replacing the covered dialog leaves no backdrop behind");
+        }
+        setenv("NZ_APPS_LOCK", "/tmp/fake_power/store-lock", 1);
+        mkdir("/tmp/fake_power/store-lock", 0755);
+        char owner[32]; snprintf(owner, sizeof owner, "%ld\n", (long)getpid());
+        file_put("/tmp/fake_power/store-lock/pid", owner);
+        nz_power_menu(); frames(2);
+        check(!nzui_active() && strstr(ui_toast_text(), "Please wait"),
+              "Power: a helper lock blocks the menu even when the store is closed");
+        unlink("/tmp/fake_power/store-lock/pid"); rmdir("/tmp/fake_power/store-lock");
+        nz_power_menu(); tap(7); tap(7);
+        mkdir("/tmp/fake_power/store-lock", 0755);
+        file_put("/tmp/fake_power/store-lock/pid", owner);
+        power_offs = hw_test_power_offs;
+        tap(13); frames(2);
+        check(!nzui_active() && hw_test_power_offs == power_offs && strstr(ui_toast_text(), "Please wait"),
+              "Power: a job starting after the menu opens blocks Shutdown too");
+        unlink("/tmp/fake_power/store-lock/pid"); rmdir("/tmp/fake_power/store-lock");
+        unsetenv("NZ_APPS_LOCK");
+        BgJob power_job = {0};
+        file_put("/tmp/fake_power/job-hold", "");
+        int started = bgjob_start(&power_job,
+            "while test -e /tmp/fake_power/job-hold; do sleep 0.01; done; exit 7",
+            "/tmp/fake_power/job.log") == 0;
+        check(started && bgjob_active(&power_job), "Power: an unpolled job blocks while its process is alive");
+        unlink("/tmp/fake_power/job-hold");
+        for (int tries = 0; tries < 100 && bgjob_active(&power_job); tries++) frames(1);
+        check(!bgjob_active(&power_job) && bgjob_running(&power_job) &&
+              !bgjob_poll(&power_job) && power_job.exit_code == 7,
+              "Power: a completed job unlocks power without losing its pending exit status");
+        bgjob_stop(&power_job);
         settings_set("accept_button", "b");
         nz_power_menu(); tap(13);
         check(!nzui_active(), "Power: A cancels when B is the accept button");
         settings_set("accept_button", "a");
         settings_set("power_sleep", "off");
+        unlink(hw_power_driver);
+        unlink(hw_sleep_state_file);
+        unlink(hw_wake_irqs_file);
         if (getenv("NZ_POWER_MENU_ONLY")) {
             void retro_deinit(void);
             retro_deinit();
@@ -3619,6 +3698,9 @@ int main(int argc, char **argv)
             check(nzui_active() && access("/tmp/fake_upd_did", F_OK) != 0, "Update: asks before installing (nothing done yet)");
             tap(13); frames(3);                               /* A: yes */
             check(app_update_state() == U_INSTALLING, "Update: installing");
+            nz_power_menu();
+            check(!nzui_active() && strstr(ui_toast_text(), "Please wait"),
+                  "Power: a Deck update install blocks the menu");
             tap(14); frames(2);                               /* B: not while installing */
             check(apps_focused() && apps_focused()->id == APP_UPDATE, "Update: B can't leave half-way through an install");
             WAIT_FOR(app_update_state() != U_INSTALLING);
@@ -3904,10 +3986,12 @@ int main(int argc, char **argv)
                       "  if [ -f $D/lost ]; then grep -vx \"$2\" $D/lost > $D/lost.new; mv $D/lost.new $D/lost; fi\n"
                       "  echo DONE ;;\n"
                       "remove) grep -qx \"$2\" $I || { echo 'error That program was not installed from the App Store.'; exit 1; }\n"
+                      "  k=0; while [ -e $D/hold_remove ] && [ $k -lt 300 ]; do sleep 0.1; k=$((k+1)); done\n"
                       "  sleep 0.2; grep -vx \"$2\" $I > $I.new; mv $I.new $I; echo DONE ;;\n"
                       "plan-remove) sleep 0.2; if [ -e $D/remove_also ]; then echo 'EXTRA 1'; echo 'ALSO python3-scipy'\n"
                       "  else echo 'EXTRA 0'; fi ;;\n"
-                      "repair) sleep 0.2; rm -f $D/broken; echo DONE ;;\n"
+                      "repair) k=0; while [ -e $D/hold_repair ] && [ $k -lt 300 ]; do sleep 0.1; k=$((k+1)); done\n"
+                      "  sleep 0.2; rm -f $D/broken; echo DONE ;;\n"
                       "forget-lost) rm -f $D/lost; echo DONE ;;\n"
                       "esac\n", hf);
                 fclose(hf);
@@ -4028,11 +4112,16 @@ int main(int argc, char **argv)
                   file_contains(NZ_DIR "/appstore/job.log", "PROGRESS 50"),
                   "App Store: installing shows the step and its percent (its output in nzeus/appstore/job.log)");
             save("core_appstore_3_installing");
+            nz_power_menu();
+            check(!nzui_active() && strstr(ui_toast_text(), "Please wait"),
+                  "Power: an App Store install blocks the menu");
             tap(14); frames(2);                               /* B: not now */
             check(apps_focused() && apps_focused()->id == APP_APPSTORE &&
                   !strcmp(ui_toast_text(), "Installing - please wait until it is done"),
                   "App Store: B can't leave half-way through an install (the same message as Update)");
             apps_close(apps_get(APP_APPSTORE)); frames(3);    /* closed anyway (e.g. from the desktop) */
+            nz_power_menu();
+            check(!nzui_active(), "Power: closing the store does not unlock power actions during its job");
             ui_open_app(APP_APPSTORE); frames(5);
             check(app_appstore_state() == S_INSTALLING && strstr(app_appstore_text(), "50%"),
                   "App Store: closed and opened again during an install -> still installing, with its progress");
@@ -4095,7 +4184,12 @@ int main(int argc, char **argv)
             rq = popup_label(lv_layer_top(), "Remove ninvaders?", 8);
             check(nzui_active() && rq && strstr(ltext(rq), "Its Home screen tile goes too") && !strstr(ltext(rq), "other package"),
                   "App Store: Y on a store program asks before removing");
+            file_put("/tmp/fake_apps/hold_remove", "");
             tap(13); frames(2);
+            nz_power_menu();
+            check(app_appstore_state() == S_REMOVING && !nzui_active() && strstr(ui_toast_text(), "Please wait"),
+                  "Power: an App Store removal blocks the menu");
+            unlink("/tmp/fake_apps/hold_remove");
             WAIT_FOR(app_appstore_state() != S_REMOVING);
             check(app_appstore_state() == S_DONE && strstr(app_appstore_title(), "Removed") &&
                   file_contains("/tmp/fake_apps/calls", "remove ninvaders") && file_is(home, "") && file_is(inst, ""),
@@ -4729,7 +4823,12 @@ int main(int argc, char **argv)
             check(app_appstore_state() == S_BROKEN && strstr(app_appstore_title(), "interrupted"),
                   "App Store: an interrupted install -> the repair screen before anything else");
             save("core_appstore_5_repair");
+            file_put("/tmp/fake_apps/hold_repair", "");
             tap(13); frames(2);                               /* A: repair */
+            nz_power_menu();
+            check(app_appstore_state() == S_REPAIRING && !nzui_active() && strstr(ui_toast_text(), "Please wait"),
+                  "Power: an App Store repair blocks the menu");
+            unlink("/tmp/fake_apps/hold_repair");
             WAIT_FOR(app_appstore_state() == S_LIST);
             check(app_appstore_state() == S_LIST && file_contains("/tmp/fake_apps/calls", "repair"),
                   "App Store: A runs nzeus-apps.sh repair, then the list");

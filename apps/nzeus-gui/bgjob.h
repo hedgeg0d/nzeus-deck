@@ -12,6 +12,7 @@ typedef struct {
 int  bgjob_start(BgJob *j, const char *command, const char *out_path);   /* 0 = started */
 int  bgjob_poll(BgJob *j);         /* 1 = still running, 0 = finished (or idle) */
 int  bgjob_running(const BgJob *j);
+int  bgjob_active(const BgJob *j); /* alive now, without collecting a finished job's exit status */
 void bgjob_read(const BgJob *j, char *buf, int size);   /* its output so far (the last part if long) */
 void bgjob_stop(BgJob *j);
 
