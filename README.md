@@ -61,10 +61,10 @@ Mac and Linux steps, and what to do if the screen stays black:
 <p align="center"><b>Pick your look:</b> the Flat and Glossy icon packs (Settings > Appearance > Icons), with Retro Games on the first page<br><br></p>
 
 <p align="center">
-  <img src="docs/images/shot-appstore-list.png" width="380" hspace="8" alt="App Store: categories on the left and the Games list on the right">
-  <img src="docs/images/shot-appstore-install.png" width="380" hspace="8" alt="App Store asking: Install vim? It downloads 8.4 MB and uses 40 MB of the card">
+  <img src="docs/images/shot-appstore-games.png" width="380" hspace="8" alt="App Store, Games: 138 programs, each with its own icon, Retro Games first, then 2048, bastet, greed, moon-buggy, ninvaders and nsnake">
+  <img src="docs/images/shot-appstore-nzeus-apps.png" width="380" hspace="8" alt="App Store, NZEUS apps: Retro Games and its emulators for PlayStation, Game Boy, NES, SNES and Mega Drive">
 </p>
-<p align="center"><b>Add programs with the buttons:</b> the App Store (9,900+ free programs) and one-button install<br><br></p>
+<p align="center"><b>Add programs with the buttons:</b> the App Store (9,900+ free programs, one-button install), with Retro Games and its emulators on the NZEUS apps shelf<br><br></p>
 
 <p align="center">
   <img src="docs/images/shot-car.png" width="380" hspace="8" alt="Car app: live gauges for engine speed, road speed, coolant temperature and engine load from an OBD-II adapter">

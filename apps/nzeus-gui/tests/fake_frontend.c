@@ -1585,6 +1585,38 @@ static int settings_rows_fit(char *bad, size_t n)
     return 1;
 }
 
+/* The README's App Store pictures, made from the REAL lists instead of the tests'
+ * small one: NZ_README_CATALOG = core/deck-modern/appstore/catalog.tsv,
+ * NZ_README_NZAPPS = core/deck-modern/appstore/nzeus-apps.tsv. Without them
+ * (every normal run) this does nothing. Saves readme_appstore_games (the Games
+ * shelf) and readme_appstore_nzeus (the NZEUS apps shelf), then closes the store. */
+static void readme_shots(void)
+{
+    const char *cat = getenv("NZ_README_CATALOG"), *nz = getenv("NZ_README_NZAPPS");
+    if (!cat || !*cat || !nz || !*nz) return;
+    char old_cat[600], old_nz[600];
+    snprintf(old_cat, sizeof old_cat, "%s", getenv("NZ_APPSTORE_CATALOG") ? getenv("NZ_APPSTORE_CATALOG") : "");
+    snprintf(old_nz, sizeof old_nz, "%s", getenv("NZ_APPSTORE_NZAPPS") ? getenv("NZ_APPSTORE_NZAPPS") : "");
+    setenv("NZ_APPSTORE_CATALOG", cat, 1);
+    setenv("NZ_APPSTORE_NZAPPS", nz, 1);
+    ui_open_app(APP_APPSTORE); frames(10);
+    for (int i = 0; i < 12 && app_appstore_category() != AS_CAT_GAMES; i++) {
+        tap(app_appstore_category() < AS_CAT_GAMES ? 3 : 2); frames(1);      /* DOWN / UP to Games */
+    }
+    frames(125);                                                           /* (let any message fade) */
+    printf("INFO  README: App Store Games shelf, %d programs\n", app_appstore_rows());
+    save("readme_appstore_games");
+    for (int i = 0; i < 12 && app_appstore_category() != AS_CAT_NZEUS; i++) { tap(2); frames(1); }   /* UP */
+    frames(5);
+    printf("INFO  README: App Store NZEUS apps shelf, %d apps\n", app_appstore_rows());
+    save("readme_appstore_nzeus");
+    NzApp *a = apps_get(APP_APPSTORE);
+    if (a && a->root) apps_close(a);
+    frames(5);
+    if (old_cat[0]) setenv("NZ_APPSTORE_CATALOG", old_cat, 1); else unsetenv("NZ_APPSTORE_CATALOG");
+    if (old_nz[0]) setenv("NZ_APPSTORE_NZAPPS", old_nz, 1); else unsetenv("NZ_APPSTORE_NZAPPS");
+}
+
 static void test_arabic(const char *pics)
 {
     char why[200];
@@ -8078,6 +8110,9 @@ int main(int argc, char **argv)
     if (system("echo 0x1002 > /tmp/fake_sys/sys/class/net/wlan0/flags") != 0) {}
     check(wifi_scan_start() == -1, "Wi-Fi: a scan is refused while wlan0 is switched off");
     if (system("echo 0x1003 > /tmp/fake_sys/sys/class/net/wlan0/flags") != 0) {}
+
+    /* the README's App Store pictures, from the REAL lists (only when asked for) */
+    readme_shots();
 
     /* the menus in Arabic (Settings > Appearance > Language), and back to English.
      * (Here, while the core still reads the buttons: the Restart NZEUS Deck test
