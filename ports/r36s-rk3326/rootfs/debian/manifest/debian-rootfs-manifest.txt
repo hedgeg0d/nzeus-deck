@@ -1,26 +1,26 @@
 NZEUS SD Linux root file system - Debian manifest (written by build-debian.sh)
-built_utc=2026-11-30T10:48:26Z
+built_utc=2026-11-30T16:59:03Z
 suite=bookworm arch=arm64 variant=minbase mirror=http://deb.debian.org/debian
 debian_release_Date: Sat, 11 Jul 2026 10:16:37 UTC
-repo_commit=ff9f3b23dafbe736adf1fc999f511b21622e34c1
+repo_commit=2d7e06adc06fc2548b43b663a132fb6ec4523233
 repo_tracked_changes=no
 repo_tracked_diff_sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 deck_helpers_manifest_sha256=e101ddfd004b1d4683e7abb32a0cb5a7f3835bb20fd27fcef9428b9f5eac531b
-tree_bytes=324232870
+tree_bytes=324298890
 tree_files=12378
 authorized_keys=no
-nzeus_modern_sha256=f6d3a38d5d4c71e23a5fd0b4fe1ce36ac3efb6f31542f53cf9f794dd53075e63
+nzeus_modern_sha256=d76c9483cc59a9f23d9dee12c3b10c2a0f7aded6ffa209927363511fedd42d37
 kernel_release=7.2.0-nzeus-rk3326-dirty
 kernel_image_sha256=857e8386ee93949b12b7c2e029c1f92b0b2a206fff417069f4a1e29ff47588d7
 dtb_sha256=9c5dcceb6bfbf35c2564cbcc2943ca459a0284767a73de828687e5c9da63d80d
 modules=1639
 image=rootfs.ext4
-sha256=284735a9c255cb7024c0e2acb4cd9f8bc6e82cad6baadd525ae229c10f7c5909
+sha256=2b42447bf367ca8fb9de343ea817e213ecffb0d04c2b91e1c550e16d89b69a4e
 bytes=4294967296
-allocated_bytes=454676480
-used_bytes=469487616
+allocated_bytes=454688768
+used_bytes=469499904
 label=nzroot
-uuid=6ed03b0c-c436-47f7-b808-5aeec889e888
+uuid=1e2a2340-3136-46f7-9b43-5493e9026daf
 features=has_journal ext_attr resize_inode dir_index filetype extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum
 inodes=262144 free_inodes=249758
 max_mount_count=-1 check_interval=0 (<none>)
