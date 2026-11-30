@@ -45,6 +45,8 @@ sudo -n env NZ_CONF="$T/conf" NZ_MOUNTS=/dev/null NZ_KMSG="$T/kmsg" NZ_MOUNT="$T
 blocks=$(sudo -n dumpe2fs -h "$P3" 2>/dev/null | awk -F: '/^Block count/ { gsub(/ /, "", $2); print $2 }')
 ok "first start: the data area grew to the whole partition ($((SIZE / 1048576)) MiB)" "test '$blocks' = $((SIZE / 4096))"
 ok "first start: now nzdata, clean, mounted at /data" "test \"\$(sudo -n e2label $P3)\" = nzdata && sudo -n e2fsck -fn $P3 && grep -q '$P3' '$T/mounted'"
-sudo -n losetup -d "$P3"; L=${L/ $P3/}; rm -rf "$T"
+sudo -n losetup -d "$P3"; L=${L/ $P3/}
+# (the simulated start made /data/nzeus in it as root; only ever a mktemp folder in /tmp)
+case "$T" in /tmp/nc-p3.?*) sudo -n rm -rf --one-file-system -- "$T" ;; esac
 echo "newcard linux check: $pass passed, $fail failed"
 test "$fail" = 0

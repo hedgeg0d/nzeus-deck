@@ -264,7 +264,7 @@ function Write-ImageChecked($fs, [long]$sector, [string]$File, [string]$Sha, [lo
     $fs.Position = $sector * 512
     [long]$left = $total
     while ($left -gt 0) {
-        $want = [int][math]::Min($buf.Length, $left)
+        $want = [int][math]::Min([long]$buf.Length, $left)
         $got = 0
         while ($got -lt $want) { $n = $fs.Read($buf, $got, $want - $got); if ($n -le 0) { throw "the card ended early." }; $got += $n }
         [void]$hasher.TransformBlock($buf, 0, $want, $null, 0)
