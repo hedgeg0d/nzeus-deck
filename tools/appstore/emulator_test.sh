@@ -5,6 +5,8 @@
 #   CATALOG   catalog.tsv from build_catalog.py (candidates, before results)
 #   ROOTFS    the kept NZEUS Debian build folder made by build-debian.sh
 #             (default place: ~/nzeus-rootfs-debian/rootfs). Never changed.
+#             Its processor type picks the emulator: mipsel (the HiChip port,
+#             qemu-mipsel) or arm64 (the RK3326 port, qemu-aarch64).
 #   RESULTS   emulator-results.json. Packages that already have a result for the
 #             same version are skipped, so you can stop the script and start it
 #             again later and it continues where it stopped.
@@ -14,7 +16,7 @@
 #   1. a throw-away copy of ROOTFS: an overlay mount whose writable layer is a 3 GB
 #      memory disk (the real folder is only READ)
 #   2. the download (image's own apt, PC network, no package code yet), then the
-#      install under qemu-mipsel with the image's own apt settings and pins, offline
+#      install under qemu (mipsel or aarch64) with the image's own apt settings and pins, offline
 #   3. the start check. Programs: --version, then --help, then -h, 10 seconds each
 #      (a program that runs and exits, with any exit code, passes). Python
 #      libraries: python3 -c "import MODULE".
@@ -39,7 +41,6 @@
 # Everything it mounts it unmounts again (also when stopped with Ctrl-C).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
-QEMU=/usr/bin/qemu-mipsel-static
 TAB=$(printf '\t')
 
 # Limits (see the report for why these numbers):
@@ -61,6 +62,16 @@ JOBS=${4:-$(( $(nproc) / 2 ))}
 test "$JOBS" -ge 1 2>/dev/null || JOBS=1
 test -f "$CATALOG" || die "no catalog $CATALOG"
 test -x "$ROOTFS/usr/bin/apt-get" || die "$ROOTFS is not a Debian root folder"
+# The root folder's processor type, from its apt-get program's ELF header (bytes 5, 6
+# and 19-20: 32/64 bit, little-endian, the processor), picks the emulator
+case "$(od -An -tx1 -N20 "$ROOTFS/usr/bin/apt-get" | tr -d ' 
+')" in
+    7f454c460101*0800) QEMU_NAME=qemu-mipsel ;;      # MIPS, 32-bit little-endian (mipsel)
+    7f454c460201*b700) QEMU_NAME=qemu-aarch64 ;;     # AArch64 (arm64)
+    *) die "$ROOTFS is neither a mipsel nor an arm64 root folder" ;;
+esac
+QEMU=/usr/bin/$QEMU_NAME-static
+BINFMT=/proc/sys/fs/binfmt_misc/$QEMU_NAME
 case "$ROOTFS" in /mnt/*) die "ROOTFS must be on the Linux disk, not $ROOTFS" ;; esac
 
 # ------------------------------------------------------------ become root
@@ -86,7 +97,7 @@ for t in mount umount flock timeout python3 awk head tac; do
 done
 test -f "$HERE/emulator_enter.py" || die "missing emulator_enter.py"
 test -x "$QEMU" || die "missing $QEMU (sudo apt install qemu-user-static binfmt-support)"
-test -e /proc/sys/fs/binfmt_misc/qemu-mipsel || die "binfmt for qemu-mipsel is not registered"
+test -e "$BINFMT" || die "binfmt for $QEMU_NAME is not registered"
 grep -q overlay /proc/filesystems || die "this kernel has no overlay file system"
 test "$(uname -m)" = x86_64 || die "the sandbox is written for x86-64 Linux only"
 
@@ -108,6 +119,11 @@ LISTS=$CACHE/lists-master   # the package lists: written only by "apt-get update
 # Only one run at a time (two runs would fight over the cache and the results).
 exec 9> "$CACHE/run.lock"
 flock -n 9 || die "another emulator_test.sh is already running"
+# ... and only one on this PC at all, also with another cache (each processor type
+# has its own): a run cleans up the work folders a killed run left behind, which
+# would be the other run's live ones. (This name is not one of /var/tmp/nzeus-apptest-*.)
+exec 8> /var/tmp/nzeus-apptest.lock
+flock -n 8 || die "another emulator_test.sh is already running (another cache)"
 
 # ------------------------------------------------------------ cgroups (limits)
 # The scope's cgroup gets two parts: "main" (this script and its helpers) and
@@ -134,9 +150,12 @@ make_cgroup() {
 
 # ------------------------------------------------------------ safe removal
 # Work folders are only ever made by mktemp -d under /var/tmp/nzeus-apptest-*.
+# A download cache has the same kind of name (NZ_APPTEST_CACHE, e.g. one per
+# processor type) and a run.lock inside: never a work folder, never deleted here.
 is_work_dir() {
     case "$1" in
-        /var/tmp/nzeus-apptest-?*) test "$(readlink -f "$1")" != "$CACHE" && test -d "$1" && test "$(dirname "$1")" = /var/tmp ;;
+        /var/tmp/nzeus-apptest-?*) test "$(readlink -f "$1")" != "$CACHE" && test -d "$1" &&
+                                   test "$(dirname "$1")" = /var/tmp && ! test -e "$1/run.lock" ;;
         *) return 1 ;;
     esac
 }
@@ -226,10 +245,10 @@ new_copy() {
     ln -s pts/ptmx "$M/dev/ptmx"
     ln -s /proc/self/fd "$M/dev/fd"
     # qemu: only needed inside when the binfmt entry has no F (fixed) flag
-    if ! grep -q '^flags:.*F' /proc/sys/fs/binfmt_misc/qemu-mipsel; then
+    if ! grep -q '^flags:.*F' "$BINFMT"; then
         install -D -m 755 "$QEMU" "$M$QEMU"
         local interp
-        interp=$(sed -n 's/^interpreter //p' /proc/sys/fs/binfmt_misc/qemu-mipsel)
+        interp=$(sed -n 's/^interpreter //p' "$BINFMT")
         if test -n "$interp" && test "$interp" != "$QEMU"; then install -D -m 755 "$interp" "$M$interp"; fi
     fi
     rm -f "$M/etc/resolv.conf"; cp /etc/resolv.conf "$M/etc/resolv.conf"
