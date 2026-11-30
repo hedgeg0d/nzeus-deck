@@ -347,11 +347,20 @@ function Get-RkCardDisks {
 }
 
 # Where Windows mounted partition 1 of disk $Number (a "\\?\Volume{...}\" path), or "".
+# Where Windows mounted partition 1 of disk $Number, as a drive ("E:\"), or "".
+# (A drive letter is given if Windows didn't: PowerShell 5.1 handles "\\?\Volume" paths badly.)
 function Get-RkBootRoot([int]$Number) {
-    for ($i = 0; $i -lt 20; $i++) {
+    for ($i = 0; $i -lt 30; $i++) {
         Update-Disk -Number $Number -ErrorAction SilentlyContinue
-        $v = Get-Partition -DiskNumber $Number -PartitionNumber 1 -ErrorAction SilentlyContinue | Get-Volume -ErrorAction SilentlyContinue
-        if ($v -and $v.FileSystem -like "FAT*") { return $v.Path }
+        $part = Get-Partition -DiskNumber $Number -PartitionNumber 1 -ErrorAction SilentlyContinue
+        if ($part) {
+            if (-not $part.DriveLetter -or $part.DriveLetter -eq [char]0) {
+                $part | Add-PartitionAccessPath -AssignDriveLetter -ErrorAction SilentlyContinue
+                $part = Get-Partition -DiskNumber $Number -PartitionNumber 1 -ErrorAction SilentlyContinue
+            }
+            $v = $part | Get-Volume -ErrorAction SilentlyContinue
+            if ($v -and $v.FileSystem -like "FAT*" -and $part.DriveLetter -and $part.DriveLetter -ne [char]0) { return "$($part.DriveLetter):\" }
+        }
         Start-Sleep -Milliseconds 500
     }
     return ""
