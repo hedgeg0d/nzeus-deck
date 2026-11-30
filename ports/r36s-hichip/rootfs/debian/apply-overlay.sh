@@ -138,6 +138,9 @@ test -f "$MTDIR/umtprd-mipsel" || die "missing $MTDIR/umtprd-mipsel (make it wit
 got=$(sha256sum "$MTDIR/umtprd-mipsel" | cut -d' ' -f1)
 test -n "$want" && test "$want" = "$got" || die "umtprd-mipsel does not match ports/r36s-hichip/usbmtp/SHA256SUMS"
 put "$MTDIR/umtprd-mipsel" "$ROOT/usr/local/sbin/umtprd" 755
+# beta 5: the file transfer is OFF at power-on (not reliable on a real console yet,
+# INSTALL.md). Reused build roots still have the old on-switch: remove that exact file.
+rm -f "$ROOT/etc/nzeus/mtp-at-boot"
 
 # NZEUS Deck's helper programs for the SD Debian (core/deck-modern/README.md):
 # the Deck runs NZ_DIR/bin/<helper>; nzeus-deck links that folder to here.

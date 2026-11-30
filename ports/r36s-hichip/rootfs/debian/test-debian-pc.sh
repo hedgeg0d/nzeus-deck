@@ -329,6 +329,8 @@ printf '2764\n1f600\n' > "$EMO/index.txt"; echo 'Twemoji CC-BY 4.0 (test)' > "$E
 CATF=$REPO/apps/nzeus-gui/tests/appstore_catalog.tsv
 mkdir -p "$R/var/lib/dpkg"
 printf 'Package: bash\nStatus: install ok installed\nVersion: 5.2\n\nPackage: nano\nStatus: deinstall ok config-files\n\nPackage: libc6\nStatus: hold ok installed\n\nPackage: python3\nStatus: install ok installed\n' > "$R/var/lib/dpkg/status"
+# a reused build root from beta 4 still has the file transfer's on-switch (beta 5 turns it off)
+mkdir -p "$R/etc/nzeus" && echo "# old on-switch" > "$R/etc/nzeus/mtp-at-boot"
 # (the small list has 3 Tested programs: a release needs 10, so first refused,
 # then built as a test image with NZ_APPSTORE_UNTESTED=1)
 out=$(NZ_AUTHORIZED_KEYS=$T/test.pub NZ_EMOJI_DIR=$EMO NZ_CATALOG=$CATF sh "$HERE/apply-overlay.sh" "$R" debian 2>&1); rc=$?
@@ -376,7 +378,7 @@ for f in etc/inittab etc/fstab etc/init.d/nzeus-rootfs usr/local/sbin/nzeus-root
 done
 # beta 5: the file transfer is in the image but OFF (on BLACK about 1 in 30 commands from
 # the PC is taken by the USB controller and never answered; see INSTALL.md)
-ok "usbmtp: switched off at power-on (no /etc/nzeus/mtp-at-boot)" "! test -e '$R/etc/nzeus/mtp-at-boot'"
+ok "usbmtp: switched off at power-on (no /etc/nzeus/mtp-at-boot, even in a reused build root)" "! test -e '$R/etc/nzeus/mtp-at-boot'"
 ok "modes: init.d + sbin 755, fstab 644, root 700, .ssh 700, authorized_keys 600" \
     "test \$(stat -c %a '$R/etc/init.d/nzeus-rootfs') = 755 && test \$(stat -c %a '$R/usr/local/sbin/nzeus-clock') = 755 && test \$(stat -c %a '$R/etc/fstab') = 644 && test \$(stat -c %a '$R/root') = 700 && test \$(stat -c %a '$R/root/.ssh') = 700 && test \$(stat -c %a '$R/root/.ssh/authorized_keys') = 600"
 ok "usbnet scripts are unchanged copies" "cmp -s '$REPO/ports/r36s-hichip/usbnet/usbnet-up.sh' '$R/usr/local/lib/nzeus/usbnet/usbnet-up.sh'"
