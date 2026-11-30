@@ -8,7 +8,7 @@
 #   1. PC mode: MTP goes into the plugged-in network gadget (RNDIS stays first,
 #      the serial port steps aside); off puts the serial port back exactly
 #   2. NCM gadget: the same with its own order
-#   3. the config: exactly the two storages (Games rw, SD card ro), nothing else
+#   3. the config: exactly three storages (Games rw, Videos rw, SD card ro), nothing else
 #   4. refusals: no network gadget, umtprd that does not start, a USB port that
 #      refuses: always back exactly as before
 #   5. host mode: off on an UNPLUGGED gadget (what usb-host-trial.sh does)
@@ -170,12 +170,13 @@ for K in $SHELLS; do
 
     # ---- 3. the config
     cf=$F/umtprd-seen.conf
-    ok "config: exactly two storages" "test \$(grep -c '^storage' '$cf') = 2 && test \$(grep -v '^#' '$cf' | grep -c -i 'storage') = 2"
+    ok "config: exactly three storages" "test \$(grep -c '^storage' '$cf') = 3 && test \$(grep -v '^#' '$cf' | grep -c -i 'storage') = 3"
+    ok "config: Videos = SD/nzeus/videos read-write (Media > Videos plays them)" "grep -qx 'storage \"$F/sdcard/nzeus/videos\" \"Videos\" \"rw\"' '$cf' && test -d '$F/sdcard/nzeus/videos'"
     ok "config: Games = SD/nzeus/games read-write" "grep -qx 'storage \"$F/sdcard/nzeus/games\" \"Games\" \"rw\"' '$cf'"
     ok "config: SD card = the whole card READ-ONLY (it holds the running system)" "grep -qx 'storage \"$F/sdcard\" \"SD card\" \"ro\"' '$cf'"
     ok "config: device name NZEUS Deck, FunctionFS paths, waits for the PC" "grep -qx 'product \"NZEUS Deck\"' '$cf' && grep -qx 'usb_functionfs_mode 0x1' '$cf' && grep -qx 'usb_dev_path \"$F/ffs/ep0\"' '$cf' && grep -qx 'wait 1' '$cf'"
     out=$(env -i PATH=/usr/bin:/bin NZ_USBMTP_STATE="$F/state" $SHELL_CMD "$MTP" config)
-    ok "config on the console: /sdcard/nzeus/games (rw) and /sdcard (ro), /dev/ffs-mtp" "echo '$out' | grep -qx 'storage \"/sdcard/nzeus/games\" \"Games\" \"rw\"' && echo '$out' | grep -qx 'storage \"/sdcard\" \"SD card\" \"ro\"' && test \$(echo '$out' | grep -c '^storage') = 2 && echo '$out' | grep -qx 'usb_dev_path \"/dev/ffs-mtp/ep0\"'"
+    ok "config on the console: /sdcard/nzeus/games + /sdcard/nzeus/videos (rw) and /sdcard (ro), /dev/ffs-mtp" "echo '$out' | grep -qx 'storage \"/sdcard/nzeus/games\" \"Games\" \"rw\"' && echo '$out' | grep -qx 'storage \"/sdcard\" \"SD card\" \"ro\"' && echo '$out' | grep -qx 'storage \"/sdcard/nzeus/videos\" \"Videos\" \"rw\"' && test \$(echo '$out' | grep -c '^storage') = 3 && echo '$out' | grep -qx 'usb_dev_path \"/dev/ffs-mtp/ep0\"'"
 
     # ---- 4. refusals
     new_console rndis 0

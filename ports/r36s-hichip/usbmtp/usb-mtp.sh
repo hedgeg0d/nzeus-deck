@@ -3,8 +3,9 @@
 #
 # In plain words: with the console plugged into a PC (PC connection mode),
 # Windows shows a portable device "NZEUS Deck" (like a phone or camera) in
-# This PC, with two drives:
+# This PC, with three drives:
 #   Games    = /sdcard/nzeus/games  (roms/<system>, bios) - read-write
+#   Videos   = /sdcard/nzeus/videos (Media > Videos)      - read-write
 #   SD card  = /sdcard              (the whole card)       - READ-ONLY: the card
 #              also holds the running system (nzeus/nzroot.img, nzdata.img),
 #              which must never be deleted or overwritten while it runs.
@@ -46,6 +47,7 @@ UMOUNT=${NZ_UMOUNT:-umount}
 KMSG=${NZ_KMSG:-/dev/kmsg}
 WAIT=${NZ_MTP_WAIT:-10}
 GAMES=$SD/nzeus/games
+VIDEOS=$SD/nzeus/videos       # Media > Videos plays what is copied here (apps/nzeus-gui/app_media.c)
 # the systems of Retro Games (installer/add-games.ps1, apps/nzeus-gui/nzapps.c)
 SYSTEMS="psx nes gb gbc snes megadrive mastersystem gamegear sg1000"
 
@@ -74,12 +76,13 @@ net_gadget() {
     done
     return 0
 }
-# the umtprd.conf: exactly two storages, nothing else is shared
+# the umtprd.conf: exactly three storages, nothing else is shared
 make_config() {
     cat <<EOF
 # umtprd.conf - written by usb-mtp.sh (NZEUS Deck) at every start. Do not edit.
-# Only these two folders are shared; "SD card" is read-only.
+# Only these three folders are shared; "SD card" is read-only.
 storage "$GAMES" "Games" "rw"
+storage "$VIDEOS" "Videos" "rw"
 storage "$SD" "SD card" "ro"
 manufacturer "NZEUS LAB"
 product "NZEUS Deck"
@@ -185,6 +188,7 @@ do_on() {
     # the folders the PC sees in "Games" (made only if missing)
     for d in $SYSTEMS; do mkdir -p "$GAMES/roms/$d" || { echo "ERROR: cannot make $GAMES/roms/$d"; return 1; }; done
     mkdir -p "$GAMES/bios"
+    mkdir -p "$VIDEOS" || { echo "ERROR: cannot make $VIDEOS"; return 1; }
     make_config > "$STATE/umtprd.conf" || { echo "ERROR: cannot write $STATE/umtprd.conf"; return 1; }
     # FunctionFS: the function first, then its file system, then umtprd writes
     # the MTP descriptors into ep0 (the kernel then makes ep1..ep3)
