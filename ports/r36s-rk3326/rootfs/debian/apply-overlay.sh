@@ -67,6 +67,9 @@ for f in $(cd "$OVL" && find . -type f | sed 's|^\./||' | sort); do
     put "$OVL/$f" "$ROOT/$f" "$mode"
     count=$((count + 1))
 done
+# The bring-up flags are off for release (card 15): a reused build root still
+# has them from earlier builds, and copying the overlay never deletes a file.
+rm -f "$ROOT/etc/nzeus/diag-at-boot" "$ROOT/etc/nzeus/testlog-at-boot" "$ROOT/etc/nzeus/offtest-at-boot"
 echo "apply-overlay: $count overlay files ($FLAVOUR)"
 
 # USB network helpers (configfs gadgets: they find this console's USB controller
