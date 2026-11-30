@@ -69,7 +69,7 @@ printf '#!/bin/sh\nexec %s %s "$@"\n' "$QEMU" "$DBM" > "$T/tools/dropbearmulti-m
 chmod 700 "$T/tools/dropbearmulti-modern"
 S=$T/dropbear-start.sh; cp "$HERE/dropbear-start.sh" "$S"
 con() {
-    env -i PATH="$T/bin" QEMU_UNAME=7.2.0-rc5-nzeus-gma-native-net+ NZ_TOOLS="$T/tools" \
+    env -i PATH="$T/bin" QEMU_UNAME=7.2.0-rc5-nzeus-public+ NZ_TOOLS="$T/tools" \
         NZ_USBNET_STATE="$T/state" NZ_SSH_HOME="$T/home" NZ_ETC="$T/etc" NZ_BIN="$T/fakebin" NZ_IP=fakeip \
         NZ_SSH_LISTEN=127.0.0.1:$P2 "$QEMU" "$BB" sh "$@" 2>&1
 }

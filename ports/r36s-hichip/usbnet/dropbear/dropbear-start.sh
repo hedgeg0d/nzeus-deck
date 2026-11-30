@@ -35,8 +35,8 @@ DB=$TOOLS/dropbearmulti-modern
 PID=$H/dropbear.pid
 
 case "$(uname -r)" in
-    *-nzeus-gma-native*) ;;
-    *) echo 'REFUSED: only for the NZEUS modern kernels (gma-native*).'; exit 1 ;;
+    *-nzeus-*) ;;     # any NZEUS kernel: the lab ones (gma-native*) and the release one (nzeus-public)
+    *) echo 'REFUSED: only for the NZEUS modern kernels.'; exit 1 ;;
 esac
 
 # running: true only if the pid file holds a real, live process number.

@@ -43,8 +43,8 @@ CONSOLE_ADDR=192.168.77.1/24
 PC_ADDR=192.168.77.2
 
 case "$(uname -r)" in
-    *-nzeus-gma-native*) ;;
-    *) echo 'REFUSED: usbnet is only for the NZEUS modern kernels (gma-native*).'; exit 1 ;;
+    *-nzeus-*) ;;     # any NZEUS kernel: the lab ones (gma-native*) and the release one (nzeus-public)
+    *) echo 'REFUSED: usbnet is only for the NZEUS modern kernels.'; exit 1 ;;
 esac
 
 # say: to the log/terminal AND to the kernel console (UART log + screen), so
