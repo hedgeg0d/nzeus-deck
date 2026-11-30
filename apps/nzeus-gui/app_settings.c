@@ -75,6 +75,8 @@ typedef struct {
 enum { PAGE_ROWS, PAGE_MINE, PAGE_FIND, PAGE_PAIR };
 static struct {
     lv_obj_t *left, *secs[SEC_COUNT], *panel, *rows[MAX_ROWS], *labels[MAX_ROWS], *vals[MAX_ROWS], *extra;
+    lv_obj_t *root;                               /* the app's container (its width: a window is narrower) */
+    int placed_w, placed_rtl;                     /* how the columns were placed last (place_columns) */
     const Row *row_defs;
     int row_count, sec, row, in_panel;
     lv_timer_t *timer;
@@ -1321,7 +1323,7 @@ static int bt_page_key(int k)
 
 /* ---------- the app ---------- */
 
-/* the sections on the left (Arabic: each reads from the right, its icon on the right) */
+/* the sections (Arabic: on the right, each reads from the right, its icon on the right) */
 static void build_sections(void)
 {
     int rtl = i18n_rtl();
@@ -1354,9 +1356,11 @@ static void build_sections(void)
 
 /* The language changed (or, in Arabic, the theme): every word again. A
  * Bluetooth page stays as it is (it is left with B, and then drawn anew). */
+static void place_columns(void);
 static void words_changed(void)
 {
     if (!S.panel) return;                             /* (Settings is not open) */
+    place_columns();                                  /* (Arabic: the sections move to the right) */
     build_sections();
     if (S.page == PAGE_ROWS) build_panel();
     show_selection();
@@ -1370,7 +1374,6 @@ static void create(NzApp *a, lv_obj_t *root)
 
     lv_obj_t *left = S.left = th_box(root, TS_PANEL);   /* the sections */
     lv_obj_set_style_radius(left, 0, 0);
-    lv_obj_set_style_border_side(left, LV_BORDER_SIDE_RIGHT, 0);
     lv_obj_set_style_shadow_width(left, 0, 0);
     lv_obj_set_size(left, 190, LV_PCT(100));
     lv_obj_set_flex_flow(left, LV_FLEX_FLOW_COLUMN);
@@ -1381,23 +1384,48 @@ static void create(NzApp *a, lv_obj_t *root)
 
     S.panel = th_box(root, -1);                       /* the rows of the chosen section */
     lv_obj_set_size(S.panel, 640 - 190, LV_PCT(100));
-    lv_obj_set_pos(S.panel, 190, 0);
     lv_obj_set_style_pad_all(S.panel, 14, 0);
     lv_obj_set_style_pad_row(S.panel, 4, 0);
     lv_obj_set_flex_flow(S.panel, LV_FLEX_FLOW_COLUMN);
     lv_obj_add_flag(S.panel, LV_OBJ_FLAG_SCROLLABLE);
 
+    S.root = root;
+    lv_obj_update_layout(root);                       /* (its width is known now) */
+    place_columns();                                  /* (left or right: the language in use) */
     open_section(SEC_APPEARANCE);
     S.timer = lv_timer_create(refresh_timer, 1000, NULL);
     S.bt_timer = lv_timer_create(bt_timer, 250, NULL);
     i18n_on_change(words_changed);                    /* (once: it is kept) */
 }
 
-/* the panel takes what the section list leaves (a window is narrower than the screen) */
+/* The two columns side by side. English: the sections on the left (190
+ * pixels), the panel takes the rest. Arabic, like an Arabic phone: mirrored,
+ * the sections on the right and the panel on their left. The panel takes what
+ * the section list leaves (a window is narrower than the screen). */
+static void place_columns(void)
+{
+    if (!S.root || !S.left || !S.panel) return;
+    lv_coord_t w = lv_obj_get_content_width(S.root) - 190;
+    int rtl = i18n_rtl();
+    if (w <= 0 || (w == S.placed_w && rtl == S.placed_rtl)) return;   /* (nothing changed) */
+    S.placed_w = w;
+    S.placed_rtl = rtl;
+    if (rtl) {
+        lv_obj_set_pos(S.panel, 0, 0);
+        lv_obj_set_pos(S.left, w, 0);
+        lv_obj_set_style_border_side(S.left, LV_BORDER_SIDE_LEFT, 0);    /* (the line between them) */
+    } else {
+        lv_obj_set_pos(S.left, 0, 0);
+        lv_obj_set_pos(S.panel, 190, 0);
+        lv_obj_set_style_border_side(S.left, LV_BORDER_SIDE_RIGHT, 0);
+    }
+    lv_obj_set_width(S.panel, w);
+}
+
 static void tick(NzApp *a)
 {
-    lv_coord_t w = lv_obj_get_content_width(a->root) - 190;
-    if (S.panel && w > 0 && lv_obj_get_width(S.panel) != w) lv_obj_set_width(S.panel, w);
+    (void)a;
+    place_columns();                                  /* (a window may have changed its width) */
 }
 
 static int key(NzApp *a, int k)
@@ -1409,8 +1437,11 @@ static int key(NzApp *a, int k)
         case NZ_KEY_DOWN:                             /* (a hidden section is passed over) */
             if (S.sec < SEC_COUNT - 1 && !lv_obj_has_flag(S.secs[S.sec + 1], LV_OBJ_FLAG_HIDDEN)) open_section(S.sec + 1);
             return 1;
-        case NZ_KEY_A:
-        case NZ_KEY_RIGHT: S.in_panel = 1; S.row = 0; show_selection(); return 1;
+        case NZ_KEY_LEFT:                             /* towards the rows: RIGHT, or LEFT in Arabic (mirrored) */
+        case NZ_KEY_RIGHT:
+            if ((k == NZ_KEY_LEFT) != (i18n_rtl() != 0)) return 0;
+            /* fall through */
+        case NZ_KEY_A: S.in_panel = 1; S.row = 0; show_selection(); return 1;
         default: return 0;                            /* B: leave Settings */
         }
     }

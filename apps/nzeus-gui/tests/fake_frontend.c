@@ -1446,6 +1446,8 @@ const char *app_appstore_title(void);
 const char *app_appstore_text(void);
 int app_appstore_state(void);
 int app_appstore_rows(void);
+lv_obj_t *app_appstore_list_obj(int programs);
+lv_obj_t *app_appstore_row_part(int i, int part);
 
 /* the printf signs of a format, in order ("%s %d %.1f" -> "sdf"); "%%" counts too */
 static void format_signs(const char *f, char *out, size_t n)
@@ -1658,6 +1660,15 @@ static void test_arabic(const char *pics)
     check(!strcmp(i18n_label_text(title), "الإعدادات") && shows_joined(title) &&
           area_of(title).x2 > 560 && area_of(lv_obj_get_child(bar, 0)).x1 > 600,
           "Language: the title bar at once in Arabic (joined letters), on the right with its icon");
+    /* mirrored like an Arabic phone, at once after the switch: the Back hint on
+     * the title bar's left; Settings' sections on the right, the rows on their left */
+    {
+        lv_obj_t *secs = lv_obj_get_parent(app_settings_section_obj(0)), *panel = lv_obj_get_parent(app_settings_row_part(0, 0));
+        lv_area_t SA = area_of(secs), PA = area_of(panel), TA = area_of(title), HA = area_of(lv_obj_get_child(bar, 2));
+        check(HA.x2 < TA.x1 && HA.x1 < 40, "Mirrored in Arabic: the title bar's Back hint on the left, the title on its right");
+        check(SA.x1 > PA.x2 && SA.x2 == 639 && PA.x1 == 0,
+              "Mirrored in Arabic: Settings' sections on the right of the screen, the rows' panel on their left");
+    }
     check(!strcmp(app_settings_section_text(0), "المظهر") && !strcmp(app_settings_section_text(7), "واي فاي") &&
           !strcmp(app_settings_section_text(8), "بلوتوث") &&
           !strcmp(app_settings_row_label_text(0), "السمة") && !strcmp(app_settings_row_label_text(2), "اللغة") &&
@@ -1680,6 +1691,9 @@ static void test_arabic(const char *pics)
     save("arabic_settings_appearance");
     /* every section: rows inside the screen, names and values not touching */
     tap(14);                                          /* B: the sections */
+    tap(7); frames(2);                                /* LEFT: towards the rows (on the left in Arabic) */
+    check(app_settings_in_panel(), "Mirrored in Arabic: LEFT goes from Settings' sections into the rows (they are on the left)");
+    if (app_settings_in_panel()) { tap(14); frames(2); }   /* B: the sections again (only from the rows: B on the sections closes Settings) */
     {
         int fit = 1;
         char bad[300] = "";
@@ -1710,6 +1724,12 @@ static void test_arabic(const char *pics)
     tap(13); tap(13); frames(3);                      /* A: rows, A: Restart NZEUS Deck */
     check(nzui_active() && !strcmp(i18n_label_text(nz_popup_title()), "إعادة تشغيل NZEUS Deck؟") && shows_joined(nz_popup_title()),
           "Settings > Power in Arabic: the question is Arabic (the name NZEUS Deck kept)");
+    {                                                 /* English: [No] [Yes] at the right; Arabic: [Yes] [No] at the left */
+        lv_obj_t *box = nz_popup_title() ? lv_obj_get_parent(nz_popup_title()) : NULL, *row = box ? lv_obj_get_child(box, 1) : NULL;
+        lv_area_t BA = area_of(box), NoA = area_of(row ? lv_obj_get_child(row, 0) : NULL), YesA = area_of(row ? lv_obj_get_child(row, 1) : NULL);
+        check(row && YesA.x2 < NoA.x1 && NoA.x2 < (BA.x1 + BA.x2) / 2,
+              "Mirrored in Arabic: a yes/no question's buttons at the left, Yes first from the left");
+    }
     save("arabic_confirm");
     tap(14); frames(2);                               /* B: no */
     tap(14); tap(14); frames(3);                      /* B: sections, B: Home */
@@ -1735,8 +1755,35 @@ static void test_arabic(const char *pics)
               !strcmp(i18n_label_text(lv_obj_get_child(h, 1)), "تنقل") &&
               area_of(lv_obj_get_child(h, 0)).x1 > area_of(lv_obj_get_child(h, 2)).x2 && H.x1 >= 0 && H.x2 < 640,
               "Home in Arabic: the hint bar reads from the right (D-pad first), and fits the screen");
+        /* mirrored: the tiles start at the top right, the status bar's name on the right */
+        lv_obj_t *scr = lv_obj_get_parent(home_tile_obj(0)), *hbar = lv_obj_get_child(scr, 0), *dots = lv_obj_get_child(scr, 1);
+        lv_area_t T0 = area_of(home_tile_obj(0)), T3 = area_of(home_tile_obj(3)), T4 = area_of(home_tile_obj(4));
+        lv_area_t NmA = area_of(lv_obj_get_child(hbar, 0)), StA = area_of(lv_obj_get_child(hbar, 1));
+        check(T0.x1 > T3.x2 && T4.x1 == T0.x1 && T3.x1 >= 0 && T0.x2 < 640 &&
+              lv_obj_get_style_flex_flow(dots, 0) == LV_FLEX_FLOW_ROW_REVERSE,
+              "Mirrored in Arabic: Home's tiles from the right (Terminal top right, Python top left), the page dots too");
+        check(NmA.x2 > 600 && StA.x1 < 40 && StA.x2 < NmA.x1,
+              "Mirrored in Arabic: Home's status bar: NZEUS Deck on the right, the clock on the left");
         ui_toast_hide(); frames(3);
         save("arabic_home");
+        /* the D-pad follows the picture: on the top row, RIGHT x3 reaches Terminal, LEFT goes on to Files */
+        int sel_before = home_selected();             /* (put back afterwards: the tests after these expect it) */
+        home_key(NZ_KEY_UP); home_key(NZ_KEY_UP); home_key(NZ_KEY_UP);
+        home_key(NZ_KEY_RIGHT); home_key(NZ_KEY_RIGHT); home_key(NZ_KEY_RIGHT);
+        int at_start = home_selected(), page_start = home_page();
+        home_key(NZ_KEY_LEFT);
+        int after_left = home_selected();
+        home_key(NZ_KEY_RIGHT);
+        check(page_start == 1 && at_start == 0 && after_left == 1 && home_selected() == 0,
+              "Mirrored in Arabic: on Home RIGHT goes towards Terminal (top right), LEFT to the next tile on its left");
+        for (int k = 0; k < 6 && home_page() > 1; k++) home_key(NZ_KEY_L);   /* (if not: back to page 1) */
+        for (int k = 0; k < 6 && home_page() > 1; k++) home_key(NZ_KEY_R);
+        for (int k = 0; k < 3; k++) home_key(NZ_KEY_UP);   /* the selection as it was: from Terminal (Arabic: LEFT = the next tile) */
+        for (int k = 0; k < 3; k++) home_key(NZ_KEY_RIGHT);
+        for (int k = 0; k < sel_before / 4; k++) home_key(NZ_KEY_DOWN);
+        for (int k = 0; k < sel_before % 4; k++) home_key(NZ_KEY_LEFT);
+        check(home_selected() == sel_before, "Arabic Home: the selection is back where it was (the tests after these expect it)");
+        frames(2);
     }
     /* the Tools list (Y) */
     home_key(NZ_KEY_Y); frames(3);
@@ -1757,6 +1804,15 @@ static void test_arabic(const char *pics)
           !strcmp(i18n_label_text(nz_menu_row_label(1)), "إعادة التشغيل") &&
           area_of(nz_menu_row_label(0)).x2 <= area_of(lv_obj_get_parent(nz_menu_row_label(0))).x2,
           "Power menu in Arabic: Shutdown and Reboot in Arabic, inside their tiles");
+    {                                                 /* mirrored: Shutdown the rightmost tile, RIGHT moves towards it */
+        lv_area_t P0 = area_of(lv_obj_get_parent(nz_menu_row_label(0))), P1 = area_of(lv_obj_get_parent(nz_menu_row_label(1)));
+        int sel = nzui_selected();
+        nzui_key(NZ_KEY_RIGHT);
+        int after = nzui_selected();
+        nzui_key(NZ_KEY_LEFT);
+        check(P0.x1 > P1.x2 && sel >= 1 && after == sel - 1 && nzui_selected() == sel,
+              "Mirrored in Arabic: the power menu from the right (Shutdown rightmost), RIGHT moves towards it");
+    }
     save("arabic_power_menu");
     tap(14); frames(2);
     /* messages */
@@ -1778,7 +1834,25 @@ static void test_arabic(const char *pics)
         check(app_appstore_state() == 0 && strstr(app_appstore_title(), "البرامج") && app_appstore_rows() > 0,
               "App Store in Arabic: the bar says the category and how many programs");
         save("arabic_appstore_list");
-        tap(5); tap(13); frames(3);                   /* RIGHT: the programs, A: details */
+        {                                             /* mirrored: categories on the right, the programs on their left */
+            lv_area_t CA = area_of(app_appstore_list_obj(0)), PA = area_of(app_appstore_list_obj(1));
+            lv_area_t IcA = area_of(app_appstore_row_part(0, 0)), NmA = area_of(app_appstore_row_part(0, 1)),
+                      SzA = area_of(app_appstore_row_part(0, 2));
+            check(CA.x1 > PA.x2 && CA.x2 == 639 && PA.x1 == 0,
+                  "Mirrored in Arabic: the App Store's categories on the right, the programs' list on their left");
+            check(IcA.x1 > NmA.x2 && SzA.x2 < NmA.x1 && SzA.x1 >= PA.x1 && IcA.x2 <= PA.x2,
+                  "Mirrored in Arabic: a program row reads from the right (icon, name, then the size on the left)");
+        }
+        /* a text prompt (Search): its button hints on the right */
+        nz_prompt(tr("Search for a program"), "", NULL, NULL); frames(2);
+        {
+            lv_obj_t *box = lv_obj_get_parent(nz_popup_title());
+            lv_area_t BA = area_of(box), HA = area_of(lv_obj_get_child(box, 3));
+            check(HA.x2 >= BA.x2 - 14 && HA.x1 > BA.x1 + 30, "Mirrored in Arabic: a text prompt's button hints on the right");
+            save("arabic_prompt");
+        }
+        nzui_key(NZ_KEY_B); frames(2);
+        tap(7); tap(13); frames(3);                   /* LEFT: the programs (on the left in Arabic), A: details */
         check(app_appstore_state() == 1 && strstr(app_appstore_text(), "الحجم") && strstr(app_appstore_text(), "الإصدار"),
               "App Store in Arabic: a program's page (its Debian summary stays English)");
         save("arabic_appstore_details");
@@ -1809,6 +1883,12 @@ static void test_arabic(const char *pics)
           strstr(app_settings_row_value(2), "English") && !strcmp(lv_label_get_text(title), "Settings") &&
           area_of(title).x1 < 60 && arabic_count(lv_label_get_text(app_settings_row_part(0, 1)), 1) == 0,
           "Language: back to English the same way (Settings, its title bar on the left again)");
+    {                                                 /* English as before: sections on the left, Back hint on the right */
+        lv_obj_t *secs = lv_obj_get_parent(app_settings_section_obj(0)), *panel = lv_obj_get_parent(app_settings_row_part(0, 0));
+        lv_area_t SA = area_of(secs), PA = area_of(panel), TA = area_of(title), HA = area_of(lv_obj_get_child(bar, 2));
+        check(SA.x1 == 0 && SA.x2 == 189 && PA.x1 == 190 && PA.x2 == 639 && HA.x1 > TA.x2 && HA.x2 > 600,
+              "Language: English again at once: Settings' sections on the left (0-189), the rows right of them, Back on the right");
+    }
     save("arabic_back_to_english_settings");
     tap(14); tap(14); frames(3);                      /* B, B: Home */
     {
@@ -1817,6 +1897,16 @@ static void test_arabic(const char *pics)
               lv_obj_get_style_text_font(nm, 0) == theme()->font_body &&
               lv_obj_get_style_flex_flow(h, 0) == LV_FLEX_FLOW_ROW && !strcmp(lv_label_get_text(lv_obj_get_child(h, 1)), "Move"),
               "Language: Home is English again (its own font, hints from the left)");
+        lv_obj_t *scr = lv_obj_get_parent(home_tile_obj(0)), *hbar = lv_obj_get_child(scr, 0);
+        lv_area_t T0 = area_of(home_tile_obj(0)), T3 = area_of(home_tile_obj(3));
+        int sel = home_selected();
+        home_key(NZ_KEY_RIGHT);
+        int moved = home_selected();
+        home_key(NZ_KEY_LEFT);
+        check(T0.x1 == 10 && T3.x1 > T0.x2 && area_of(lv_obj_get_child(hbar, 0)).x1 < 20 &&
+              area_of(lv_obj_get_child(hbar, 1)).x2 > 600 && lv_obj_get_style_flex_flow(lv_obj_get_child(scr, 1), 0) == LV_FLEX_FLOW_ROW &&
+              (sel % 4 == 3 || moved == sel + 1) && home_selected() == sel,
+              "Language: Home from the left again (Terminal top left, NZEUS Deck on the left, RIGHT = the next tile)");
         ui_toast_hide(); frames(3);
         save("arabic_back_to_english_home");
     }

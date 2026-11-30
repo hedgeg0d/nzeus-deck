@@ -67,6 +67,7 @@ static lv_obj_t *home_scr;          /* the screen Home is on */
 static lv_obj_t *tiles[TILE_COUNT]; /* the tiles of the page shown (NULL = no tile there) */
 static lv_obj_t *dots;              /* the row of page dots */
 static lv_obj_t *hint_bar;          /* the bar at the bottom (button hints) */
+static lv_obj_t *bar_name;          /* "NZEUS Deck" on the status bar */
 static lv_obj_t *status_right;      /* Wi-Fi, battery, clock */
 static lv_obj_t *badge;             /* e.g. "CLAUDE" while Claude can reach the console */
 static int page;                    /* the page shown: 0 = page 1 */
@@ -223,6 +224,7 @@ static lv_obj_t *make_tile(int i, int icon_id, const char *key, const char *fall
     int tw = (640 - GAP * (COLS + 1)) / COLS;
     int th = (bottom - top - GAP * (ROWS - 1)) / ROWS;
     int col = i % COLS, row = i / COLS;
+    if (i18n_rtl()) col = COLS - 1 - col;  /* Arabic: mirrored, the first tile at the top right */
     const lv_img_dsc_t *pic = iconpack_get2(key, fallback_key, 72);
     lv_obj_t *t = th_box(home_scr, TS_TILE);
     th_add_to(t, TS_TILE_SEL, LV_STATE_CHECKED);
@@ -275,6 +277,8 @@ int home_tile_badge(int i)
 static void show_dots(void)
 {
     lv_obj_clean(dots);
+    /* Arabic: mirrored like the tiles, page 1's dot on the right */
+    lv_obj_set_flex_flow(dots, i18n_rtl() ? LV_FLEX_FLOW_ROW_REVERSE : LV_FLEX_FLOW_ROW);
     for (int p = 0; p < home_page_count(); p++) {
         lv_obj_t *d = th_box(dots, TS_BTN_ACCENT);
         lv_obj_set_size(d, DOT, DOT);
@@ -477,10 +481,22 @@ static void show_hints(void)
 lv_obj_t *home_hint_row(void) { return hint_bar ? lv_obj_get_child(hint_bar, 0) : NULL; }   /* (tests) */
 lv_obj_t *home_tile_obj(int i) { return i >= 0 && i < TILE_COUNT ? tiles[i] : NULL; }      /* (tests) */
 
-/* The language changed (or, in Arabic, the theme): the tiles' names and the hints again */
+/* the status bar's three parts: "NZEUS Deck" on the left, Wi-Fi, battery and
+ * clock on the right. Arabic: mirrored (the name on the right) */
+static void place_status_bar(void)
+{
+    int rtl = i18n_rtl();
+    lv_obj_align(bar_name, rtl ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, rtl ? -12 : 12, 0);
+    lv_obj_align(status_right, rtl ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, rtl ? 12 : -12, 0);
+    lv_obj_align(badge, rtl ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, rtl ? -80 : 80, 0);
+}
+
+/* The language changed (or, in Arabic, the theme): the tiles' names and the hints
+ * again, and the tiles and the status bar on their sides (mirrored in Arabic) */
 static void words_changed(void)
 {
     if (!home_scr) return;
+    place_status_bar();
     show_page(page, selected);
     show_hints();
 }
@@ -533,15 +549,13 @@ void home_create(void)
     /* status bar */
     lv_obj_t *bar = th_box(scr, TS_BAR);
     lv_obj_set_size(bar, 640, BAR_H);
-    lv_obj_t *name = th_label(bar, "NZEUS Deck", TS_TITLE);
-    lv_obj_align(name, LV_ALIGN_LEFT_MID, 12, 0);
+    bar_name = th_label(bar, "NZEUS Deck", TS_TITLE);
     status_right = th_label(bar, "", TS_TEXT);
-    lv_obj_align(status_right, LV_ALIGN_RIGHT_MID, -12, 0);
     home_set_status("--:--", -1, 0);
     badge = th_label(bar, "", TS_KEYCAP);
     th_add(badge, TS_BTN_ACCENT);
-    lv_obj_align(badge, LV_ALIGN_LEFT_MID, 80, 0);
     lv_obj_add_flag(badge, LV_OBJ_FLAG_HIDDEN);
+    place_status_bar();                       /* (Arabic: mirrored) */
 
     /* the page dots, in the gap between the grid and the hint bar */
     dots = lv_obj_create(scr);
@@ -600,6 +614,16 @@ void home_key(int key)
     int col = selected % COLS, row = selected / COLS, n = tiles_on(page);
     int pages = home_page_count();
     int repeat = (held_keys >> key) & 1;           /* (only used for LEFT / RIGHT) */
+    /* Arabic: the tiles and the pages are mirrored, so the directions swap
+     * (LEFT goes to the next tile, the left shoulder L1 to the next page).
+     * Not decided yet: to keep the English directions in Arabic too, delete
+     * this one block (and the Home D-pad check in tests/fake_frontend.c). */
+    if (i18n_rtl()) {
+        if (key == NZ_KEY_LEFT) key = NZ_KEY_RIGHT;
+        else if (key == NZ_KEY_RIGHT) key = NZ_KEY_LEFT;
+        else if (key == NZ_KEY_L) key = NZ_KEY_R;
+        else if (key == NZ_KEY_R) key = NZ_KEY_L;
+    }
     switch (key) {
     case NZ_KEY_LEFT:
         if (col > 0) select_tile(selected - 1);
