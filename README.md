@@ -55,26 +55,26 @@ Mac and Linux steps, and what to do if the screen stays black:
 <br>
 
 <p align="center">
-  <img src="docs/images/shot-home-flat.png" width="400" hspace="8" alt="Home screen with the Flat icon pack: Terminal, Files, Editor, Python, Car, Web, Electronics, Arduino, Claude, Media, Retro Games and Settings">
-  <img src="docs/images/shot-home-glossy.png" width="400" hspace="8" alt="The same home screen with the Glossy icon pack">
+  <img src="docs/images/shot-home-flat.png" width="380" hspace="8" alt="Home screen with the Flat icon pack: Terminal, Files, Editor, Python, Car, Web, Electronics, Arduino, Claude, Media, Retro Games and Settings">
+  <img src="docs/images/shot-home-glossy.png" width="380" hspace="8" alt="The same home screen with the Glossy icon pack">
 </p>
 <p align="center"><b>Pick your look:</b> the Flat and Glossy icon packs (Settings > Appearance > Icons), with Retro Games on the first page<br><br></p>
 
 <p align="center">
-  <img src="docs/images/shot-appstore-list.png" width="400" hspace="8" alt="App Store: categories on the left and the Games list on the right">
-  <img src="docs/images/shot-appstore-install.png" width="400" hspace="8" alt="App Store asking: Install vim? It downloads 8.4 MB and uses 40 MB of the card">
+  <img src="docs/images/shot-appstore-list.png" width="380" hspace="8" alt="App Store: categories on the left and the Games list on the right">
+  <img src="docs/images/shot-appstore-install.png" width="380" hspace="8" alt="App Store asking: Install vim? It downloads 8.4 MB and uses 40 MB of the card">
 </p>
 <p align="center"><b>Add programs with the buttons:</b> the App Store (9,900+ free programs) and one-button install<br><br></p>
 
 <p align="center">
-  <img src="docs/images/shot-car.png" width="400" hspace="8" alt="Car app: live gauges for engine speed, road speed, coolant temperature and engine load from an OBD-II adapter">
-  <img src="docs/images/shot-scope.png" width="400" hspace="8" alt="Probe app: oscilloscope showing a triangle wave from 0.3 to 3.0 volts">
+  <img src="docs/images/shot-car.png" width="380" hspace="8" alt="Car app: live gauges for engine speed, road speed, coolant temperature and engine load from an OBD-II adapter">
+  <img src="docs/images/shot-scope.png" width="380" hspace="8" alt="Probe app: oscilloscope showing a triangle wave from 0.3 to 3.0 volts">
 </p>
 <p align="center"><b>Bench and car tools:</b> live engine data from an OBD-II car adapter, and an oscilloscope with the NZEUS Probe board (PC preview, test data)<br><br></p>
 
 <p align="center">
-  <img src="docs/images/shot-arabic-home.png" width="400" hspace="8" alt="Home screen in Arabic: the tiles start at the top right, with Arabic names such as Terminal, Files, Retro Games and Settings">
-  <img src="docs/images/shot-arabic-settings.png" width="400" hspace="8" alt="Settings in Arabic: the sections list on the right, the Controls page on its left">
+  <img src="docs/images/shot-arabic-home.png" width="380" hspace="8" alt="Home screen in Arabic: the tiles start at the top right, with Arabic names such as Terminal, Files, Retro Games and Settings">
+  <img src="docs/images/shot-arabic-settings.png" width="380" hspace="8" alt="Settings in Arabic: the sections list on the right, the Controls page on its left">
 </p>
 <p align="center"><b>In Arabic too:</b> Settings > Appearance > Language mirrors the menus right to left, like an Arabic phone</p>
 
@@ -83,25 +83,25 @@ Mac and Linux steps, and what to do if the screen stays black:
 <br>
 
 <p align="center">
-  <img src="docs/images/shot-retro-blue.png" width="400" hspace="8" alt="Desktop mode in the Retro Blue theme: a green hill wallpaper, glossy app icons and a blue taskbar">
-  <img src="docs/images/shot-terminal.png" width="400" hspace="8" alt="Terminal app: a Linux shell prompt with its help text">
+  <img src="docs/images/shot-retro-blue.png" width="380" hspace="8" alt="Desktop mode in the Retro Blue theme: a green hill wallpaper, glossy app icons and a blue taskbar">
+  <img src="docs/images/shot-terminal.png" width="380" hspace="8" alt="Terminal app: a Linux shell prompt with its help text">
 </p>
 <p align="center"><b>A real computer:</b> desktop mode (Retro Blue theme) and a Linux terminal (PC preview)<br><br></p>
 
 <p align="center">
-  <img src="docs/images/shot-home-programs.png" width="400" hspace="8" alt="Home page 2 with a tile for each installed program, each with its own icon or its category's">
-  <img src="docs/images/shot-bastet.png" width="400" hspace="8" alt="bastet, a Tetris game from the App Store, running full screen">
+  <img src="docs/images/shot-home-programs.png" width="380" hspace="8" alt="Home page 2 with a tile for each installed program, each with its own icon or its category's">
+  <img src="docs/images/shot-bastet.png" width="380" hspace="8" alt="bastet, a Tetris game from the App Store, running full screen">
 </p>
 <p align="center">Each installed program gets its own Home tile; terminal games such as bastet come from the App Store<br><br></p>
 
 <p align="center">
-  <img src="docs/images/shot-car-report.png" width="400" hspace="8" alt="Car health report: no active faults, vehicle details and check-engine self-tests">
-  <img src="docs/images/shot-bluetooth-id.png" width="400" hspace="8" alt="Bluetooth ID card: name, address, maker, signal and distance of a nearby device">
+  <img src="docs/images/shot-car-report.png" width="380" hspace="8" alt="Car health report: no active faults, vehicle details and check-engine self-tests">
+  <img src="docs/images/shot-bluetooth-id.png" width="380" hspace="8" alt="Bluetooth ID card: name, address, maker, signal and distance of a nearby device">
 </p>
 <p align="center">Car health report, saved as a PDF (PC preview, test data), and the Bluetooth scanner's ID card for a nearby device<br><br></p>
 
 <p align="center">
-  <img src="docs/images/shot-bluetooth-controller.png" width="400" hspace="8" alt="Settings, Bluetooth, My devices: two keyboards and an SN30 Pro game controller, all connected">
+  <img src="docs/images/shot-bluetooth-controller.png" width="380" hspace="8" alt="Settings, Bluetooth, My devices: two keyboards and an SN30 Pro game controller, all connected">
 </p>
 <p align="center">Bluetooth keyboards and game controllers in My devices; a paired controller works as the console's buttons</p>
 
