@@ -77,7 +77,7 @@
 #define LEVEL_LOW	127	/* bootloader's low-battery threshold */
 #define CHARGER_ON	64	/* NZEUS stock-side threshold */
 #define BUTTON_POLL_MS	50
-#define DOUBLE_PRESS_MS	600
+#define DOUBLE_PRESS_MS	350
 #define HOLD_TO_OFF_MS	3000
 #define POWER_OFF_LOW_MS	2000	/* L01 low switched off at once on hardware */
 

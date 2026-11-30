@@ -79,7 +79,7 @@ static void handle_keys(void)
     int power_down = 0;
     if (environ_cb) environ_cb(NZ_ENV_GET_POWER, &power_down);
     if (power_down && !power_was_down && have_first_release &&
-        (uint32_t)(t - first_release) < 600) {
+        (uint32_t)(t - first_release) < 350) {
         have_first_release = 0;
         power_menu_opened = 1;
         nz_power_menu();

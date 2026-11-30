@@ -59,7 +59,7 @@ static int msecs_to_jiffies(int ms) { return ms; }
 static void schedule_delayed_work(struct delayed_work *w, int delay)
 { (void)w; assert(delay == BUTTON_POLL_MS); }
 static void queue_delayed_work(void *q, struct delayed_work *w, int delay)
-{ (void)q; assert(delay == 600); w->pending = true; }
+{ (void)q; assert(delay == 350); w->pending = true; }
 static int cancel_delayed_work(struct delayed_work *w)
 { bool was = w->pending; w->pending = false; return was; }
 static void input_report_key(struct input_dev *i, int key, int down)

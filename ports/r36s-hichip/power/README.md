@@ -37,7 +37,7 @@
   input poller, which only runs while a program has the device open - so
   hold-to-off also works with nothing running); held 3 s -> orderly power-off (forced, there is no
   /sbin/poweroff). L14 always stays an input.
-- With short-press sleep enabled, the driver waits 600 ms after release.
+- With short-press sleep enabled, the driver waits 350 ms after release.
   Another press in that interval cancels sleep so Deck can open its power
   menu; otherwise the driver enters suspend-to-idle. Wake uses the power IRQ.
 - `poweroff-gpios` = L01 active low, requested AS-IS (probe never touches it):

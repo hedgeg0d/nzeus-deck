@@ -2047,8 +2047,9 @@ int main(int argc, char **argv)
         file_put(hw_sleep_state_file, "freeze mem\n");
         fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
         check(!nzui_active(), "Power: a single press does not open the menu");
+        frames(12);
         fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
-        check(nzui_active() && nzui_selected() == 2, "Power: a double press opens with Sleep selected");
+        check(nzui_active() && nzui_selected() == 2, "Power: a double press within 350 ms opens with Sleep selected");
         save("power_menu");
         tap(7); check(nzui_selected() == 1, "Power: LEFT selects Reboot");
         tap(7); check(nzui_selected() == 0, "Power: LEFT selects Shutdown");
@@ -2065,9 +2066,9 @@ int main(int argc, char **argv)
         check(!nzui_active() && hw_test_power_offs == power_offs + 1,
               "Power: selecting Shutdown calls the hardware layer");
         fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
-        frames(40);
+        frames(24);
         fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
-        check(!nzui_active(), "Power: presses outside the double-press window do not open the menu");
+        check(!nzui_active(), "Power: presses over 350 ms apart do not open the menu");
         frames(40);
         nz_confirm("Keep this dialog?", NULL, NULL);
         nz_power_menu(); tap(14);

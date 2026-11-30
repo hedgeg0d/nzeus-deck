@@ -174,7 +174,9 @@ that the picture survives the AVP blanks (`check-modern.sh`), the Terminal,
 memory (`MemAvailable`), and that `stop-modern.sh` gives the screen back.
 
 The power menu is available while Deck is running, including its built-in
-apps. Full-screen programs that take over the display handle their own input;
+apps. Press Power again within 350 ms of releasing it to open the menu;
+the kernel uses the same delay before single-press sleep.
+Full-screen programs that take over the display handle their own input;
 the kernel still provides hold-to-power-off there, and single-press sleep
 when `sleep_on_short_press` is enabled. The wake press is consumed by the
 power driver: two fresh presses are needed to open the menu after waking.
