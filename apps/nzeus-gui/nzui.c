@@ -389,7 +389,8 @@ void nz_power_menu(void)
     open_box(tr("Power"), 490);
     lv_obj_t *line = th_box(box, -1);
     lv_obj_set_size(line, LV_PCT(100), 130);
-    lv_obj_set_flex_flow(line, LV_FLEX_FLOW_ROW);
+    /* the tiles: Shutdown first from the left (Arabic: mirrored, first from the right) */
+    lv_obj_set_flex_flow(line, i18n_rtl() ? LV_FLEX_FLOW_ROW_REVERSE : LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(line, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(line, 10, 0);
     row_count = sleep_offered() ? 3 : 2;
@@ -454,6 +455,9 @@ void nz_prompt(const char *title, const char *initial, nz_prompt_cb cb, void *ct
     lv_group_focus_obj(kb);
     static const char *const hints[] = { "D-pad+A", "Type", "X", "Delete", "START", "Done", "B", "Cancel" };
     nz_hints(box, hints, 4);
+    /* Arabic: the hints on the right (the title, the text and the keyboard
+     * fill the box's width, so only the hints row moves) */
+    if (i18n_rtl()) lv_obj_set_style_flex_cross_place(box, LV_FLEX_ALIGN_END, 0);
 }
 
 /* ---------- yes / no ---------- */
@@ -478,8 +482,14 @@ void nz_confirm(const char *question, nz_confirm_cb cb, void *ctx)
     lv_obj_t *row = lv_obj_create(box);
     lv_obj_remove_style_all(row);
     lv_obj_set_size(row, LV_PCT(100), 40);
-    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    /* the buttons: [No] [Yes] at the right; Arabic, mirrored: [Yes] [No] at the left */
+    if (i18n_rtl()) {
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW_REVERSE);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    } else {
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    }
     lv_obj_set_style_pad_column(row, 10, 0);
     lv_obj_t *no = lv_btn_create(row);
     lv_obj_t *nl = lv_label_create(no);
@@ -500,6 +510,8 @@ int nzui_key(int key)
 {
     switch (kind) {
     case POWER_MENU:
+        if (i18n_rtl() && (key == NZ_KEY_LEFT || key == NZ_KEY_RIGHT))     /* Arabic: the tiles are mirrored */
+            key = key == NZ_KEY_LEFT ? NZ_KEY_RIGHT : NZ_KEY_LEFT;
         if (key == NZ_KEY_LEFT && selected > 0) { selected--; show_selection(); }
         else if (key == NZ_KEY_RIGHT && selected < row_count - 1) { selected++; show_selection(); }   /* (2 or 3 tiles) */
         else if (key == NZ_KEY_A) finish_menu(selected);

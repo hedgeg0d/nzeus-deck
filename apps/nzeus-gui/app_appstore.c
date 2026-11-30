@@ -1230,6 +1230,8 @@ static void set_direction(void)
     nzlist_set_rtl(S.left, rtl);
     nzlist_set_rtl(S.right, rtl);
     nzlist_set_rtl(S.parts, rtl);
+    /* the two lists: categories on the left (English) or on the right (Arabic, mirrored) */
+    lv_obj_set_flex_flow(S.panes, rtl ? LV_FLEX_FLOW_ROW_REVERSE : LV_FLEX_FLOW_ROW);
     lv_obj_align(S.head, rtl ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, rtl ? -12 : 12, 0);
     lv_obj_align(S.page_lbl, rtl ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, rtl ? 12 : -12, 0);
     if (!rtl) {                                      /* (English again: from the left, as before) */
@@ -1357,6 +1359,8 @@ static void create(NzApp *a, lv_obj_t *root)
 static int key_list(int k)
 {
     NzList *l = S.on_progs ? S.right : S.left;
+    /* Arabic: the lists are mirrored (the programs on the left), so LEFT and RIGHT swap */
+    if (i18n_rtl() && (k == NZ_KEY_LEFT || k == NZ_KEY_RIGHT)) k = k == NZ_KEY_LEFT ? NZ_KEY_RIGHT : NZ_KEY_LEFT;
     switch (k) {
     case NZ_KEY_LEFT:
         S.on_progs = 0;
@@ -1500,6 +1504,23 @@ const char *app_appstore_row_sub(int i)          /* row i's line under its name 
 {
     lv_obj_t *t = S.right ? nzlist_sub_obj(S.right, i) : NULL;
     return t ? lv_label_get_text(t) : "";
+}
+
+/* tests: where things are on the screen. The categories' list (0) or the
+ * programs' list (1); program row i's parts: 0 its icon, 1 its name and the
+ * line under it, 2 its size on the side */
+lv_obj_t *app_appstore_list_obj(int programs)
+{
+    NzList *l = programs ? S.right : S.left;
+    return l ? nzlist_obj(l) : NULL;
+}
+lv_obj_t *app_appstore_row_part(int i, int part)
+{
+    if (!S.right) return NULL;
+    if (part == 0) return nzlist_icon_obj(S.right, i);
+    if (part == 2) return nzlist_right_obj(S.right, i);
+    lv_obj_t *t = nzlist_title_obj(S.right, i);
+    return t ? lv_obj_get_parent(t) : NULL;
 }
 
 const char *app_appstore_row(int i)
