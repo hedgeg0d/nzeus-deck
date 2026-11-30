@@ -72,7 +72,8 @@ if test "$FLAVOUR" = debian; then
     test "$tested" -ge 10 || echo "apply-overlay: WARNING: test image: the App Store list has only $tested Tested programs (NZ_APPSTORE_UNTESTED=1)"
     NZAPPS=${NZ_NZAPPS:-$REPO/core/deck-modern/appstore/nzeus-apps.tsv}
     if test -f "$NZAPPS"; then
-        head -n 1 "$NZAPPS" | grep -q '^#nzeus-apps 1' || die "$NZAPPS is not a list of NZEUS apps (wrong first line)"
+        # (version 2: one download per processor type; this console takes the mipsel rows)
+        head -n 1 "$NZAPPS" | grep -Eq '^#nzeus-apps [12]$' || die "$NZAPPS is not a list of NZEUS apps (wrong first line)"
     fi
 fi
 

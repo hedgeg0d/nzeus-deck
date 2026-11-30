@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Pack the placeholder Games app into a release file, the way docs/GAMES-APPS.md
-describes, and print the row for core/deck-modern/appstore/nzeus-apps.tsv.
+describes, and print the row for core/deck-modern/appstore/nzeus-apps.tsv
+(list version 2: the 2nd column is the processor type, here "all").
 
   python3 tools/appstore/games-placeholder/make_release.py OUTDIR [RELEASE_URL]
 
@@ -56,7 +57,8 @@ def main():
     path = os.path.join(out, f"{name}-{version}.tar.gz")
     open(path, "wb").write(data)
     sha = hashlib.sha256(data).hexdigest()
-    row = "\t".join([name, "games", version, str(len(data) // 1024 + 1), url or "(the GitHub release address)",
+    # (its program is a shell script, so one download fits every console: arch "all")
+    row = "\t".join([name, "all", "games", version, str(len(data) // 1024 + 1), url or "(the GitHub release address)",
                      sha, "NZEUS (placeholder)", "GPL-3.0", "Placeholder Games app (shows the Games tile works)"])
     print(path)
     print(f"{len(data)} bytes, sha256 {sha}")
