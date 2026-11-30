@@ -76,8 +76,14 @@ Mac and Linux steps, and what to do if the screen stays black:
 </p>
 <p align="center"><b>A real computer:</b> desktop mode (Retro Blue theme) and a Linux terminal (PC preview)</p>
 
+<p align="center">
+  <img src="docs/images/shot-arabic-home.png" width="400" alt="Home screen in Arabic: the tiles start at the top right, with Arabic names such as Terminal, Files, Retro Games and Settings">
+  <img src="docs/images/shot-arabic-settings.png" width="400" alt="Settings in Arabic: the sections list on the right, the Controls page on its left">
+</p>
+<p align="center"><b>In Arabic too:</b> Settings > Appearance > Language mirrors the menus right to left, like an Arabic phone</p>
+
 <details>
-<summary>More screenshots (4)</summary>
+<summary>More screenshots (5)</summary>
 <br>
 
 <p align="center">
@@ -91,6 +97,11 @@ Mac and Linux steps, and what to do if the screen stays black:
   <img src="docs/images/shot-bluetooth-id.png" width="400" alt="Bluetooth ID card: name, address, maker, signal and distance of a nearby device">
 </p>
 <p align="center">Car health report, saved as a PDF (PC preview, test data), and the Bluetooth scanner's ID card for a nearby device</p>
+
+<p align="center">
+  <img src="docs/images/shot-bluetooth-controller.png" width="400" alt="Settings, Bluetooth, My devices: two keyboards and an SN30 Pro game controller, all connected">
+</p>
+<p align="center">Bluetooth keyboards and game controllers in My devices; a paired controller works as the console's buttons</p>
 
 </details>
 
