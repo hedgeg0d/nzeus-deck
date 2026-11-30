@@ -55,7 +55,7 @@ ok "bridge: BTN_NORTH -> X, BTN_WEST -> Y (Y = type an address)" "test \"\$(py '
 ok "bridge: D-pad, L1 R1 L2 R2, SELECT + START all mapped" "test \"\$(py '$F/none.conf' 'all(c in b.GAMEPAD for c in (544, 545, 546, 547, 310, 311, 312, 313, 314, 315))')\" = True"
 ok "bridge: HiChip keyboard codes pass through unchanged" "test \"\$(py '$F/none.conf' 'all(b.GAMEPAD.get(c, c) == c for c in (b.K_A, b.K_B, b.K_X, b.K_Y, b.K_UP, b.K_SELECT, b.K_START, b.K_L1))')\" = True"
 ok "bridge: the translation is used in the main loop" "grep -q 'code = GAMEPAD.get(code, code)' '$DM/nzeus-browser-input.py'"
-ok "this console's console.conf sets browser_bpp 32 + gpio-keys" "grep -qx 'browser_bpp = 32' '$HERE/overlay/etc/nzeus/console.conf' && grep -qx 'browser_button_devices = gpio-keys' '$HERE/overlay/etc/nzeus/console.conf'"
+ok "this console's console.conf sets browser_bpp 32 + gpio-keys + the controller helper's r36s-keys" "grep -qx 'browser_bpp = 32' '$HERE/overlay/etc/nzeus/console.conf' && grep -qx 'browser_button_devices = gpio-keys, r36s-keys' '$HERE/overlay/etc/nzeus/console.conf'"
 ok "kernel fragment: CONFIG_INPUT_UINPUT=y" "grep -qx 'CONFIG_INPUT_UINPUT=y' '$REPO/ports/r36s-rk3326/kernel/r36s-rk3326.config'"
 
 echo "browser PC test: $pass passed, $fail failed"

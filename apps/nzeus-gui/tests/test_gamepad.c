@@ -22,6 +22,7 @@
 
 #include "../gamepad.h"
 #include "../settings.h"
+#include "../console_conf.h"
 
 /* ---------------------------------------------------------------- the fake devices */
 #define DEVICES 12
@@ -358,6 +359,52 @@ int main(void)
     int open_left = 0;
     for (int i = 0; i < DEVICES; i++) open_left += dev[i].open_now;
     check(down_now == 0 && status_is(NULL) && open_left == 0, "close: START let go, every file closed, the list removed");
+
+    /* 13) the console's own analog sticks (console.conf stick_devices: the
+     * RK3326's adc-joystick): no buttons, two 0..1023 sticks resting near 512 */
+    for (int i = 0; i < DEVICES; i++) dev[i].present = 0;
+    plug(9, "adc-joystick");
+    dev[9].has_abs = 1;
+    static const int axes[] = { ABS_X, ABS_Y, ABS_RX, ABS_RY };
+    for (int i = 0; i < 4; i++) { dev[9].abs[axes[i]].maximum = 1023; dev[9].abs[axes[i]].value = 512; }
+#define STICK(code, v) (queue(9, EV_ABS, (code), (v)), queue(9, EV_SYN, SYN_REPORT, 0), gamepad_poll(10))
+
+    console_conf_clear();                            /* no console.conf (the HiChip) */
+    gamepad_init(out);
+    check(dev[9].open_now == 0, "no stick_devices setting (the HiChip): a buttonless stick device is not opened");
+    gamepad_close();
+
+    FILE *cf = fopen("/tmp/nzeus-gamepad-test/console.conf", "w");
+    if (cf) { fputs("stick_devices = adc-joystick\n", cf); fclose(cf); }
+    console_conf_load("/tmp/nzeus-gamepad-test/console.conf");
+    gamepad_init(out);
+    check(dev[9].open_now == 1 && down_now == 0 && gamepad_connected(names, sizeof names) == 0,
+          "stick_devices = adc-joystick: opened, resting holds nothing, not listed as a controller");
+    STICK(ABS_X, 1000); int right = down_now == K(K_RIGHT);
+    STICK(ABS_X, 512);  int let_go = down_now == 0;
+    STICK(ABS_Y, 20);   int s_up = down_now == K(K_UP);
+    STICK(ABS_Y, 512);
+    check(right && let_go && s_up, "left stick: x high = Right, back to the middle = let go, y low = Up");
+    STICK(ABS_RX, 15);  int rleft = down_now == K(K_LEFT);
+    STICK(ABS_RX, 512);
+    STICK(ABS_RY, 1010); int rdown = down_now == K(K_DOWN);
+    STICK(ABS_RY, 512);
+    check(rleft && rdown && down_now == 0, "the right stick works too (built-in sticks only): x low = Left, y high = Down");
+    gamepad_close();
+
+    cf = fopen("/tmp/nzeus-gamepad-test/console.conf", "w");
+    if (cf) { fputs("stick_devices = adc-joystick\nstick_swap_xy = yes\nstick_invert_y = yes\n", cf); fclose(cf); }
+    console_conf_clear();
+    console_conf_load("/tmp/nzeus-gamepad-test/console.conf");
+    gamepad_init(out);
+    STICK(ABS_X, 1000); int swapped = down_now == K(K_UP);  /* x is really y, and y is flipped: high = Up */
+    STICK(ABS_X, 512);
+    STICK(ABS_Y, 1000); int sw_right = down_now == K(K_RIGHT);
+    STICK(ABS_Y, 512);
+    check(swapped && sw_right && down_now == 0, "stick_swap_xy + stick_invert_y: x high = Up, y high = Right");
+    gamepad_close();
+    console_conf_clear();
+#undef STICK
 
     printf("GAMEPAD TEST: %s (%d checks)\n", failures ? "FAILED" : "ALL PASS", checks);
     return failures ? 1 : 0;

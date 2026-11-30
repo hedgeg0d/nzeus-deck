@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include <linux/input.h>
 
+#include "console_conf.h"       /* stick_devices, stick_swap_xy, stick_invert_x/y (per console) */
 #include "gamepad.h"
 #include "settings.h"           /* SETTINGS_FILE, settings_accept_is_b (the Confirm button) */
 
@@ -74,9 +75,31 @@ typedef struct {
     int number;                 /* the N of eventN (-1: a test controller) */
     char name[64];
     uint32_t pressed;           /* P_* buttons held */
-    uint32_t hat, stick;        /* D-pad directions (P_UP..P_RIGHT) held on the hat / the left stick */
-    int lo[2], hi[2];           /* the left stick's range: [0] = x, [1] = y */
+    uint32_t hat;               /* D-pad directions (P_UP..P_RIGHT) held on the hat */
+    uint32_t stick[2];          /* ... on the left stick [0] and (built-in sticks only) the right one [1] */
+    int lo[4], hi[4];           /* the sticks' ranges: [0] x, [1] y, [2] right x, [3] right y */
+    int builtin;                /* 1 = the console's own sticks (console.conf stick_devices) */
 } Pad;
+
+/* ---------- the console's own analog sticks ----------
+ * console.conf "stick_devices" names them (the RK3326 console: adc-joystick).
+ * They have no buttons, so the controller rule below would skip them; here
+ * they are taken anyway, and BOTH sticks work as the D-pad. Boards wire their
+ * sticks differently, so three per-console switches (yes / no, default no):
+ *   stick_swap_xy    the x and y numbers are the other way round
+ *   stick_invert_x   pushing right gives the low numbers
+ *   stick_invert_y   pushing down gives the low numbers
+ * The HiChip console has no such setting: nothing changes there. */
+static int builtin_stick(const char *name)
+{
+    return name && name[0] && console_conf_list_has(console_conf_get("stick_devices", ""), name);
+}
+
+static int conf_yes(const char *key)
+{
+    const char *v = console_conf_get(key, "no");
+    return !strcmp(v, "yes") || !strcmp(v, "1");
+}
 
 static Pad pads[GAMEPAD_MAX];
 static int pad_count;
@@ -113,7 +136,8 @@ static uint32_t to_console(uint32_t p)
 static void send_changes(void)
 {
     uint32_t want = 0;
-    for (int i = 0; i < pad_count; i++) want |= to_console(pads[i].pressed | pads[i].hat | pads[i].stick);
+    for (int i = 0; i < pad_count; i++)
+        want |= to_console(pads[i].pressed | pads[i].hat | pads[i].stick[0] | pads[i].stick[1]);
     if (!out_fn || want == sent) return;
     for (int c = 0; c < C_COUNT; c++)
         if ((want ^ sent) & BIT(c)) out_fn(console_key[c], (want & BIT(c)) ? 1 : 0);
@@ -123,17 +147,30 @@ static void send_changes(void)
 
 /* One stick axis -> its two directions. Pushed more than half way = held;
  * it is let go again below 30 %, so a stick resting near the line does not
- * flicker. axis 0 = left/right, 1 = up/down. */
-static uint32_t stick_dirs(const Pad *p, int axis, int value)
+ * flicker. ax = which range (0..3, see Pad.lo); dir 0 = left/right, 1 = up/down;
+ * held = the directions this stick holds now. */
+static uint32_t stick_dirs(const Pad *p, int ax, int dir, uint32_t held, int value)
 {
-    uint32_t low = BIT(axis ? P_UP : P_LEFT), high = BIT(axis ? P_DOWN : P_RIGHT);
-    int half = (p->hi[axis] - p->lo[axis]) / 2;
+    uint32_t low = BIT(dir ? P_UP : P_LEFT), high = BIT(dir ? P_DOWN : P_RIGHT);
+    int half = (p->hi[ax] - p->lo[ax]) / 2;
     if (half <= 0) return 0;                         /* (no such stick) */
-    int d = value - (p->lo[axis] + half);            /* how far from the middle */
+    int d = value - (p->lo[ax] + half);              /* how far from the middle */
     uint32_t now = 0;
-    if (d <= -half / 2 || (d < -half * 3 / 10 && (p->stick & low))) now |= low;
-    if (d >= half / 2 || (d > half * 3 / 10 && (p->stick & high))) now |= high;
+    if (d <= -half / 2 || (d < -half * 3 / 10 && (held & low))) now |= low;
+    if (d >= half / 2 || (d > half * 3 / 10 && (held & high))) now |= high;
     return now;
+}
+
+/* one stick axis moved: ax 0/1 = left stick x/y, 2/3 = right stick x/y */
+static void stick_moved(Pad *p, int ax, int value)
+{
+    int s = ax / 2, dir = ax % 2;
+    if (p->builtin) {                                /* the console's own wiring (console.conf) */
+        if (conf_yes("stick_swap_xy")) dir ^= 1;
+        if (conf_yes(dir ? "stick_invert_y" : "stick_invert_x")) value = p->lo[ax] + p->hi[ax] - value;
+    }
+    uint32_t mask = dir ? (BIT(P_UP) | BIT(P_DOWN)) : (BIT(P_LEFT) | BIT(P_RIGHT));
+    p->stick[s] = (p->stick[s] & ~mask) | stick_dirs(p, ax, dir, p->stick[s], value);
 }
 
 /* the hat (most controllers' D-pad): -1, 0 or 1 on each axis */
@@ -157,8 +194,10 @@ static void pad_event(Pad *p, int type, int code, int value)
     } else if (type == EV_ABS) {
         if (code == ABS_HAT0X) p->hat = (p->hat & ~across) | hat_dirs(0, value);
         else if (code == ABS_HAT0Y) p->hat = (p->hat & ~updown) | hat_dirs(1, value);
-        else if (code == ABS_X) p->stick = (p->stick & ~across) | stick_dirs(p, 0, value);
-        else if (code == ABS_Y) p->stick = (p->stick & ~updown) | stick_dirs(p, 1, value);
+        else if (code == ABS_X) stick_moved(p, 0, value);
+        else if (code == ABS_Y) stick_moved(p, 1, value);
+        else if (code == ABS_RX && p->builtin) stick_moved(p, 2, value);   /* (a controller's right stick: ignored) */
+        else if (code == ABS_RY && p->builtin) stick_moved(p, 3, value);
     }
 }
 
@@ -168,7 +207,7 @@ static void read_state(Pad *p)
 {
     unsigned char down[KEY_MAX / 8 + 1] = { 0 };
     struct input_absinfo a;
-    p->pressed = p->hat = p->stick = 0;
+    p->pressed = p->hat = p->stick[0] = p->stick[1] = 0;
     if (ioctl(p->fd, EVIOCGKEY(sizeof down), down) >= 0)
         for (int i = 0; i < BUTTON_MAP_N; i++)
             if (has_bit(down, sizeof down, button_map[i].code)) p->pressed |= BIT(button_map[i].button);
@@ -176,6 +215,9 @@ static void read_state(Pad *p)
     if (ioctl(p->fd, EVIOCGABS(ABS_HAT0Y), &a) == 0) pad_event(p, EV_ABS, ABS_HAT0Y, a.value);
     if (ioctl(p->fd, EVIOCGABS(ABS_X), &a) == 0) { p->lo[0] = a.minimum; p->hi[0] = a.maximum; pad_event(p, EV_ABS, ABS_X, a.value); }
     if (ioctl(p->fd, EVIOCGABS(ABS_Y), &a) == 0) { p->lo[1] = a.minimum; p->hi[1] = a.maximum; pad_event(p, EV_ABS, ABS_Y, a.value); }
+    if (!p->builtin) return;
+    if (ioctl(p->fd, EVIOCGABS(ABS_RX), &a) == 0) { p->lo[2] = a.minimum; p->hi[2] = a.maximum; pad_event(p, EV_ABS, ABS_RX, a.value); }
+    if (ioctl(p->fd, EVIOCGABS(ABS_RY), &a) == 0) { p->lo[3] = a.minimum; p->hi[3] = a.maximum; pad_event(p, EV_ABS, ABS_RY, a.value); }
 }
 
 /* the status file: one connected controller's name a line (Settings > Controls
@@ -186,7 +228,8 @@ static void write_status(void)
     snprintf(tmp, sizeof tmp, "%s.new", gamepad_status_file);
     FILE *f = fopen(tmp, "w");
     if (!f) return;
-    for (int i = 0; i < pad_count; i++) fprintf(f, "%s\n", pads[i].name);
+    for (int i = 0; i < pad_count; i++)
+        if (!pads[i].builtin) fprintf(f, "%s\n", pads[i].name);   /* (the console's own sticks are no "controller") */
     fclose(f);
     rename(tmp, gamepad_status_file);
 }
@@ -246,11 +289,14 @@ static void look_for_pads(void)
         int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) continue;
         ioctl(fd, EVIOCGNAME(sizeof name - 1), name);
-        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys) < 0 || !gamepad_is_controller(name, keys, sizeof keys)) {
+        int builtin = builtin_stick(name);
+        if (!builtin && (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys) < 0 || !gamepad_is_controller(name, keys, sizeof keys))) {
             close(fd);
             continue;
         }
-        read_state(add_pad(fd, n, name));
+        Pad *p = add_pad(fd, n, name);
+        p->builtin = builtin;
+        read_state(p);
         found = 1;
     }
     looked_at_ms = now_ms();
@@ -356,8 +402,9 @@ int gamepad_test_attach(const char *name, int fd, int stick_min, int stick_max)
     if (pad_count >= GAMEPAD_MAX) return -1;
     if (fd >= 0) fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
     Pad *p = add_pad(fd, -1, name);
-    p->lo[0] = p->lo[1] = stick_min;
-    p->hi[0] = p->hi[1] = stick_max;
+    p->builtin = builtin_stick(name);                 /* (console.conf stick_devices, like look_for_pads) */
+    p->lo[0] = p->lo[1] = p->lo[2] = p->lo[3] = stick_min;
+    p->hi[0] = p->hi[1] = p->hi[2] = p->hi[3] = stick_max;
     write_status();
     return pad_count - 1;
 }

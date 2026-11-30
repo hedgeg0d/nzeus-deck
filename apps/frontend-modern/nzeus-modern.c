@@ -284,6 +284,10 @@ static const struct { int code, id; const char *name; } keymap[] = {
 /* only the console's own button devices (a USB keyboard's Enter must not be START).
  * The HiChip default; console.conf "button_devices" names another console's. */
 #define DEFAULT_BUTTON_DEVICES "r36s-keys,serializer-keys,r36s-power-button"
+/* the game controller helper's virtual button device (see "game controllers"
+ * below). It keeps the HiChip's button name on every console, so it is always
+ * one of ours, also where console.conf names other button devices. */
+#define VIRTUAL_BUTTONS "r36s-keys"
 
 #define MAX_DEVICES 8
 /* ids: the buttons this device has; held: the ones held on it now */
@@ -314,7 +318,8 @@ static void open_buttons(void)
         int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) continue;
         ioctl(fd, EVIOCGNAME(sizeof name - 1), name);
-        if (!console_conf_list_has(console_conf_get("button_devices", DEFAULT_BUTTON_DEVICES), name)) { close(fd); continue; }
+        if (strcmp(name, VIRTUAL_BUTTONS) &&
+            !console_conf_list_has(console_conf_get("button_devices", DEFAULT_BUTTON_DEVICES), name)) { close(fd); continue; }
         ioctl(fd, EVIOCGBIT(EV_KEY, sizeof caps), caps);
         struct input_id id;
         memset(&id, 0, sizeof id);
@@ -451,8 +456,7 @@ static void close_buttons(void)
  * The device is there as long as the helper runs (no controller = no keys).
  * The helper ends with the Deck: stop_pad_helper(), or the kernel tells it
  * when the Deck is gone (PR_SET_PDEATHSIG). */
-#define VIRTUAL_BUTTONS "r36s-keys"
-static int vbuttons = -1;                     /* the virtual device (only the helper writes to it) */
+static int vbuttons = -1;                    /* the virtual device (only the helper writes to it) */
 static pid_t pad_helper = -1;                 /* the helper process */
 static volatile sig_atomic_t pad_running = 1; /* (in the helper) 0 = stop */
 static void pad_stop(int sig) { (void)sig; pad_running = 0; }
