@@ -371,9 +371,12 @@ for f in etc/inittab etc/fstab etc/init.d/nzeus-rootfs usr/local/sbin/nzeus-root
          usr/local/lib/nzeus/usbnet/usbnet-up.sh etc/nzeus-rootfs-release root/.ssh/authorized_keys \
          usr/local/bin/usb-host-trial usr/local/bin/wifi-up usr/local/sbin/nz-cdeject usr/local/sbin/usb-regs \
          usr/local/lib/nzeus/usbhost/udhcpc.script usr/local/lib/nzeus/usbhost/wifi.conf.example \
-         usr/local/lib/nzeus/usbmtp/usb-mtp.sh usr/local/sbin/umtprd usr/local/bin/usb-mtp etc/nzeus/mtp-at-boot; do
+         usr/local/lib/nzeus/usbmtp/usb-mtp.sh usr/local/sbin/umtprd usr/local/bin/usb-mtp; do
     ok "apply-overlay debian: /$f" "test -f '$R/$f'"
 done
+# beta 5: the file transfer is in the image but OFF (on BLACK about 1 in 30 commands from
+# the PC is taken by the USB controller and never answered; see INSTALL.md)
+ok "usbmtp: switched off at power-on (no /etc/nzeus/mtp-at-boot)" "! test -e '$R/etc/nzeus/mtp-at-boot'"
 ok "modes: init.d + sbin 755, fstab 644, root 700, .ssh 700, authorized_keys 600" \
     "test \$(stat -c %a '$R/etc/init.d/nzeus-rootfs') = 755 && test \$(stat -c %a '$R/usr/local/sbin/nzeus-clock') = 755 && test \$(stat -c %a '$R/etc/fstab') = 644 && test \$(stat -c %a '$R/root') = 700 && test \$(stat -c %a '$R/root/.ssh') = 700 && test \$(stat -c %a '$R/root/.ssh/authorized_keys') = 600"
 ok "usbnet scripts are unchanged copies" "cmp -s '$REPO/ports/r36s-hichip/usbnet/usbnet-up.sh' '$R/usr/local/lib/nzeus/usbnet/usbnet-up.sh'"

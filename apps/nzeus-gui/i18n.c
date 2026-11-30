@@ -505,8 +505,8 @@ static const struct { const char *en, *ar; } words[] = {
     { "Switch on to use a Bluetooth keyboard, mouse, controller or headphones (starting takes about 10 seconds).",
       "شغله لاستخدام لوحة مفاتيح أو فأرة أو وحدة تحكم أو سماعات Bluetooth (يستغرق التشغيل نحو 10 ثوان)." },
     { "Found %d. Grey ones can't be used here.", "عثر على %d. الرمادية لا يمكن استخدامها هنا." },
-    { "On the PC: copy games in This PC > NZEUS Deck > Games, videos in Videos. ssh nzeus-deck (USB network) or the serial port. For a Wi-Fi/Bluetooth dongle, keyboard or stick: UNPLUG the PC cable, then choose Devices.",
-      "على الكمبيوتر: انسخ الألعاب في This PC > NZEUS Deck > Games، والفيديو في Videos. أو ssh nzeus-deck (شبكة USB) أو المنفذ التسلسلي. لمحول Wi-Fi/Bluetooth أو لوحة مفاتيح أو ذاكرة: افصل كابل الكمبيوتر، ثم اختر الأجهزة." },
+    { "On the PC: add games with add-games.bat or a card reader. ssh nzeus-deck (USB network) or the serial port. For a Wi-Fi/Bluetooth dongle, keyboard or stick: UNPLUG the PC cable, then choose Devices.",
+      "على الكمبيوتر: أضف الألعاب عبر add-games.bat أو قارئ بطاقات. أو ssh nzeus-deck (شبكة USB) أو المنفذ التسلسلي. لمحول Wi-Fi/Bluetooth أو لوحة مفاتيح أو ذاكرة: افصل كابل الكمبيوتر، ثم اختر الأجهزة." },
 };
 #define WORD_COUNT ((int)(sizeof words / sizeof words[0]))
 

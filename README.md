@@ -199,10 +199,11 @@ follow [the checklist](docs/APP-STORE-CONSOLE-CHECKLIST.md).
   hat or left stick is the D-pad; L1, R1, L2, R2, SELECT (Back, Share, -) and
   START (Menu, Options, +) are the console's. Up to 4 at once; Settings >
   Controls lists the connected ones.
-- **Copy games over the USB cable (new, not yet tried on a console):** in PC
-  connection mode the PC shows a portable device **NZEUS Deck** with a **Games**
-  folder, so games can be copied while the console stays on
-  ([how](INSTALL.md#copy-games-over-the-usb-cable)).
+- **Copy games over the USB cable (in the image, switched off for now):** the
+  PC can show a portable device **NZEUS Deck** with **Games** and **Videos**
+  drives, but on a real console it is not reliable yet, so it stays off until
+  the console's USB driver is fixed
+  ([details](INSTALL.md#copy-games-over-the-usb-cable-switched-off-for-now)).
 - **Install:** `install.bat` puts the system on the console's own SD card as two
   image files, and `uninstall.bat` takes it off again.
 

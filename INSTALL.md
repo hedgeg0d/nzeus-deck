@@ -103,29 +103,24 @@ release folder compares your downloaded files.
 
 To go back: `open`, copy the files from `nzeus/backup/` back into `cubegm/`, `close`.
 
-## Copy games over the USB cable
+## Copy games over the USB cable (switched off for now)
 
-**New, not yet tried on a console.** With NZEUS running, you can copy games
-without taking the SD card out:
+The file transfer over the USB cable (the PC shows **NZEUS Deck** with
+**Games**, **Videos** and **SD card** drives, like a phone) is in the image but
+**off**. On a real console it is not reliable yet: about one in 30 commands from
+the PC is taken by the console's USB controller and never answered, so opening
+the device takes 30-50 seconds and copying a file stalls. A USB capture showed
+the same with Linux as the PC, so the fault is on the console side (the USB
+gadget driver); it is being worked on.
 
-1. Plug the console into the PC with the USB-C cable (the data port, the same
-   one the installer uses), then turn it on. Settings > USB must say
-   **PC connection** (every power-on starts that way). If the PC is plugged in
-   more than 3 minutes after power-on, the console has stopped waiting for it:
-   turn the console off and on again with the cable in.
-2. Wait about a minute. The console sets up its USB network first, then
-   **NZEUS Deck** appears in Windows under **This PC** (like a phone or camera).
-   Settings > USB then says "files on".
-3. Open **NZEUS Deck > Games > roms**, open the folder for the system (`psx`,
-   `snes`, `nes`, `gb`, `gbc`, `megadrive`, `mastersystem`, `gamegear`, `sg1000`)
-   and drag your own games in. BIOS files go in **Games > bios**.
+Until then, copy games with `add-games.bat` (it puts the games from the
+release's `games` folder on the card) or straight onto the card with a card
+reader: `nzeus/games/roms/<system>` for games, `nzeus/games/bios` for BIOS files,
+`nzeus/videos` for videos.
 
-The second drive, **SD card**, shows the whole card **read-only**: you can copy
-files off it, but nothing on it can be changed or deleted from the PC, because
-the running system lives there too. While the file transfer is on, the console's
-USB serial port is switched off (the USB port can't do all three at once).
-To switch the file transfer off for good, delete `/etc/nzeus/mtp-at-boot` on the
-console. How it works: [ports/r36s-hichip/usbmtp](ports/r36s-hichip/usbmtp/README.md).
+To try the file transfer anyway: `touch /etc/nzeus/mtp-at-boot` on the console
+and turn it off and on with the PC cable in. How it works:
+[ports/r36s-hichip/usbmtp](ports/r36s-hichip/usbmtp/README.md).
 
 ## What's on the card afterwards
 

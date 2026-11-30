@@ -1,4 +1,0 @@
-# File transfer over the USB cable at power-on (MTP: the PC shows "NZEUS Deck"
-# with the Games folder). Started by nzeus-usbnet-boot once the PC uses the USB
-# network; it takes the place of the USB serial port of the network mode.
-# Delete this file to switch it off (the network keeps its serial port).

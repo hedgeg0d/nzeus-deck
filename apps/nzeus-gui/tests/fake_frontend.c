@@ -5301,7 +5301,7 @@ int main(int argc, char **argv)
               "USB: nzeus-usbmode.sh pc ran; the status line says what is going on (no ADB on this system)");
         WAIT_FOR(strstr(app_settings_bt_note(), "PC mode: unplug the OTG adapter") && strstr(app_settings_bt_note(), "ssh nzeus-deck"));
         check(strstr(app_settings_bt_note(), "PC mode: unplug the OTG adapter, then plug the PC in") &&
-              strstr(app_settings_bt_note(), "On the PC: copy games in This PC > NZEUS Deck > Games, videos in Videos.") &&
+              strstr(app_settings_bt_note(), "On the PC: add games with add-games.bat or a card reader.") &&
               strstr(app_settings_bt_note(), "ssh nzeus-deck (USB network) or the serial port"),
               "USB: its last line + what to do on the PC (ssh nzeus-deck) are shown");
         if (system("printf 'mode=pc\\npc=connected\\nadb=off\\nip=192.168.77.1\\n' > /tmp/fake_usb/status") != 0) {}

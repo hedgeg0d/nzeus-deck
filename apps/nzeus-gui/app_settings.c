@@ -1257,7 +1257,7 @@ static void usb_tick(void)
     show_values();
     int st = usbmode_state();
     snprintf(msg, sizeof msg, "%s%s%s", usbmode_note(), usbmode_note()[0] ? "\n" : "",
-             tr(st == USBM_PC ? "On the PC: copy games in This PC > NZEUS Deck > Games, videos in Videos. "
+             tr(st == USBM_PC ? "On the PC: add games with add-games.bat or a card reader. "
                                 "ssh nzeus-deck (USB network) or the serial port. "
                                 "For a Wi-Fi/Bluetooth dongle, keyboard or stick: UNPLUG the PC cable, then choose Devices."
               : st == USBM_MISSING ? "The USB files are missing (/usr/local/lib/nzeus/deck-bin)."
