@@ -2,6 +2,9 @@
 #define NZEUS_HOME_H
 #include <stddef.h>
 
+/* Private environment query shared by the modern frontend and core. */
+#define NZ_ENV_GET_POWER 0x4e5a0001u
+
 /* Buttons, after the console's raw button bits are mapped. */
 enum {
     NZ_KEY_UP, NZ_KEY_DOWN, NZ_KEY_LEFT, NZ_KEY_RIGHT,
@@ -18,8 +21,11 @@ enum {
     APP_COUNT,
     /* the extra tools (desktop start menu; not on the home grid) */
     APP_TASKMGR = APP_COUNT, APP_CALCULATOR, APP_NOTES, APP_CLOCK, APP_IMAGES, APP_WHATSAPP,
-    APP_PROBE, APP_DEVTOOLS, APP_HEALTH, APP_BTSCAN, APP_UPDATE,
-    APP_ALL_COUNT
+    APP_PROBE, APP_DEVTOOLS, APP_HEALTH, APP_BTSCAN, APP_UPDATE, APP_APPSTORE,
+    APP_ALL_COUNT,
+    /* the program screen (app_runprog.c): the App Store and Home tiles open it with
+     * a program, so it is in no menu or list (it comes after APP_ALL_COUNT) */
+    APP_RUNPROG = APP_ALL_COUNT
 };
 
 /* Called when an app is opened. Return 1 if the app was started, 0 if it
@@ -28,6 +34,7 @@ typedef int (*home_open_fn)(int app);
 
 void home_create(void);                         /* build the home screen on the current screen */
 void home_key(int key);                         /* one button press (handheld mode) */
+void home_buttons(unsigned held);               /* the buttons held now, 1 bit per NZ_KEY_ (every frame) */
 void home_set_status(const char *clock, int battery_percent, int wifi_on);
 void home_set_charging(int on);
 void home_battery_text(char *out, size_t n, int battery_percent, int is_charging);   /* (also the desktop) */
@@ -36,6 +43,18 @@ void home_set_badge(const char *text);           /* NULL hides it */
 const char *home_badge_text(void);               /* its text, "" when hidden (tests) */
 const char *home_app_name(int app);
 int  home_selected(void);
-int  home_app_icon(int app);                     /* ICON_* for an app (icons.h) */                        /* the selected tile (for tests) */
+int  home_app_icon(int app);                     /* ICON_* for an app (icons.h) */
+void home_refresh(void);                         /* the App Store changed its Home tiles (home.txt) */
+/* Home pages: page 1 = the 12 apps, page 2 = the App Store tile + programs, ... */
+int  home_page(void);                            /* the page shown, 1 = the first (tests) */
+int  home_page_count(void);                      /* how many pages there are (tests) */
+const char *home_category_key(int category);    /* an App Store category's picture ("cat-games"), iconpack.h */
+const char *home_app_pack_key(int app);          /* the app's picture in the icon packs (iconpack.h), NULL = none */
+const void *home_tile_icon_src(int i);
+int home_tile_badge(int i);                      /* 1 = tile i shows "not installed yet" (tests) */           /* tile i's icon picture (tests) */
+const char *home_tile_name(int i);               /* tile i's name on the page shown, NULL = none (tests) */
+struct _lv_obj_t *home_hint_row(void);           /* the hint bar's row of buttons + words (tests) */
+struct _lv_obj_t *home_tile_obj(int i);          /* tile i of the page shown: its icon, then its name (tests) */
+void home_dots(int *count, int *lit);            /* the page dots: how many, which one is lit (tests) */
 
 #endif

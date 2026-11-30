@@ -1,6 +1,6 @@
 # The list of NZEUS GUI source files, shared by build_nzeus_modern.sh (the
 # console program), build_nzeus_gui.sh (the PC tests) and
-# test_nzeus_gui_mutations.sh (add every new .c file here).
+# tools/gui/test_nzeus_gui_mutations.sh (add every new .c file here).
 # UI_FILES:      the screens and built-in apps (the PC preview uses only these)
 # CONSOLE_FILES: the console glue around them (libretro core, USB mouse/keyboard)
 # hw.c + hw_modern.c: the console's hardware on the SD Debian (Linux 7.2)
@@ -10,10 +10,13 @@ UI_FILES="theme.c settings.c icons.c font_mono24.c hw.c hw_modern.c console_conf
           app_editor.c editor.c highlight.c"
 # the Car app: the any-car scanner (carscan.c, Ford names in fordscan.c) + the PDF report maker.
 # (carscan_sample.c, the sample scan, is NOT here: only the report's PC test uses it -
-#  build_carreport_test.sh compiles it itself - so it never reaches the console.)
+#  tools/gui/build_carreport_test.sh compiles it itself - so it never reaches the console.)
 UI_FILES="$UI_FILES dtc_db.c carsum.c carscan.c fordscan.c carlog.c carreport.c carreport_text.c carreport_pdf.c font_report.c"
-# Bluetooth keyboards and mice (the Settings app's Bluetooth section)
-UI_FILES="$UI_FILES bt.c"
+# Bluetooth keyboards and mice (the Settings app's Bluetooth section) + headphones (btaudio.c)
+UI_FILES="$UI_FILES bt.c btaudio.c btcopy.c"
+# USB and Bluetooth game controllers as the console's buttons (nzeus-modern's helper
+# process reads them; Settings > Controls lists them)
+UI_FILES="$UI_FILES gamepad.c"
 CONSOLE_FILES="core.c usbmouse.c usbkbd.c"
 # other people's code, used as it is (compiled without our warning checks)
 THIRD_FILES="vterm/src/encoding.c vterm/src/keyboard.c vterm/src/mouse.c vterm/src/parser.c
@@ -25,8 +28,12 @@ THIRD_FILES="$THIRD_FILES libmad/bit.c libmad/fixed.c libmad/frame.c libmad/huff
 UI_FILES="$UI_FILES usbmode.c"
 # Arabic text on labels (WhatsApp, list rows) and the WhatsApp app (talks to the PC's bridge)
 UI_FILES="$UI_FILES artext.c app_whatsapp.c"
+# NZEUS's own menus in English or Arabic (Settings > Appearance > Language): the words table
+UI_FILES="$UI_FILES i18n.c"
 # emoji pictures inside text (artext.c puts them in the font chain)
 UI_FILES="$UI_FILES emoji.c"
+# the icon packs (Glossy / Flat pictures; Settings > Appearance > Icons)
+UI_FILES="$UI_FILES iconpack.c"
 # the NZEUS Probe: a Pico/STM32 measuring board on USB (probe.c reads its answers, app_probe.c is the screen)
 UI_FILES="$UI_FILES probe.c app_probe.c"
 # the Dev toolbox (Tools list): devtools.c does the work, app_devtools.c is the screen
@@ -39,6 +46,11 @@ UI_FILES="$UI_FILES wifiinfo.c"
 UI_FILES="$UI_FILES btinfo.c app_btscan.c"
 # Update NZEUS over Wi-Fi (Tools list): the screen; the work is core/deck-modern/nzeus-update.sh
 UI_FILES="$UI_FILES app_update.c"
+# the App Store (Tools list): the screen; the work is core/deck-modern/nzeus-apps.sh.
+# app_runprog.c: the full-screen program screen it opens programs in
+UI_FILES="$UI_FILES app_appstore.c app_runprog.c"
+# the App Store's list of programs (catalog.tsv) and the Home pages' tiles (home.txt)
+UI_FILES="$UI_FILES appstore.c nzapps.c"
 # Files' PDF reader: Poppler renders one bounded page outside the GUI.
 UI_FILES="$UI_FILES pdfreader.c"
 UI_FILES="$UI_FILES carsupport.c"

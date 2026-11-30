@@ -51,7 +51,12 @@ void theme_init(void);                   /* after lv_init(): loads the saved the
 const NzTheme *theme(void);              /* the theme in use */
 const NzTheme *theme_get(int index);     /* any theme (for the picker's previews) */
 int  theme_index(void);
-void theme_set(int index);               /* switch live, and save the choice */
+void theme_set(int index);               /* switch live, and save it as the theme of the mode in use */
+/* Handheld and desktop mode each have their own theme: settings.ini theme=
+ * (Home, default Original) and desk_theme= (the desktop, default Retro Blue).
+ * ui_set_mode() calls this when the mode changes: that mode's theme, live. */
+void theme_use_mode(int desktop);
+int  theme_saved_for(int desktop);       /* the theme a mode has (index) */
 void theme_on_change(void (*fn)(void));  /* fn runs after every theme change */
 lv_color_t th_color(uint32_t rgb);       /* 0xRRGGBB -> LVGL colour */
 
@@ -88,6 +93,7 @@ enum {
 lv_style_t *th_style(int s);
 void th_add(lv_obj_t *o, int s);                           /* to the main part */
 void th_add_to(lv_obj_t *o, int s, lv_style_selector_t sel); /* e.g. LV_STATE_CHECKED */
+void th_remove(lv_obj_t *o, int s);                        /* takes th_add's style off again */
 lv_obj_t *th_label(lv_obj_t *parent, const char *text, int s);
 lv_obj_t *th_box(lv_obj_t *parent, int s);                 /* a plain object with one style */
 

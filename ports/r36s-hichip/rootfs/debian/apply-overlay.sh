@@ -11,6 +11,9 @@
 #   ../../usbhost/ scripts            -> /usr/local/lib/nzeus/usbhost/ (unchanged copies)
 #   ../../usbhost/nz-cdeject-mipsel, usb-regs-mipsel
 #                                    -> /usr/local/sbin/nz-cdeject, usb-regs (sha256 checked)
+#   ../../usbmtp/usb-mtp.sh          -> /usr/local/lib/nzeus/usbmtp/ (unchanged copy)
+#   ../../usbmtp/umtprd-mipsel       -> /usr/local/sbin/umtprd (sha256 checked; the file
+#                                       transfer over the USB cable, build-umtprd.sh)
 #   ../../usbnet/dropbear/dropbearmulti-modern-mipsel
 #                                    -> /usr/local/sbin/dropbearmulti-modern (sha256 checked)
 #   ../../../../core/deck-modern/ (required-files.txt)
@@ -21,6 +24,12 @@
 #                                    -> /usr/local/lib/nzeus/python-examples/ (the Python app's examples)
 #   emoji pack (tools/make_emoji.py) -> /usr/local/lib/nzeus/emoji/ (skipped with a warning if
 #                                       not made; nzeus-deck links NZ_DIR/emoji to it)
+#   ../../../../core/deck-modern/appstore/catalog.tsv (debian only; required)
+#                                    -> /usr/local/lib/nzeus/appstore/catalog.tsv (the App Store's
+#                                       list) + image-packages.txt (from ROOT's dpkg list)
+#   ../../../../core/deck-modern/appstore/nzeus-apps.tsv (debian only; when there)
+#                                    -> /usr/local/lib/nzeus/appstore/nzeus-apps.tsv (NZEUS apps:
+#                                       pinned community releases, design section 13)
 #   nzeus-modern (static)            -> /usr/local/bin/nzeus-modern
 #   /etc/nzeus-rootfs-release        (the RAM system checks NZEUS_ROOTFS_LAYOUT=1)
 #   NZ_AUTHORIZED_KEYS=FILE          -> /root/.ssh/authorized_keys (public keys only;
@@ -32,7 +41,9 @@
 #
 # Environment: NZ_MODERN_BIN (default apps/frontend-modern/mips/nzeus-modern, else
 # the cloud test build nzeus-modern-cloud with a warning), NZ_AUTHORIZED_KEYS,
-# NZ_EMOJI_DIR (default core/deck-modern/build/emoji, made by tools/make_emoji.py).
+# NZ_EMOJI_DIR (default core/deck-modern/build/emoji, made by tools/make_emoji.py),
+# NZ_CATALOG (default core/deck-modern/appstore/catalog.tsv), NZ_APPSTORE_UNTESTED=1
+# (a test image: the App Store list may have fewer than 10 Tested programs).
 # POSIX sh (dash). Exit 1 on any problem.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -46,6 +57,24 @@ die() { echo "apply-overlay: $*" >&2; exit 1; }
 case "$FLAVOUR" in debian|buildroot) ;; *) die "flavour must be debian or buildroot" ;; esac
 test -d "$ROOT" || die "$ROOT is not a folder"
 case "$(cd "$ROOT" && pwd)" in /) die "refusing to write into / of this PC" ;; esac
+
+# The App Store's list (Debian only), checked before anything is written. The
+# release rule (design, section 8): no release until at least 10 programs have
+# been tried on a real console (label T in the list). A test image says so.
+if test "$FLAVOUR" = debian; then
+    CAT=${NZ_CATALOG:-$REPO/core/deck-modern/appstore/catalog.tsv}
+    test -f "$CAT" || die "no App Store list $CAT (make it with tools/appstore/build_catalog.py)"
+    head -n 1 "$CAT" | grep -q '^#nzeus-appstore 1 ' || die "$CAT is not an App Store list (wrong first line)"
+    tested=$(awk -F '\t' 'NR > 1 && $4 == "T" { n++ } END { print n + 0 }' "$CAT")
+    if test "$tested" -lt 10 && test "${NZ_APPSTORE_UNTESTED:-0}" != 1; then
+        die "the App Store list has $tested Tested programs; a release needs at least 10 (try them on a console, add them to tools/appstore/tested.txt, rebuild the list). For a test image, set NZ_APPSTORE_UNTESTED=1"
+    fi
+    test "$tested" -ge 10 || echo "apply-overlay: WARNING: test image: the App Store list has only $tested Tested programs (NZ_APPSTORE_UNTESTED=1)"
+    NZAPPS=${NZ_NZAPPS:-$REPO/core/deck-modern/appstore/nzeus-apps.tsv}
+    if test -f "$NZAPPS"; then
+        head -n 1 "$NZAPPS" | grep -q '^#nzeus-apps 1' || die "$NZAPPS is not a list of NZEUS apps (wrong first line)"
+    fi
+fi
 
 # put SRC DEST MODE: copy one file, refusing Windows line ends in text files
 put() {
@@ -98,6 +127,20 @@ for b in nz-cdeject usb-regs; do
     test -n "$want" && test "$want" = "$got" || die "$b-mipsel does not match ports/r36s-hichip/usbhost/SHA256SUMS"
     put "$UHDIR/$b-mipsel" "$ROOT/usr/local/sbin/$b" 755
 done
+
+# File transfer over the USB cable (MTP: the PC shows "NZEUS Deck"), see
+# ports/r36s-hichip/usbmtp/README.md: the script, unchanged, and umtprd
+# (uMTP-Responder, static MIPS, made by build-umtprd.sh), checked
+MTDIR=$REPO/ports/r36s-hichip/usbmtp
+put "$MTDIR/usb-mtp.sh" "$ROOT/usr/local/lib/nzeus/usbmtp/usb-mtp.sh" 755
+want=$(awk '$2 == "umtprd-mipsel" { print $1 }' "$MTDIR/SHA256SUMS")
+test -f "$MTDIR/umtprd-mipsel" || die "missing $MTDIR/umtprd-mipsel (make it with: bash ports/r36s-hichip/usbmtp/build-umtprd.sh)"
+got=$(sha256sum "$MTDIR/umtprd-mipsel" | cut -d' ' -f1)
+test -n "$want" && test "$want" = "$got" || die "umtprd-mipsel does not match ports/r36s-hichip/usbmtp/SHA256SUMS"
+put "$MTDIR/umtprd-mipsel" "$ROOT/usr/local/sbin/umtprd" 755
+# beta 5: the file transfer is OFF at power-on (not reliable on a real console yet,
+# INSTALL.md). Reused build roots still have the old on-switch: remove that exact file.
+rm -f "$ROOT/etc/nzeus/mtp-at-boot"
 
 # NZEUS Deck's helper programs for the SD Debian (core/deck-modern/README.md):
 # the Deck runs NZ_DIR/bin/<helper>; nzeus-deck links that folder to here.
@@ -205,6 +248,47 @@ elif test -n "${NZ_AUTHORIZED_KEYS:-}"; then
     echo "apply-overlay: $(grep -c -E '^(ssh-|ecdsa-)' "$k") SSH public key(s) installed for root"
 else
     echo "apply-overlay: no NZ_AUTHORIZED_KEYS: SSH stays off until /root/.ssh/authorized_keys exists"
+fi
+
+# The App Store (Debian only: it installs with apt). Its list of programs is
+# made on the PC by tools/appstore/build_catalog.py; an image without it would
+# show an empty store, so it is required. image-packages.txt = the packages
+# already in this image (bare names, one per line): nzeus-apps.sh never
+# removes those.
+if test "$FLAVOUR" = debian; then
+    AS=$ROOT/usr/local/lib/nzeus/appstore      # (CAT was checked at the start)
+    put "$CAT" "$AS/catalog.tsv" 644
+    test -f "$NZAPPS" && put "$NZAPPS" "$AS/nzeus-apps.tsv" 644     # (checked at the start)
+    ST=$ROOT/var/lib/dpkg/status
+    test -s "$ST" || die "no Debian package list $ST (the packages must be installed first)"
+    # one name per installed package: its Status line ends "ok installed"
+    # ("install ok installed", or "hold ok installed" for a held one). dpkg's
+    # list is blocks of lines, a blank line between packages.
+    awk '/^Package: / { p = $2 }
+         /^Status: /  { s = $0 }
+         /^$/         { if (p != "" && s ~ / ok installed$/) print p; p = ""; s = "" }
+         END          { if (p != "" && s ~ / ok installed$/) print p }' "$ST" |
+        LC_ALL=C sort -u > "$AS/image-packages.txt"
+    test -s "$AS/image-packages.txt" || die "no installed packages found in $ST"
+    chmod 644 "$AS/image-packages.txt"
+    echo "apply-overlay: App Store: $(($(wc -l < "$CAT") - 1)) programs listed, $(wc -l < "$AS/image-packages.txt") packages in the image"
+fi
+
+# The icon packs (Settings > Appearance > Icons): PNG pictures made on the PC by
+# apps/nzeus-gui/tools/make_icon_packs.py -> /usr/local/lib/nzeus/icons/<pack>/<size>/.
+# Without them the Deck shows its line icons (nothing breaks).
+ICONS=$REPO/core/deck-modern/icons
+if test -d "$ICONS"; then
+    n=0
+    for f in "$ICONS"/*/*/*.png; do              # (not put(): a PNG's header has a CR byte)
+        to=$ROOT/usr/local/lib/nzeus/icons/${f#"$ICONS"/}
+        mkdir -p "$(dirname "$to")"
+        rm -f "$to"
+        cp "$f" "$to"
+        chmod 644 "$to"
+        n=$((n + 1))
+    done
+    echo "apply-overlay: icon packs: $n pictures"
 fi
 
 # identity file checked by the RAM system before switch_root (PLAN.md "Boot flow")

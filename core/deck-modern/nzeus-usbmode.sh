@@ -2,7 +2,8 @@
 # nzeus-usbmode.sh status|pc|host - Settings > USB of NZEUS Deck on the SD
 # Debian (nzeus-modern). apps/nzeus-gui/usbmode.c reads these answers:
 #   status  one fact per line: mode=pc|host, pc=connected|waiting, adb=off,
-#           ip=..., devices=N, error=..., event=...
+#           ip=..., mtp=on|off (the file transfer, ports/r36s-hichip/usbmtp),
+#           devices=N, error=..., event=...
 #   host    "Devices" mode: the USB-C port becomes a USB host (OTG adapter:
 #           Wi-Fi/Bluetooth dongle, keyboard, mouse, stick). Uses the proven
 #           usb-host-trial.sh (ports/r36s-hichip/usbhost): the Deck's own "switch"
@@ -30,6 +31,7 @@ USBDEV=${NZ_USBDEV:-/sys/bus/usb/devices}
 NET=${NZ_SYSNET:-/sys/class/net}
 HERE=$(cd "$(dirname "$0")" && pwd)
 WAIT=${NZ_SWITCH_WAIT:-25}
+MTP=${NZ_USBMTP:-/usr/local/lib/nzeus/usbmtp/usb-mtp.sh}
 
 role() { cat "$SW/role" 2>/dev/null; }
 
@@ -67,6 +69,8 @@ do_status() {
     echo "adb=off"
     a=$(ip4 usb0)
     echo "ip=${a:-none}"
+    # the file transfer: the PC shows "NZEUS Deck" with the Games folder
+    if test -f "$MTP"; then sh "$MTP" status | grep '^mtp=' | head -n 1; else echo "mtp=off"; fi
     return 0
 }
 

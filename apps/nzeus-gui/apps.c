@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include "lvgl.h"
 #include "apps.h"
+#include "i18n.h"
 #include "home.h"
 #include "ui.h"
 #include "desktop.h"
@@ -17,7 +18,7 @@
 #include "theme.h"
 
 #define HEADER_H  30
-#define MAX_APPS  24
+#define MAX_APPS  32
 #define MAX_STACK 8
 
 static NzApp *registry[MAX_APPS];
@@ -94,23 +95,49 @@ void apps_keypad_send(uint32_t lv_key)
 lv_group_t *apps_keypad_group(void) { return kp_group; }
 
 /* ---------- hosts: a full-screen view, or a window ---------- */
+
+/* the title bar's insides: icon, name, B = back. Arabic: mirrored (the icon and
+ * the name on the right, the hint on the left) */
+static void fill_title_bar(lv_obj_t *bar, NzApp *a)
+{
+    int rtl = i18n_rtl();
+    lv_obj_clean(bar);
+    lv_obj_t *ic = lv_img_create(bar);
+    lv_img_set_src(ic, icon_get(a->icon, 20));
+    th_add(ic, TS_ICON);
+    lv_obj_align(ic, rtl ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, rtl ? -10 : 10, 0);
+    lv_obj_t *t = th_label(bar, "", TS_TITLE);
+    i18n_label(t, tr(a->title));
+    lv_obj_align(t, rtl ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, rtl ? -38 : 38, 0);
+    static const char *const back[] = { "B", "Back" };
+    lv_obj_t *h = nz_hints(bar, back, 1);
+    lv_obj_align(h, rtl ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, rtl ? 10 : -10, 0);
+}
+
+/* the language changed (or the theme, in Arabic): every open app's title bar again */
+static void titles_changed(void)
+{
+    for (int i = 0; i < app_count; i++) {
+        NzApp *a = registry[i];
+        if (a->root && a->host && !a->in_window && !a->fullscreen) fill_title_bar(lv_obj_get_child(a->host, 0), a);
+    }
+}
+
 static lv_obj_t *make_handheld_view(NzApp *a, lv_obj_t **body)
 {
     lv_obj_t *scr = lv_obj_create(NULL);
     th_add(scr, TS_SCREEN);
     lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
+    if (a->fullscreen) {                           /* the whole screen, no title bar (the program screen) */
+        *body = th_box(scr, -1);
+        lv_obj_set_size(*body, 640, 480);
+        lv_obj_clear_flag(*body, LV_OBJ_FLAG_SCROLLABLE);
+        return scr;
+    }
     lv_obj_t *bar = th_box(scr, TS_BAR);           /* title bar: icon, name, B = back */
     lv_obj_set_size(bar, 640, HEADER_H);
-    lv_obj_t *ic = lv_img_create(bar);
-    lv_img_set_src(ic, icon_get(a->icon, 20));
-    th_add(ic, TS_ICON);
-    lv_obj_align(ic, LV_ALIGN_LEFT_MID, 10, 0);
-    lv_obj_t *t = th_label(bar, a->title, TS_TITLE);
-    lv_obj_align(t, LV_ALIGN_LEFT_MID, 38, 0);
-    static const char *const back[] = { "B", "Back" };
-    lv_obj_t *h = nz_hints(bar, back, 1);
-    lv_obj_align(h, LV_ALIGN_RIGHT_MID, -10, 0);
+    fill_title_bar(bar, a);
 
     *body = th_box(scr, -1);                       /* the app goes here */
     lv_obj_set_pos(*body, 0, HEADER_H);
@@ -198,9 +225,10 @@ void apps_set_title(NzApp *a, const char *title)
     a->title = title;
     if (!a->host) return;
     if (a->in_window) { desktop_set_app_title(a, title); return; }
+    if (a->fullscreen) return;                                /* (no title bar) */
     lv_obj_t *bar = lv_obj_get_child(a->host, 0);             /* make_handheld_view: bar = child 0, */
     lv_obj_t *t = bar ? lv_obj_get_child(bar, 1) : NULL;      /* its title = child 1 (after the icon) */
-    if (t && lv_obj_check_type(t, &lv_label_class)) lv_label_set_text(t, title);
+    if (t && lv_obj_check_type(t, &lv_label_class)) i18n_label(t, tr(title));
 }
 
 /* ---------- routing ---------- */
@@ -231,9 +259,12 @@ void apps_mode_changed(void)
 /* the built-in apps (one file each) */
 extern NzApp app_terminal, app_files, app_editor, app_settings, app_python, app_images, app_wifi, app_media,
              app_arduino, app_car, app_claude, app_electronics, app_web,
-             app_taskmgr, app_calculator, app_notes, app_clock, app_whatsapp, app_probe, app_devtools, app_health, app_btscan, app_update;
+             app_taskmgr, app_calculator, app_notes, app_clock, app_whatsapp, app_probe, app_devtools, app_health, app_btscan, app_update,
+             app_appstore, app_runprog;
 extern int (*files_open_audio_fn)(const char *path);   /* app_files.c */
 int app_media_open(const char *path);                  /* app_media.c */
+extern int (*files_open_video_fn)(const char *path);   /* app_files.c */
+int app_media_open_video(const char *path);            /* app_media.c */
 extern int (*files_open_image_fn)(const char *path);   /* app_files.c */
 int app_images_open(const char *path);                 /* app_images.c */
 extern int (*files_open_text_fn)(const char *path);   /* app_files.c */
@@ -241,6 +272,7 @@ int app_editor_open_file(const char *path);            /* app_editor.c */
 
 void apps_init(void)
 {
+    i18n_on_change(titles_changed);                /* (the title bars follow the language) */
     kp_group = lv_group_create();
     static lv_indev_drv_t kd;
     lv_indev_drv_init(&kd);
@@ -272,7 +304,10 @@ void apps_init(void)
     apps_register(&app_health);
     apps_register(&app_btscan);
     apps_register(&app_update);
+    apps_register(&app_appstore);
+    apps_register(&app_runprog);                     /* (the program screen: no menu opens it) */
     files_open_audio_fn = app_media_open;
+    files_open_video_fn = app_media_open_video;      /* videos play full screen (Media) */
     files_open_image_fn = app_images_open;
     files_open_text_fn = app_editor_open_file;       /* text files open in the Editor */
 }

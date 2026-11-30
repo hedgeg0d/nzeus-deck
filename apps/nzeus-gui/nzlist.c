@@ -3,8 +3,10 @@
 #include "lvgl.h"
 #include "artext.h"
 #include "home.h"
+#include "i18n.h"
 #include "icons.h"
 #include "nzlist.h"
+#include "nzui.h"
 #include "theme.h"
 
 #define MAX_ITEMS 256
@@ -13,6 +15,7 @@ struct NzList {
     lv_obj_t *box;                 /* the scrolling container */
     lv_obj_t *rows[MAX_ITEMS];
     int count, selected, row_h;
+    int rtl;                       /* 1 = rows mirrored for an Arabic screen (nzlist_set_rtl) */
     nzlist_cb cb;
     void *ctx;
 };
@@ -21,6 +24,26 @@ lv_obj_t *nzlist_obj(NzList *l) { return l->box; }
 int nzlist_count(NzList *l) { return l->count; }
 int nzlist_selected(NzList *l) { return l->count ? l->selected : -1; }
 void nzlist_on_activate(NzList *l, nzlist_cb cb, void *ctx) { l->cb = cb; l->ctx = ctx; }
+void nzlist_set_rtl(NzList *l, int on) { if (l) l->rtl = on; }
+
+/* An Arabic list: each title and line under it cut to the room its row has,
+ * with "..." where its words end (on the left for Arabic, on the right for an
+ * English name). The other lists clip at the right edge, as before. */
+void nzlist_fit(NzList *l)
+{
+    if (!l || !l->rtl || !l->count) return;
+    lv_obj_update_layout(l->box);                          /* (once for all the rows) */
+    for (int i = 0; i < l->count; i++) {
+        lv_obj_t *col = lv_obj_get_child(l->rows[i], 1);
+        int w = lv_obj_get_content_width(col);
+        if (w < 40) continue;
+        for (int k = 0; k < 2; k++) {
+            lv_obj_t *t = lv_obj_get_child(col, k);
+            if (lv_obj_has_flag(t, LV_OBJ_FLAG_HIDDEN) || lv_obj_get_width(t) <= w) continue;   /* (fits) */
+            artext_set_line(t, i18n_label_text(t), w);
+        }
+    }
+}
 
 NzList *nzlist_create(lv_obj_t *parent, int row_h)
 {
@@ -66,6 +89,22 @@ static void row_clicked(lv_event_t *e)
         }
 }
 
+/* a small line's text: Arabic joined and right to left (artext.h); other
+ * text exactly as before (a label keeps its own alignment) */
+static void line_text(lv_obj_t *o, const char *text)
+{
+    if (artext_has_arabic(text) || artext_has_arabic(lv_label_get_text(o))) artext_set(o, text, 0);
+    else lv_label_set_text(o, text);
+}
+
+/* a text in a row of a list: an Arabic list keeps the words as given (nzlist_fit
+ * cuts them later), others as before */
+static void row_text(NzList *l, lv_obj_t *o, const char *text)
+{
+    if (l->rtl) i18n_label(o, text);
+    else line_text(o, text);
+}
+
 /* child 0 = icon (or nothing), then the text column, then the right text */
 static lv_obj_t *row_part(NzList *l, int i, int part)
 {
@@ -85,6 +124,10 @@ int nzlist_add(NzList *l, int icon, const char *title, const char *sub, const ch
     lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_hor(r, 10, 0);
     lv_obj_set_style_pad_column(r, 10, 0);
+    if (l->rtl) {                                          /* Arabic: icon on the right, the right text on the left */
+        lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW_REVERSE);
+        lv_obj_set_flex_align(r, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    }
 
     lv_obj_t *ic = lv_img_create(r);                       /* part 0: icon */
     th_add(ic, TS_ICON);
@@ -95,13 +138,16 @@ int nzlist_add(NzList *l, int icon, const char *title, const char *sub, const ch
     lv_obj_set_flex_grow(col, 1);
     lv_obj_set_height(col, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    if (l->rtl) lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);  /* lines at the right */
     /* each line stays one line (width = its text); the column clips what doesn't fit */
     lv_obj_t *t = lv_label_create(col);
-    artext_set(t, title ? title : "", 0);                /* (Arabic: joined, right to left) */
-    lv_obj_t *s = th_label(col, sub ? sub : "", TS_SMALL);
+    if (l->rtl) i18n_label(t, title ? title : "");
+    else artext_set(t, title ? title : "", 0);           /* (Arabic: joined, right to left) */
+    lv_obj_t *s = th_label(col, "", TS_SMALL);
+    row_text(l, s, sub ? sub : "");
     if (!sub) lv_obj_add_flag(s, LV_OBJ_FLAG_HIDDEN);
 
-    th_label(r, right ? right : "", TS_SMALL);             /* part 2: right text */
+    row_text(l, th_label(r, "", TS_SMALL), right ? right : "");   /* part 2: right text */
     lv_obj_add_event_cb(r, row_clicked, LV_EVENT_CLICKED, l);
     l->rows[l->count] = r;
     if (l->count == 0) lv_obj_add_state(r, LV_STATE_CHECKED);
@@ -111,7 +157,7 @@ int nzlist_add(NzList *l, int icon, const char *title, const char *sub, const ch
 void nzlist_set_right(NzList *l, int i, const char *right)
 {
     lv_obj_t *o = row_part(l, i, 2);
-    if (o) lv_label_set_text(o, right);
+    if (o) line_text(o, right);
 }
 
 void nzlist_set_title(NzList *l, int i, const char *title)
@@ -127,6 +173,7 @@ lv_obj_t *nzlist_title_obj(NzList *l, int i)
 }
 
 lv_obj_t *nzlist_right_obj(NzList *l, int i) { return row_part(l, i, 2); }
+lv_obj_t *nzlist_icon_obj(NzList *l, int i) { return row_part(l, i, 0); }
 
 lv_obj_t *nzlist_sub_obj(NzList *l, int i)
 {
@@ -139,7 +186,7 @@ void nzlist_set_sub(NzList *l, int i, const char *sub)
     lv_obj_t *col = row_part(l, i, 1);
     if (!col) return;
     lv_obj_t *s = lv_obj_get_child(col, 1);
-    lv_label_set_text(s, sub);
+    line_text(s, sub);
     lv_obj_clear_flag(s, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -157,3 +204,10 @@ int nzlist_key(NzList *l, int key)
 }
 
 void nzlist_free(NzList *l) { free(l); }
+
+int nzlist_add_hint(NzList *l, int icon, const char *title, const char *sub, const char *right)
+{
+    int i = nzlist_add(l, icon, title, sub, right);
+    if (i >= 0 && sub) nz_button_text(nzlist_sub_obj(l, i), sub);
+    return i;
+}

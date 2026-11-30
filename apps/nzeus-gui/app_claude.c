@@ -86,9 +86,9 @@ const char *claude_connect_script = NZ_DIR "/bin/nzeus-claude-connect.sh";   /* 
 
 /* ---------- settings ---------- */
 static int brain(void) { return settings_get_int("claude_brain", 0) ? 1 : 0; }
-static const char *host(void) { return brain() ? settings_get("claude_phone_host", "192.168.43.1") : settings_get("claude_pc_host", ""); }
+static const char *host(void) { return settings_get(brain() ? "claude_phone_host" : "claude_pc_host", ""); }
 static const char *port(void) { return brain() ? settings_get("claude_phone_port", "8022") : settings_get("claude_pc_port", "22"); }
-static const char *user(void) { return brain() ? settings_get("claude_phone_user", "nzeus") : settings_get("claude_pc_user", ""); }
+static const char *user(void) { return settings_get(brain() ? "claude_phone_user" : "claude_pc_user", ""); }
 
 /* The kernel always has TCP/IP: what matters is whether a network with a
  * way out (a default route) is up. */
@@ -171,10 +171,11 @@ static void fill_rows(void)
     char v[96];
     int sel = nzlist_selected(K.list);
     nzlist_clear(K.list);
-    nzlist_add(K.list, ICON_CLAUDE, "Brain", "where Claude Code runs (A changes it)", brain_names[brain()]);
-    if (!host()[0] || !user()[0]) snprintf(v, sizeof v, "not set yet (A sets it)");
+    nzlist_add_hint(K.list, ICON_CLAUDE, "Brain", "where Claude Code runs ({accept} changes it)", brain_names[brain()]);
+    if (!host()[0] || !user()[0]) snprintf(v, sizeof v, "not set yet ({accept} sets it)");
     else snprintf(v, sizeof v, "%s : %s  (user %s)", host(), port(), user());
-    nzlist_add(K.list, ICON_DESKTOP, "Address", "A changes it", v);
+    int address_row = nzlist_add_hint(K.list, ICON_DESKTOP, "Address", "{accept} changes it", v);
+    if (!host()[0] || !user()[0]) nz_button_text(nzlist_right_obj(K.list, address_row), v);   /* (a hint, not an address) */
     nzlist_add(K.list, ICON_WIFI, "Network", have_tcp() ? "Wi-Fi + TCP/IP" : "join Wi-Fi first (Wi-Fi app), then the internet starts",
                have_tcp() ? "ready" : "no internet yet");
     nzlist_add(K.list, ICON_KEYBOARD, "Keys and setup", "what to copy to the brain, once", NULL);
@@ -268,11 +269,11 @@ static void show_keys(void)
     pub[strcspn(pub, "\r\n")] = 0;
     /* SD Debian: no tunnel back, so no brain key here (CLAUDE-SSH.md) */
     snprintf(text, sizeof text,
-             "1. On the brain, run its setup once (R36S/brain/%s).\n"
+             "1. Set up SSH and Claude Code on your PC or phone.\n"
              "2. Choose a PIN here: it makes this console's key\n   /data/nzeus/deck/nzeus/claude/console_key.pub %s\n"
-             "3. Copy that key to the brain, ending its line in\n   nzeus-console (R36S/linux-port/deck-modern/CLAUDE-SSH.md).\n"
-             "4. Connect.",
-             brain() ? "android/setup.sh" : "pc/setup_pc_ssh.ps1",
+             "3. Add the public key to the host. See\n   core/deck-modern/CLAUDE-SSH.md on GitHub.\n"
+             "4. Set the address and user in the Address row.\n"
+             "5. Connect.",
              pub[0] ? "(made)" : "(not made yet)");
     static const char *const ok[] = { "OK" };
     nz_menu(text, ok, 1, NULL, NULL);
@@ -365,9 +366,9 @@ static void open_terminal(void)
     setenv("COLUMNS", num, 1);
     snprintf(num, sizeof num, "%d", rows);
     setenv("LINES", num, 1);
-    int pty = getenv("NZ_FORCE_PIPES") ? 0 : 1;           /* tests: behave like the console (no PTYs) */
+    int pty = getenv("NZ_FORCE_PIPES") ? 0 : 1;           /* tests: the pipe way (a system without PTYs) */
     if (vtw_spawn(K.vt, argv, pty) != 0) { ui_toast("Could not start the connection"); close_terminal(); return; }
-    vtw_set_raw_pipe(K.vt, !vtw_uses_pty(K.vt));          /* console: pipes, the brain has the terminal */
+    vtw_set_raw_pipe(K.vt, !vtw_uses_pty(K.vt));          /* on pipes: the brain has the terminal */
     K.connected = 1;
     ui_set_badge("CLAUDE");
     show_view(1);                                         /* the chat view first (Y: the terminal) */
@@ -879,7 +880,7 @@ static int key(NzApp *a, int k)
     case NZ_KEY_DOWN:  send_key(KB_DOWN, 0, 0); return 1;
     case NZ_KEY_LEFT:  send_key(KB_LEFT, 0, 0); return 1;
     case NZ_KEY_RIGHT: send_key(KB_RIGHT, 0, 0); return 1;
-    case NZ_KEY_X:     nz_prompt("Type to Claude (then A = Enter)", "", typed, NULL); return 1;
+    case NZ_KEY_X:     nz_prompt("Type to Claude (then {accept} = Enter)", "", typed, NULL); return 1;
     case NZ_KEY_START: open_menu(); return 1;
     default: return 1;
     }

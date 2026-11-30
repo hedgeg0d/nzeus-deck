@@ -31,6 +31,8 @@
 #   NZ_MODERN_BIN=FILE       nzeus-modern program (default: apps/frontend-modern/mips/)
 #   NZ_NO_AUTHORIZED_KEYS=1  generic fresh-card image: remove inherited owner key
 #   NZ_ALLOW_NON_WSL=1       allow a normal Linux PC instead of WSL
+#   NZ_APPSTORE_UNTESTED=1   a test image: allow an App Store list with fewer than 10
+#                            Tested programs (a release needs 10; apply-overlay.sh)
 #
 # Safety: builds files on the PC only. It never writes an SD card, never
 # talks to the console, never flashes or reboots anything (lab rule 8).
@@ -95,7 +97,7 @@ esac
 if test "$(id -u)" != 0; then
     say "needs root for debootstrap/chroot/file owners: asking sudo (your WSL password)"
     exec sudo env NZ_AUTHORIZED_KEYS="${NZ_AUTHORIZED_KEYS:-}" NZ_MODERN_BIN="${NZ_MODERN_BIN:-}" \
-        NZ_NO_AUTHORIZED_KEYS="${NZ_NO_AUTHORIZED_KEYS:-0}" \
+        NZ_NO_AUTHORIZED_KEYS="${NZ_NO_AUTHORIZED_KEYS:-0}" NZ_APPSTORE_UNTESTED="${NZ_APPSTORE_UNTESTED:-0}" \
         NZ_ALLOW_NON_WSL="${NZ_ALLOW_NON_WSL:-0}" bash "$0" "$WORK" $(test $REUSE = 1 && echo --reuse) $(test $PACKAGES = 1 && echo --packages) $(test $PUBLIC = 1 && echo --public-fatroot)
 fi
 

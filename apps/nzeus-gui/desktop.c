@@ -487,16 +487,18 @@ static const char *window_title(int kind)
 
 static void fill_window_text(Window *w)
 {
-    char buf[512];
+    char buf[512], version[96], kernel[72];
+    sysinfo_version(version, sizeof version);           /* "NZEUS Deck v1.0-beta.4" */
+    sysinfo_kernel(kernel, sizeof kernel);
     if (w->kind == WIN_SYSTEM) desktop_sysinfo_fn(buf, sizeof buf);
     else snprintf(buf, sizeof buf,
-                  "NZEUS Deck 0.9\n"
+                  "%s\n"
                   "Made by NZEUS LAB\n\n"
-                  "Linux 4.4 + LVGL 8.3\n"
+                  "Linux %s + LVGL 8.3\n"
                   "Your pocket Linux computer.\n\n"
                   "Your own icons: nzeus/icons/NAME.bmp,\n"
                   "start logo: nzeus/start-icon.bmp\n"
-                  "(pure green = see-through)");
+                  "(pure green = see-through)", version, kernel);
     lv_label_set_text(w->body, buf);
 }
 
@@ -634,7 +636,8 @@ static const char *own_icon_name(int what)
         [APP_CLAUDE] = "claude", [APP_MEDIA] = "media", [APP_WIFI] = "wifi", [APP_SETTINGS] = "settings",
         [APP_TASKMGR] = "taskmanager", [APP_CALCULATOR] = "calculator", [APP_NOTES] = "notes",
         [APP_CLOCK] = "clock", [APP_IMAGES] = "images", [APP_WHATSAPP] = "whatsapp", [APP_PROBE] = "probe",
-        [APP_DEVTOOLS] = "devtools", [APP_HEALTH] = "health", [APP_BTSCAN] = "bluetooth", [APP_UPDATE] = "update" };
+        [APP_DEVTOOLS] = "devtools", [APP_HEALTH] = "health", [APP_BTSCAN] = "bluetooth", [APP_UPDATE] = "update",
+        [APP_APPSTORE] = "appstore" };
     if (what == MENU_SYSTEM) return "system";
     return what >= 0 && what < APP_ALL_COUNT ? names[what] : NULL;
 }

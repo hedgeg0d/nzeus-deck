@@ -324,9 +324,23 @@ printf 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeKeyForTheTestOnlyxxxxxxxxxxxxxx
 EMO=$T/emoji-pack; mkdir -p "$EMO"
 printf '\005\100\000\002ab\rcd' > "$EMO/1f600.bin"; printf 'xyz' > "$EMO/2764.bin"
 printf '2764\n1f600\n' > "$EMO/index.txt"; echo 'Twemoji CC-BY 4.0 (test)' > "$EMO/LICENSE.txt"; echo junk > "$EMO/notes.tmp"
-out=$(NZ_AUTHORIZED_KEYS=$T/test.pub NZ_EMOJI_DIR=$EMO sh "$HERE/apply-overlay.sh" "$R" debian 2>&1); rc=$?
+# the App Store: the GUI tests' small list, and a small dpkg list (one package
+# removed again: it must not count as part of the image; one held: it counts)
+CATF=$REPO/apps/nzeus-gui/tests/appstore_catalog.tsv
+mkdir -p "$R/var/lib/dpkg"
+printf 'Package: bash\nStatus: install ok installed\nVersion: 5.2\n\nPackage: nano\nStatus: deinstall ok config-files\n\nPackage: libc6\nStatus: hold ok installed\n\nPackage: python3\nStatus: install ok installed\n' > "$R/var/lib/dpkg/status"
+# a reused build root from beta 4 still has the file transfer's on-switch (beta 5 turns it off)
+mkdir -p "$R/etc/nzeus" && echo "# old on-switch" > "$R/etc/nzeus/mtp-at-boot"
+# (the small list has 3 Tested programs: a release needs 10, so first refused,
+# then built as a test image with NZ_APPSTORE_UNTESTED=1)
+out=$(NZ_AUTHORIZED_KEYS=$T/test.pub NZ_EMOJI_DIR=$EMO NZ_CATALOG=$CATF sh "$HERE/apply-overlay.sh" "$R" debian 2>&1); rc=$?
+echo "$out" > "$T/overlay-release.out"
+ok "apply-overlay: an App Store list with 3 Tested programs -> refused for a release, says NZ_APPSTORE_UNTESTED=1"     "test $rc != 0 && grep -q 'a release needs at least 10' '$T/overlay-release.out' && grep -q 'NZ_APPSTORE_UNTESTED=1' '$T/overlay-release.out'"
+out=$(NZ_AUTHORIZED_KEYS=$T/test.pub NZ_EMOJI_DIR=$EMO NZ_CATALOG=$CATF NZ_APPSTORE_UNTESTED=1 sh "$HERE/apply-overlay.sh" "$R" debian 2>&1); rc=$?
 echo "$out" | sed 's/^/    /'
 ok "apply-overlay debian: rc 0" "test $rc = 0"
+echo "$out" > "$T/overlay-test.out"
+ok "apply-overlay: a test image says it is one" "grep -q 'WARNING: test image' '$T/overlay-test.out'"
 DB=$R/usr/local/lib/nzeus/deck-bin
 while read -r helper; do
     ok "Deck helper $helper: installed with mode 755" "test -f '$DB/$helper' && test \$(stat -c %a '$DB/$helper') = 755"
@@ -342,15 +356,29 @@ ok "Python examples: all $n_src in /usr/local/lib/nzeus/python-examples, mode 64
 EI=$R/usr/local/lib/nzeus/emoji
 ok "emoji: pictures + index + licence copied byte for byte (a CR byte too), mode 644, nothing else" \
     "cmp -s '$EMO/1f600.bin' '$EI/1f600.bin' && cmp -s '$EMO/2764.bin' '$EI/2764.bin' && cmp -s '$EMO/index.txt' '$EI/index.txt' && test -f '$EI/LICENSE.txt' && ! test -e '$EI/notes.tmp' && test \$(stat -c %a '$EI/1f600.bin') = 644 && test \$(ls '$EI' | wc -l) = 4"
+AS=$R/usr/local/lib/nzeus/appstore
+ok "App Store: the list is in /usr/local/lib/nzeus/appstore, unchanged, mode 644" \
+    "cmp -s '$CATF' '$AS/catalog.tsv' && test \$(stat -c %a '$AS/catalog.tsv') = 644"
+ok "App Store: the NZEUS apps list is there too, unchanged, mode 644" \
+    "cmp -s '$REPO/core/deck-modern/appstore/nzeus-apps.tsv' '$AS/nzeus-apps.tsv' && test \$(stat -c %a '$AS/nzeus-apps.tsv') = 644"
+ok "App Store: image-packages.txt = the installed packages (held ones too), one bare name per line" \
+    "test \"\$(cat '$AS/image-packages.txt')\" = \"\$(printf 'bash\nlibc6\npython3')\" && test \$(stat -c %a '$AS/image-packages.txt') = 644"
+mkdir -p "$T/root-nocat/var/lib/dpkg" && cp "$R/var/lib/dpkg/status" "$T/root-nocat/var/lib/dpkg/"
+out=$(NZ_CATALOG=$T/no-such-catalog.tsv sh "$HERE/apply-overlay.sh" "$T/root-nocat" debian 2>&1); rc=$?
+ok "apply-overlay: no App Store list -> refused" "test $rc != 0 && echo '$out' | grep -q 'no App Store list'"
 ok "nzeus-deck: links NZ_DIR/emoji to the system's pack only when there is none" "grep -q 'test -d /usr/local/lib/nzeus/emoji && ! test -e /data/nzeus/deck/nzeus/emoji' '$OVL/usr/local/bin/nzeus-deck'"
 ok "nzeus-deck: no read-only card link for the Deck (NZ_SDCARD) any more" "! grep -q NZ_SDCARD '$OVL/usr/local/bin/nzeus-deck'"
 for f in etc/inittab etc/fstab etc/init.d/nzeus-rootfs usr/local/sbin/nzeus-rootcheck usr/local/sbin/nzeus-usb-shell \
          usr/local/bin/nzeus-status usr/local/bin/nzeus-modern usr/local/sbin/dropbearmulti-modern \
          usr/local/lib/nzeus/usbnet/usbnet-up.sh etc/nzeus-rootfs-release root/.ssh/authorized_keys \
          usr/local/bin/usb-host-trial usr/local/bin/wifi-up usr/local/sbin/nz-cdeject usr/local/sbin/usb-regs \
-         usr/local/lib/nzeus/usbhost/udhcpc.script usr/local/lib/nzeus/usbhost/wifi.conf.example; do
+         usr/local/lib/nzeus/usbhost/udhcpc.script usr/local/lib/nzeus/usbhost/wifi.conf.example \
+         usr/local/lib/nzeus/usbmtp/usb-mtp.sh usr/local/sbin/umtprd usr/local/bin/usb-mtp; do
     ok "apply-overlay debian: /$f" "test -f '$R/$f'"
 done
+# beta 5: the file transfer is in the image but OFF (on BLACK about 1 in 30 commands from
+# the PC is taken by the USB controller and never answered; see INSTALL.md)
+ok "usbmtp: switched off at power-on (no /etc/nzeus/mtp-at-boot, even in a reused build root)" "! test -e '$R/etc/nzeus/mtp-at-boot'"
 ok "modes: init.d + sbin 755, fstab 644, root 700, .ssh 700, authorized_keys 600" \
     "test \$(stat -c %a '$R/etc/init.d/nzeus-rootfs') = 755 && test \$(stat -c %a '$R/usr/local/sbin/nzeus-clock') = 755 && test \$(stat -c %a '$R/etc/fstab') = 644 && test \$(stat -c %a '$R/root') = 700 && test \$(stat -c %a '$R/root/.ssh') = 700 && test \$(stat -c %a '$R/root/.ssh/authorized_keys') = 600"
 ok "usbnet scripts are unchanged copies" "cmp -s '$REPO/ports/r36s-hichip/usbnet/usbnet-up.sh' '$R/usr/local/lib/nzeus/usbnet/usbnet-up.sh'"
@@ -358,26 +386,30 @@ for f in usb-host-trial.sh usb-host-confirm.sh usb-host-off.sh usb-host-status.s
     ok "usbhost $f: unchanged copy, mode 755" "cmp -s '$REPO/ports/r36s-hichip/usbhost/$f' '$R/usr/local/lib/nzeus/usbhost/$f' && test \$(stat -c %a '$R/usr/local/lib/nzeus/usbhost/$f') = 755"
 done
 ok "usbhost programs: the checked static MIPS files, 755" "cmp -s '$REPO/ports/r36s-hichip/usbhost/nz-cdeject-mipsel' '$R/usr/local/sbin/nz-cdeject' && cmp -s '$REPO/ports/r36s-hichip/usbhost/usb-regs-mipsel' '$R/usr/local/sbin/usb-regs' && test \$(stat -c %a '$R/usr/local/sbin/nz-cdeject') = 755"
+ok "usbmtp: usb-mtp.sh unchanged copy + the checked static MIPS umtprd, both 755; wrapper calls the copy" \
+    "cmp -s '$REPO/ports/r36s-hichip/usbmtp/usb-mtp.sh' '$R/usr/local/lib/nzeus/usbmtp/usb-mtp.sh' && cmp -s '$REPO/ports/r36s-hichip/usbmtp/umtprd-mipsel' '$R/usr/local/sbin/umtprd' && test \$(stat -c %a '$R/usr/local/sbin/umtprd') = 755 && test \$(stat -c %a '$R/usr/local/lib/nzeus/usbmtp/usb-mtp.sh') = 755 && grep -q '^exec /bin/sh /usr/local/lib/nzeus/usbmtp/usb-mtp.sh \"\$@\"\$' '$R/usr/local/bin/usb-mtp'"
 ok "usbhost wrappers call the installed copies" "grep -q '^exec /bin/sh /usr/local/lib/nzeus/usbhost/usb-host-trial.sh \"\$@\"\$' '$R/usr/local/bin/usb-host-trial' && grep -q '^exec /bin/sh /usr/local/lib/nzeus/usbhost/wifi-up.sh \"\$@\"\$' '$R/usr/local/bin/wifi-up'"
 ok "no Wi-Fi settings file in the image (only the example)" "! test -e '$R/data/nzeus/wifi.conf' && ! find '$R' -name wifi.conf | grep -q ."
 ok "release file says NZEUS_ROOTFS_LAYOUT=1" "grep -qx NZEUS_ROOTFS_LAYOUT=1 '$R/etc/nzeus-rootfs-release'"
 printf -- '-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END OPENSSH PRIVATE KEY-----\n' > "$T/private_key_test"
-mkdir -p "$T/root-x"; out=$(NZ_AUTHORIZED_KEYS=$T/private_key_test sh "$HERE/apply-overlay.sh" "$T/root-x" debian 2>&1); rc=$?
+mkdir -p "$T/root-x"; out=$(NZ_CATALOG=$CATF NZ_APPSTORE_UNTESTED=1 NZ_AUTHORIZED_KEYS=$T/private_key_test sh "$HERE/apply-overlay.sh" "$T/root-x" debian 2>&1); rc=$?
 ok "apply-overlay: a PRIVATE key is refused" "test $rc != 0 && echo '$out' | grep -q 'PRIVATE key' && ! test -e '$T/root-x/root/.ssh/authorized_keys'"
 printf 'this is not a key\n' > "$T/bad.pub"
-out=$(NZ_AUTHORIZED_KEYS=$T/bad.pub sh "$HERE/apply-overlay.sh" "$T/root-x" debian 2>&1); rc=$?
+out=$(NZ_CATALOG=$CATF NZ_APPSTORE_UNTESTED=1 NZ_AUTHORIZED_KEYS=$T/bad.pub sh "$HERE/apply-overlay.sh" "$T/root-x" debian 2>&1); rc=$?
 ok "apply-overlay: a non-key line is refused" "test $rc != 0"
 C=$T/crlfcopy/ports/r36s-hichip/rootfs/debian
-mkdir -p "$C" && cp -a "$HERE/." "$C/" && mkdir -p "$T/crlfcopy/ports/r36s-hichip/usbnet" "$T/crlfcopy/ports/r36s-hichip/usbhost" "$T/crlfcopy/apps" && cp -a "$REPO/ports/r36s-hichip/usbnet/." "$T/crlfcopy/ports/r36s-hichip/usbnet/" && cp -a "$REPO/ports/r36s-hichip/usbhost/." "$T/crlfcopy/ports/r36s-hichip/usbhost/" && cp -a "$REPO/apps/frontend-modern" "$T/crlfcopy/apps/"
+mkdir -p "$C" && cp -a "$HERE/." "$C/" && mkdir -p "$T/crlfcopy/ports/r36s-hichip/usbnet" "$T/crlfcopy/ports/r36s-hichip/usbhost" "$T/crlfcopy/ports/r36s-hichip/usbmtp" "$T/crlfcopy/apps" && cp -a "$REPO/ports/r36s-hichip/usbnet/." "$T/crlfcopy/ports/r36s-hichip/usbnet/" && cp -a "$REPO/ports/r36s-hichip/usbhost/." "$T/crlfcopy/ports/r36s-hichip/usbhost/" && cp -a "$REPO/ports/r36s-hichip/usbmtp/." "$T/crlfcopy/ports/r36s-hichip/usbmtp/" && cp -a "$REPO/apps/frontend-modern" "$T/crlfcopy/apps/"
 printf 'echo hi\r\n' >> "$C/overlay/usr/local/sbin/nzeus-clock"
-mkdir -p "$T/root-crlf"; out=$(sh "$C/apply-overlay.sh" "$T/root-crlf" debian 2>&1); rc=$?
+mkdir -p "$T/root-crlf"; out=$(NZ_CATALOG=$CATF NZ_APPSTORE_UNTESTED=1 sh "$C/apply-overlay.sh" "$T/root-crlf" debian 2>&1); rc=$?
 ok "apply-overlay: a script with Windows line ends is refused" "test $rc != 0 && echo '$out' | grep -q CRLF"
 # Reuse only the PC fixture: a missing required helper must fail the image build.
+# (These refusal runs are test images: the test list, NZ_APPSTORE_UNTESTED=1, so the
+# App Store's release rule doesn't stop them before the check they are about.)
 cp "$OVL/usr/local/sbin/nzeus-clock" "$C/overlay/usr/local/sbin/nzeus-clock"
 mkdir -p "$T/crlfcopy/core" && cp -a "$REPO/core/deck-modern" "$T/crlfcopy/core/"
 rm -f "$T/crlfcopy/core/deck-modern/python"
 mkdir -p "$T/root-missing-helper"
-out=$(sh "$C/apply-overlay.sh" "$T/root-missing-helper" debian 2>&1); rc=$?
+out=$(NZ_CATALOG=$CATF NZ_APPSTORE_UNTESTED=1 sh "$C/apply-overlay.sh" "$T/root-missing-helper" debian 2>&1); rc=$?
 ok "apply-overlay: missing required Deck helper is refused" "test $rc != 0 && echo '$out' | grep -q 'missing .*deck-modern/python'"
 RB=$T/root-buildroot; mkdir -p "$RB"
 out=$(NZ_EMOJI_DIR=$T/no-emoji-here sh "$HERE/apply-overlay.sh" "$RB" buildroot 2>&1); rc=$?
@@ -393,7 +425,7 @@ cp "$ASHBB" "$FR/bin/busybox"; ln -s busybox "$FR/bin/sh"; ln -s ../bin/busybox 
 mknod "$FR/dev/console" c 5 1; mknod "$FR/dev/null" c 1 3; chmod 1777 "$FR/tmp"
 echo 'root:x:0:0:root:/root:/bin/sh' > "$FR/etc/passwd"; echo 'nzuser:x:1000:1000::/home/nzuser:/bin/sh' >> "$FR/etc/passwd"
 mkdir -p "$FR/home/nzuser"; chown 1000:1000 "$FR/home/nzuser"
-NZ_AUTHORIZED_KEYS=$T/test.pub sh "$HERE/apply-overlay.sh" "$FR" debian > /dev/null
+NZ_CATALOG=$CATF NZ_APPSTORE_UNTESTED=1 NZ_AUTHORIZED_KEYS=$T/test.pub sh "$HERE/apply-overlay.sh" "$FR" debian > /dev/null
 IMG=$T/out/rootfs.ext4; mkdir -p "$T/out"; rm -f "$IMG" "$IMG.info"
 out=$(bash "$HERE/make-image.sh" "$FR" "$IMG" 2>&1); rc=$?
 echo "$out" | sed 's/^/    /'

@@ -18,7 +18,7 @@ static const NzTheme themes[TH_COUNT] = {
     [TH_ORIGINAL] = {
         .id = "original", .name = "Original", .dark = 1,
         .bg = 0x0E1016, .bar = 0x1A1D24, .surface = 0x1E222A, .surface_hi = 0x283040,
-        .border = 0x2C3442, .accent = 0x3CC878, .on_accent = 0x0E1016, .text = 0xEBF0F5,
+        .border = 0x2C3442, .accent = 0x00D7EA, .on_accent = 0x0E1016, .text = 0xEBF0F5,   /* (accent: NZEUS LAB cyan) */
         .muted = 0x969FA8, .danger = 0xC0392B, .on_danger = 0xFFFFFF, .watermark = 0x161A22,
         .term_bg = 0x0B0D11, .term_fg = 0xD3D1C7,
         .ed_bg = 0x1E1E1E, .ed_line = 0x2A2D2E, .ed_gutter = 0x858585, .ed_cursor = 0xAEAFAD,
@@ -379,26 +379,42 @@ static void apply(void)
     lv_obj_invalidate(lv_layer_top());
 }
 
+static int desk_mode;                    /* 1 = the desktop's theme is the one in use */
+
+int theme_saved_for(int desktop)
+{
+    const char *id = desktop ? settings_get("desk_theme", "retro_blue") : settings_get("theme", "original");
+    for (int i = 0; i < TH_COUNT; i++) if (!strcmp(themes[i].id, id)) return i;
+    return desktop ? TH_RETRO_BLUE : TH_ORIGINAL;
+}
+
 void theme_init(void)
 {
-    const char *id = settings_get("theme", "original");
-    current = TH_ORIGINAL;
-    for (int i = 0; i < TH_COUNT; i++) if (!strcmp(themes[i].id, id)) current = i;
+    current = theme_saved_for(0);            /* NZEUS starts on Home (the desktop: theme_use_mode) */
+    desk_mode = 0;
     for (int i = 0; i < TS_COUNT; i++) lv_style_init(&styles[i]);
     apply();
+}
+
+void theme_use_mode(int desktop)
+{
+    int want = theme_saved_for(desktop);
+    desk_mode = desktop;
+    if (want != current) { current = want; apply(); }
 }
 
 void theme_set(int index)
 {
     if (index < 0 || index >= TH_COUNT) return;
     current = index;
-    settings_set("theme", themes[index].id);
+    settings_set(desk_mode ? "desk_theme" : "theme", themes[index].id);
     apply();
 }
 
 /* ---------- helpers ---------- */
 void th_add(lv_obj_t *o, int s) { lv_obj_add_style(o, &styles[s], 0); }
 void th_add_to(lv_obj_t *o, int s, lv_style_selector_t sel) { lv_obj_add_style(o, &styles[s], sel); }
+void th_remove(lv_obj_t *o, int s) { lv_obj_remove_style(o, &styles[s], 0); }
 
 lv_obj_t *th_label(lv_obj_t *parent, const char *text, int s)
 {

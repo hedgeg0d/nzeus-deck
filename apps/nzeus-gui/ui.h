@@ -19,7 +19,7 @@ void ui_init(void);                      /* builds both screens, starts in handh
 int  ui_mode(void);
 void ui_set_mode(int mode);
 
-void ui_key(int key);                    /* a button was just pressed (NZ_KEY_*) */
+void ui_key(int key);                    /* physical NZ_KEY_* press; mapped to accept/back here */
 void ui_buttons(uint32_t held);          /* every frame: buttons held now (bit per NZ_KEY_*) */
 
 /* every frame while a USB mouse is plugged in: its position, whether the left
@@ -42,6 +42,7 @@ enum { OUTSIDE_RESTART = 1001 };       /* quit NZEUS: the frontend starts it aga
 int  ui_run_outside(int what);
 int  ui_open_app(int app);               /* both modes use this; 1 = started */
 void ui_toast(const char *message);      /* short message, shown in both modes */
+void ui_toast_hide(void);                /* takes a toast away now (screenshots in the tests) */
 void ui_set_badge(const char *text);
 /* a small sign on the status bars ("CLAUDE"), NULL = none: ui_set_badge above */
 void ui_screenshot(void);                /* the screen -> nzeus/shots/ (in 0.3 s: menus close first) */

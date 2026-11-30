@@ -12,6 +12,8 @@ Also kept here (each goes to the image and can go through the signed updater):
 | --- | --- | --- |
 | `wifi-join-core.sh` | the Wi-Fi joiner (wpa_supplicant); `wifi-join.sh` runs it with Debian's programs | `deck-bin/wifi-join-core.sh` |
 | `bt/` | `nzeus-bt`, the Bluetooth program: source, tests, the checked static build (`bt/README.md`) | `deck-bin/nzeus-bt.bin` |
+| `nzeus-apps.sh` | the App Store's helper: `status`, `plan NAME`, `install NAME`, `plan-remove NAME`, `remove NAME`, `repair` (runs apt for the App Store; one program name at a time, only names in the catalog) | `deck-bin/nzeus-apps.sh` |
+| `appstore/catalog.tsv` | the App Store's list of programs, made by `tools/appstore/build_catalog.py` | image: `/usr/local/lib/nzeus/appstore/catalog.tsv`; updater kind `appstore/catalog.tsv` (mode 644) |
 | `python-examples/` | the Python app's examples | `/usr/local/lib/nzeus/python-examples/` |
 | `build/emoji/` (not in git) | emoji pictures, made by `python tools/make_emoji.py` (Twemoji, CC-BY 4.0) | image: `/usr/local/lib/nzeus/emoji` + link `NZ_DIR/emoji`; updater (`--emoji`): `NZ_DIR/emoji` |
 
@@ -42,6 +44,33 @@ only manages the app and its helper inventory, not Debian packages. The reader
 uses a private temporary page cache and removes it when closed. It never
 rewrites the source PDF. See `../../reports/continuation/pdf-reader-20261012.md`
 for current PC and hardware evidence.
+
+## Playing videos
+
+In Media, choose **Videos**. It lists MP4, MKV, AVI, WebM and MOV files in a
+`videos` folder (or the top folder) of the Deck's own folder, of the SD card's
+PC part (`/sdcard`, what a PC sees when the card is in a card reader) and of a
+USB stick, and `nzeus/videos`. A plays one full screen: the Deck hands the screen
+to `nzeus-video` (`hw_fullscreen_run`), which starts MPlayer (`-vo fbdev2`
+straight into `/dev/fb0` in the Deck's 16-bit colour, `-ao alsa`) and
+`nzeus-video-input.py`, which grabs the buttons and sends MPlayer its commands
+through a FIFO: A pause, LEFT/RIGHT 10 s, L1/R1 1 minute, UP/DOWN volume (the
+card's own "Master" volume, kept afterwards), X/Y the time, B or START stop.
+Every picture is fitted into 640 x 480 with its shape kept (black bars).
+
+MPlayer is not part of the system image: with its libraries it is about 80 MB
+to download and 320 MB on the card (it pulls in Mesa and LLVM through Debian's
+dependencies). The App Store lists it as a **Deck part** (catalog kind `deck`,
+`DECK_PARTS` in `tools/appstore/build_catalog.py`): no Home tile, and Media's
+Videos list offers it ("Get the video player") until it is installed.
+
+Speed: there is no graphics chip, so the 900 MHz processor decodes, scales and
+converts every picture. Small videos (up to 640 x 480, e.g. MP4 / H.264 at SD
+size, or MPEG-4 / Xvid AVI) play best; HD videos are shrunk and will stutter.
+MPlayer drops late pictures to keep the sound on time and skips H.264's
+deblocking filter (`skiploopfilter`) to save work. Logs:
+`/tmp/nzeus-video.log` and `/tmp/nzeus-video-input.log`.
+PC tests: `python3 core/deck-modern/tests/test_video.py` (a fake MPlayer).
 
 ## Vehicle discovery and support guides
 
@@ -86,7 +115,8 @@ remaining work.
 (`--modern` is still accepted and changes nothing). The installer accepts only
 `nzeus-modern`, `deck-bin/NAME` (mode 755), `python-examples/NAME.py` and
 `emoji/NAME` (mode 644; emoji only when published with `--emoji`, about 1400
-small files, so a check takes longer then). It verifies downloads before
+small files, so a check takes longer then) and `appstore/catalog.tsv` (mode 644, the
+App Store's list; only when published with `--appstore`). It verifies downloads before
 replacing managed files, keeps originals, and marks the transaction pending.
 It restarts the Deck application, not the kernel. A failed rollback retains
 its pending marker and backups for recovery.
@@ -99,6 +129,20 @@ persistent pending marker: there is no automatic power-loss recovery service
 yet. Hardware update/restart validation is still required.
 Do not deploy by replacing the whole Linux area on the existing card:
 that would erase `/data`.
+
+**Bringing the App Store to a console that is already in use** takes two updates,
+in this order:
+
+1. A normal update: `python tools/publish_update.py --notes "..."`. It brings the
+   new `nzeus-update.sh`, the App Store's helper and the Deck with the App Store.
+   The store says its program list is missing until step 2.
+2. Then the list: `python tools/publish_update.py --appstore --notes "App Store list"`.
+
+Never start with `--appstore`: the console's older `nzeus-update.sh` doesn't know
+the `appstore/catalog.tsv` kind of file and refuses the whole update. Such a
+console also has no `image-packages.txt` (the system packages the store may never
+remove); the helper writes it once from dpkg's own list before the first install
+from the store.
 
 ## PC validation
 

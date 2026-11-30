@@ -1,0 +1,14 @@
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  libncurses6
+Recommended packages:
+  libgpm2
+The following NEW packages will be installed:
+  libncurses6 ninvaders
+0 upgraded, 2 newly installed, 0 to remove and 0 not upgraded.
+Need to get 108 kB of archives.
+After this operation, 528 kB of additional disk space will be used.
+Do you want to continue? [Y/n] N
+Abort.

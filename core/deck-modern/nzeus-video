@@ -1,0 +1,78 @@
+#!/bin/sh
+# nzeus-video FILE - the Media app's video player: MPlayer, full screen.
+#
+# The Deck (nzeus-modern) stops drawing and runs this (hw_fullscreen_run); it
+# takes the screen back when this ends. MPlayer (Debian's mplayer: the App
+# Store installs it the first time, it is not in the system image) draws
+# straight into the screen (/dev/fb0, its "fbdev2" output, in the Deck's 16-bit
+# colour) and plays the sound on the ALSA card. Every picture is fitted into
+# 640 x 480, keeping its shape (black bars round it).
+# nzeus-video-input.py reads the buttons and sends MPlayer its commands:
+#   A        pause / play                LEFT / RIGHT   10 s back / forward
+#   L1 / R1  1 minute back / forward     UP / DOWN      volume (the card's own)
+#   X / Y    show the time               B or START     stop (back to Media)
+# No graphics chip: MPlayer works it all out on the 900 MHz processor, so
+# small videos play best (up to 640 x 480, e.g. MP4 / H.264 at SD size);
+# bigger ones are shrunk and may stutter (frames are dropped to keep the sound
+# on time).
+# Exit: 0 = played (it ended or was stopped), 3 = MPlayer is not installed,
+#       4 = this file could not be played, 5 = no such file.
+# Log: /tmp/nzeus-video.log (MPlayer), /tmp/nzeus-video-input.log (buttons).
+# Works with dash. NZ_MPLAYER / NZ_FB / NZ_BIN / NZ_ROOT / NZ_VIDEO_TMP (instead
+# of /tmp) change paths (PC tests).
+NZ_BIN="${NZ_BIN:-$(cd "$(dirname "$0")" && pwd)}"
+NZ_ROOT="${NZ_ROOT:-${NZ_DECK_DIR:-/tmp/nzeus-data/nzeus}}"
+MP="${NZ_MPLAYER:-/usr/bin/mplayer}"
+FB="${NZ_FB:-/dev/fb0}"
+TMPD="${NZ_VIDEO_TMP:-/tmp}"
+LOG="$TMPD/nzeus-video.log"
+file="$1"
+test -x "$MP" || { echo "error MPlayer is not installed (App Store: mplayer)"; exit 3; }
+test -f "$file" || { echo "error no such video: $file"; exit 5; }
+
+# MPlayer keeps its settings in ~/.mplayer: here in the Deck's folder
+PROFILE="$NZ_ROOT/video"
+mkdir -p "$PROFILE" || exit 4
+
+# the buttons -> MPlayer: commands go through a pipe (a FIFO) it reads
+fifo="$TMPD/nzeus-video-ctl.$$"
+rm -f "$fifo"
+mkfifo -m 600 "$fifo" || exit 4
+python3 "$NZ_BIN/nzeus-video-input.py" "$fifo" > "$TMPD/nzeus-video-input.log" 2>&1 &
+bridge=$!
+
+# MPlayer's options (see `man mplayer`):
+#   -noconsolecontrols -nolirc   buttons only through the pipe (-input file=)
+#   -vo fbdev2 -ao alsa          straight into the screen, sound to the card
+#   -vf dsize..,scale..,expand   fit into 640 x 480 (shape kept), black bars:
+#                                one software scaling step, straight into 16-bit colour
+#   -sws 0                       the fastest scaling (fine on a 3.5" screen)
+#   -framedrop                   late pictures are skipped: the sound stays on time
+#   -lavdopts skiploopfilter=all:fast   H.264 decoded with less work (a bit softer)
+#   -mixer-channel Master -volstep 10   UP/DOWN change the card's volume in 10 % steps
+HOME="$PROFILE" "$MP" -quiet -noconsolecontrols -nolirc -input file="$fifo" \
+    -vo fbdev2:"$FB" -ao alsa \
+    -vf dsize=640:480:0,scale=0:0,expand=640:480 -sws 0 \
+    -framedrop -lavdopts skiploopfilter=all:fast \
+    -mixer-channel Master -volstep 10 -osdlevel 1 \
+    "$file" > "$LOG" 2>&1 < /dev/null &
+player=$!
+
+# until the video ends (MPlayer ends) or the owner stops it (the bridge ends:
+# it has already told MPlayer to quit)
+while kill -0 "$bridge" 2>/dev/null && kill -0 "$player" 2>/dev/null; do sleep 0.3; done
+if kill -0 "$player" 2>/dev/null; then
+    n=0                                                  # MPlayer gets 3 s to quit by itself
+    while kill -0 "$player" 2>/dev/null && [ $n -lt 10 ]; do sleep 0.3; n=$((n + 1)); done
+    kill "$player" 2>/dev/null
+fi
+wait "$player" 2>/dev/null
+kill "$bridge" 2>/dev/null
+wait "$bridge" 2>/dev/null
+stopped=$?                                               # 0 = the bridge ended by itself: the owner stopped it
+rm -f "$fifo"
+# MPlayer says "Starting playback..." once a file really plays (its exit code
+# is 0 even for a file it could not read). Stopped before that (B while it was
+# still starting): not a problem with the file.
+[ $stopped = 0 ] || grep -q "Starting playback" "$LOG" || { echo "error could not play $file"; exit 4; }
+exit 0

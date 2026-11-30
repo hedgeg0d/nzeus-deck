@@ -7,8 +7,9 @@
  *   - draws its screen with our 8 x 16 font (box-drawing and block
  *     characters are drawn as lines and rectangles by our own code),
  *   - turns our keyboard events into the bytes a terminal program expects,
- *   - optionally runs the program itself (through a pseudo-terminal on the
- *     PC, through plain pipes on the console, which has no PTYs).
+ *   - optionally runs the program itself (through a pseudo-terminal, or
+ *     through plain pipes where there are no PTYs; the console has had
+ *     PTYs since Linux 7.2).
  *
  * Only the rows libvterm reports as changed are redrawn.
  *
@@ -98,6 +99,22 @@ void vtw_kill(lv_obj_t *vt, int sig);   /* send a signal (e.g. SIGTERM) to the p
 
 /* Change the size in cells (also tells the program, through the PTY). */
 void vtw_resize(lv_obj_t *vt, int cols, int rows);
+
+/* Zoom, for small programs (a game that uses only 28 x 16 of its 80 x 24
+ * letters): only the top-left show_cols x show_rows cells are shown, every
+ * cell zx times wider and zy2 / 2 times taller, the letters still sharp.
+ * zx = 1, zy2 = 2 is the normal size (the whole screen shown). The program
+ * still has its whole screen: nothing is resized or told. The widget's
+ * size changes to show_cols * 8 * zx x show_rows * 10 * zy2 pixels. */
+void vtw_set_zoom(lv_obj_t *vt, int zx, int zy2, int show_cols, int show_rows);
+void vtw_get_zoom(lv_obj_t *vt, int *zx, int *zy2, int *show_cols, int *show_rows);
+/* The part of the screen the program has drawn on now: the smallest box from
+ * the top-left corner that holds every cell with a character, a colour other
+ * than the plain background, or reversed colours (0 x 0 = nothing yet). */
+void vtw_used_area(lv_obj_t *vt, int *cols, int *rows);
+/* The biggest zoom step (see vtwidget.c) that shows cols x rows cells in
+ * w x h pixels. Returns 1 when that is bigger than normal (zx, zy2 = 1, 2). */
+int vtw_fit_zoom(int cols, int rows, int w, int h, int *zx, int *zy2);
 
 /* Cursor position (0-based) and the window title the program set (OSC 0/2). */
 void vtw_get_cursor(lv_obj_t *vt, int *row, int *col);

@@ -9,12 +9,12 @@ installer. It has not been boot-tested on a fresh physical card.
 ## Artifacts
 
 - Compressed: `backups/console-progress-20261014/fresh-card/rootfs.ext4.xz`
-- Uncompressed in WSL Ubuntu: `/home/nzeus/nzeus-rootfs-debian/out/rootfs.ext4`
+- Uncompressed in WSL Ubuntu: `~/nzeus-rootfs-debian/out/rootfs.ext4`
 - SHA256SUMS, manifest, provenance and verification logs accompany the private
   compressed copy. Large artifacts remain outside Git.
 - The October 13 compressed artifact remains in
   `backups/modern-cleanup-20261013/fresh-card/`; its uncompressed copy is now
-  `/home/nzeus/nzeus-rootfs-debian/out/rootfs.ext4.prev`.
+  `~/nzeus-rootfs-debian/out/rootfs.ext4.prev`.
 
 | Property | Value |
 | --- | --- |

@@ -11,7 +11,8 @@
 #      zone data legitimately names countries)
 #   4. no Wi-Fi configuration (only the shipped wifi.conf.example, no psk= line)
 #   5. no picture files in the NZEUS places (Microsoft art - Bliss, XP icons,
-#      Windows logo - lives only on my console's /data)
+#      Windows logo - lives only on my console's /data); the icon packs only
+#      when identical to the repo's core/deck-modern/icons
 #   6. /data in the image is empty (user files never come from the PC)
 #   7. no file identical to the private word lists themselves
 # Read-only. Exit 0 = clean, 1 = something to look at.
@@ -56,9 +57,21 @@ check "no Wi-Fi configuration files" "${r[@]}"
 mapfile -t r < <(grep -rlaiE '^[[:space:]]*psk="?[^"$[:space:]]' "$ROOT/usr/local" "$ROOT/etc" "$ROOT/root" "$ROOT/data" 2>/dev/null |
     while read -r f; do grep -aiE '^[[:space:]]*psk="?[^"$[:space:]]' "$f" | grep -qv 'YOUR-WIFI-PASSWORD' && echo "$f"; done)
 check "no Wi-Fi password lines" "${r[@]}"
+# The icon packs are the one allowed exception: /usr/local/lib/nzeus/icons/...
+# only when each file is byte for byte the repo's core/deck-modern/icons/ one
+# (made by tools/make_icon_packs.py); anything else there still fails.
+ICONS_IMG=$ROOT/usr/local/lib/nzeus/icons/
+notpack() {
+    while IFS= read -r f; do
+        case "$f" in
+            "$ICONS_IMG"*) cmp -s "$f" "$REPO/core/deck-modern/icons/${f#"$ICONS_IMG"}" && continue ;;
+        esac
+        echo "$f"
+    done
+}
 mapfile -t r < <(find "${NZ_PLACES[@]}" -xdev -type f \( -iname '*.bmp' -o -iname '*.png' -o -iname '*.jpg' \
-    -o -iname '*.jpeg' -o -iname '*.ico' -o -iname '*.gif' -o -iname '*bliss*' -o -iname '*xp*.bmp' \) 2>/dev/null)
-check "no picture files in NZEUS places" "${r[@]}"
+    -o -iname '*.jpeg' -o -iname '*.ico' -o -iname '*.gif' -o -iname '*bliss*' -o -iname '*xp*.bmp' \) 2>/dev/null | notpack)
+check "no picture files in NZEUS places (except the repo's own icon packs, byte for byte)" "${r[@]}"
 mapfile -t r < <(find "$ROOT/data" -mindepth 1 2>/dev/null)
 check "/data is empty" "${r[@]}"
 ps=$(sha256sum "$P" "$PC" | cut -d' ' -f1 | sort -u)

@@ -6,7 +6,7 @@
 #include <unistd.h>
 #include "settings.h"
 
-#define MAX_KEYS 48
+#define MAX_KEYS 64             /* (48 was nearly full: a new key such as language= was then not kept) */
 #define KEY_LEN  32
 #define VAL_LEN  96
 
@@ -84,4 +84,9 @@ void settings_set_int(const char *key, int value)
     char v[16];
     snprintf(v, sizeof v, "%d", value);
     settings_set(key, v);
+}
+
+int settings_accept_is_b(void)
+{
+    return !strcmp(settings_get("accept_button", "a"), "b");
 }

@@ -8,6 +8,10 @@
 #     few within seconds of the adapter coming up);
 #  3. if no PC does that within the 180 s (charger only, or something wrong),
 #     usbnet-up switches back to the plain rescue port (COM9) by itself.
+#  4. then, if /etc/nzeus/mtp-at-boot exists, the file transfer: the PC shows
+#     "NZEUS Deck" (Games, SD card) in This PC - usb-mtp.sh on
+#     (ports/r36s-hichip/usbmtp). It takes the place of the USB serial port of
+#     the network mode (the USB port has not enough endpoints for all three).
 # On/off: /etc/nzeus/usbnet-at-boot, first line = rndis, ncm or auto. No file = off.
 # Hold FN at power-on = the RAM rescue shell (no Debian, no network), as always.
 # Works with dash, bash and BusyBox ash. NZ_* variables: PC test only.
@@ -16,6 +20,16 @@ STATE=${NZ_USBNET_STATE:-/tmp/nzeus-usbnet}
 NETDIR=${NZ_NETDIR:-/sys/class/net}
 UP=${NZ_UP:-/usr/local/bin/usbnet-up}
 WAIT=${NZ_WAIT:-170}
+MTP=${NZ_MTP:-/usr/local/lib/nzeus/usbmtp/usb-mtp.sh}
+MTP_FLAG=${NZ_MTP_FLAG:-/etc/nzeus/mtp-at-boot}
+
+# the network stays on: now the file transfer (MTP), if it is switched on
+mtp_start() {
+    test -f "$MTP_FLAG" || { echo "usbnet-boot: file transfer (MTP) off (no $MTP_FLAG)"; return 0; }
+    test -f "$MTP" || { echo "usbnet-boot: $MTP missing: no file transfer"; return 0; }
+    sleep "${NZ_MTP_DELAY:-5}"    # let the PC finish setting up its network card first
+    echo "usbnet-boot: $(sh "$MTP" on 2>&1 | tail -n 1)"
+}
 
 test -f "$FLAG" || { echo "usbnet-boot: off (no $FLAG)"; exit 0; }
 mode=$(head -n 1 "$FLAG")
@@ -30,7 +44,7 @@ while test "$n" -lt "$WAIT"; do
     sleep 1
     n=$((n + 1))
     case "$(cat "$STATE/state" 2>/dev/null)" in
-        net-*) echo "usbnet-boot: already confirmed"; exit 0 ;;
+        net-*) echo "usbnet-boot: already confirmed"; mtp_start; exit 0 ;;
         waiting-*) ;;
         rescue|down|failed) echo "usbnet-boot: usbnet-up went back to the rescue port"; exit 0 ;;
         *) continue ;;
@@ -42,6 +56,7 @@ while test "$n" -lt "$WAIT"; do
     if test "$rx" -gt 0; then
         if "$UP" --confirm; then
             echo "usbnet-boot: the PC sent $rx packets on $ifname after $n s: network stays on"
+            mtp_start
         else
             echo "usbnet-boot: confirm refused (see usbnet-up --status)"
         fi

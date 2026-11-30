@@ -1,0 +1,21 @@
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  git-man libcurl3-gnutls liberror-perl libgdbm-compat4 libgdbm6 libperl5.36
+  perl perl-modules-5.36
+Suggested packages:
+  gettext-base git-daemon-run | git-daemon-sysvinit git-doc git-email git-gui
+  gitk gitweb git-cvs git-mediawiki git-svn gdbm-l10n sensible-utils perl-doc
+  libterm-readline-gnu-perl | libterm-readline-perl-perl make
+  libtap-harness-archive-perl
+Recommended packages:
+  patch ssh-client
+The following NEW packages will be installed:
+  git git-man libcurl3-gnutls liberror-perl libgdbm-compat4 libgdbm6
+  libperl5.36 perl perl-modules-5.36
+0 upgraded, 9 newly installed, 0 to remove and 0 not upgraded.
+Need to get 17.1 MB of archives.
+After this operation, 99.8 MB of additional disk space will be used.
+Do you want to continue? [Y/n] N
+Abort.

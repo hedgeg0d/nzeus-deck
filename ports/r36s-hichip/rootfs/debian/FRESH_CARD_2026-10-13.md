@@ -11,7 +11,7 @@ on a fresh physical card. It does not replace the working console's `/data`.
 ## Local artifacts
 
 - Compressed: `backups/modern-cleanup-20261013/fresh-card/rootfs.ext4.xz`
-- Historical uncompressed in WSL Ubuntu: `/home/nzeus/nzeus-rootfs-debian/out/rootfs.ext4.prev`
+- Historical uncompressed in WSL Ubuntu: `~/nzeus-rootfs-debian/out/rootfs.ext4.prev`
 - SHA256SUMS, manifest, provenance and privacy/smoke logs accompany the compressed
   copy. Large artifacts stay out of Git; `manifest/` holds the committed records.
 

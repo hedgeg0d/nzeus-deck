@@ -1,5 +1,7 @@
 /* unit_tests.c - tests of the parts of nzeus-bt that need no kernel:
- * addresses, scan data (EIR) parsing, device kinds, the key store, SDP.
+ * addresses, scan data (EIR) parsing, device kinds, the key store, SDP,
+ * the SBC sound encoder's fixed parts (its sound is checked in test_flows.py
+ * by decoding it with Debian's own decoder).
  * Built for the PC (with address/undefined-behaviour checkers) and for MIPS
  * (run under qemu-mipsel). Prints one line per failure; exit 1 if any. */
 #include <stdio.h>
@@ -371,6 +373,60 @@ static void test_sdp_query(void)
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
+/* ---------- SBC (headphone sound) ---------- */
+static void test_sbc(void)
+{
+    static const uint8_t v1[11] = { 0xBD, 0x35 };   /* (the rest zero) */
+    static const uint8_t v2[10] = { 0xB9, 0x35, 0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0 };
+    struct sbc_enc e;
+    static int16_t pcm[256];
+    uint8_t out[300];
+    int sf[2][SBC_SUBBANDS], bits[2][SBC_SUBBANDS], ch, sb, sum, i, bp;
+    /* the check number: the same as a table-driven CRC-8 (poly 0x1D, start 0x0F) gives */
+    CHECK(sbc_crc8(v1, 88) == 0x7d);
+    CHECK(sbc_crc8(v2, 80) == 0xe4);
+    /* frame sizes: 4 + 8 + samples (+ 8 joint bits) */
+    CHECK(sbc_enc_init(&e, 44100, 1, 53) == 0 && sbc_frame_len(&e) == 119);
+    CHECK(sbc_enc_init(&e, 44100, 0, 53) == 0 && sbc_frame_len(&e) == 118);
+    CHECK(sbc_enc_init(&e, 48000, 1, 35) == 0 && sbc_frame_len(&e) == 83);
+    CHECK(sbc_enc_init(&e, 22050, 1, 53) != 0);         /* only 44.1 / 48 kHz */
+    CHECK(sbc_enc_init(&e, 44100, 1, 1) != 0);          /* bitpool 2..250 */
+    /* silence: header 9C, 44.1 kHz / 16 blocks / joint / loudness / 8 subbands, bitpool */
+    sbc_enc_init(&e, 44100, 1, 53);
+    CHECK(sbc_encode(&e, pcm, out) == 119);
+    CHECK(out[0] == 0x9C && out[1] == 0xBD && out[2] == 53 && out[3] == sbc_crc8(v1, 88));
+    sbc_enc_init(&e, 48000, 0, 40);
+    sbc_encode(&e, pcm, out);
+    CHECK(out[1] == 0xF9 && out[2] == 40);
+    /* the bit sharing never gives out more than the bitpool, at most 16 bits each */
+    for (bp = 2; bp <= 64; bp += 7) {
+        for (i = 0; i < 4; i++) {
+            int ok = 1;
+            for (ch = 0; ch < 2; ch++)
+                for (sb = 0; sb < SBC_SUBBANDS; sb++) sf[ch][sb] = (sb * 3 + ch * 5 + i * 7) % 16;
+            sbc_bit_alloc(2, bp, (const int (*)[SBC_SUBBANDS])sf, bits);
+            sum = 0;
+            for (ch = 0; ch < 2; ch++)
+                for (sb = 0; sb < SBC_SUBBANDS; sb++) {
+                    sum += bits[ch][sb];
+                    if (bits[ch][sb] < 0 || bits[ch][sb] > 16) ok = 0;
+                }
+            CHECK(ok && sum <= bp && (bp > 40 || sum >= bp - 1));
+        }
+    }
+    /* a loud tone: the encoder's frame is the right length and starts right */
+    for (i = 0; i < 128; i++) pcm[2 * i] = pcm[2 * i + 1] = (int16_t)(i % 16 < 8 ? 20000 : -20000);
+    sbc_enc_init(&e, 44100, 1, 53);
+    CHECK(sbc_encode(&e, pcm, out) == 119 && out[0] == 0x9C);
+    /* device kinds: what plays sound */
+    CHECK(class_is_audio(0x240404));                    /* headset */
+    CHECK(class_is_audio(0x240418));                    /* headphones */
+    CHECK(class_is_audio(0x240414));                    /* loudspeaker */
+    CHECK(!class_is_audio(0x240410));                   /* microphone */
+    CHECK(!class_is_audio(0x002540));                   /* keyboard */
+    CHECK(!strcmp(kind_from_class(0x240418), "audio"));
+}
+
 int main(void)
 {
     test_addr();
@@ -379,6 +435,7 @@ int main(void)
     test_store();
     test_sdp();
     test_sdp_query();
+    test_sbc();
     printf("unit tests: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

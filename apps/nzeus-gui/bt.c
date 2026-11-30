@@ -353,6 +353,7 @@ static int pair_line(const char *line, char *text, int n)
     if (!strcmp(line, "paired")) return BT_EV_PAIRED;
     if (!strncmp(line, "connected", 9)) { pair_told_end = 1; copy_text(text, n, "Connected"); return BT_EV_DONE; }
     if (!strncmp(line, "connecting", 10)) { pair_told_end = 1; copy_text(text, n, "Connecting..."); return BT_EV_DONE; }
+    if (!strncmp(line, "audio", 5)) { pair_told_end = 1; copy_text(text, n, "Audio"); return BT_EV_DONE; }   /* headphones */
     if (!strncmp(line, "error ", 6)) { pair_told_end = 1; plain_error(line, text, n); return BT_EV_ERROR; }
     if (!strncmp(line, "pin ", 4)) { copy_text(text, n, "Using the usual PIN for devices without keys"); return BT_EV_INFO; }
     if (!strncmp(line, "warning ", 8)) { plain_error(line + 8, text, n); return BT_EV_INFO; }

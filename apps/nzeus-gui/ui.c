@@ -9,6 +9,7 @@
 #include "desktop.h"
 #include "display.h"
 #include "nzui.h"
+#include "i18n.h"
 #include "theme.h"
 #include "settings.h"
 #include "shot.h"
@@ -65,18 +66,22 @@ static lv_obj_t *make_cursor(void)
 /* --- toast: a short message near the bottom, above everything --- */
 static lv_obj_t *toast;
 static lv_timer_t *toast_timer;
+static char toast_msg[400];                      /* the last message, in reading order (tests) */
 
 static void hide_toast(lv_timer_t *t) { (void)t; lv_obj_add_flag(toast, LV_OBJ_FLAG_HIDDEN); toast_timer = NULL; }
 
 void ui_toast(const char *message)
 {
-    lv_label_set_text(toast, message);
+    message = tr(message);                       /* (Arabic when it is chosen: i18n.h) */
+    snprintf(toast_msg, sizeof toast_msg, "%s", message);
     /* a long message wraps onto more lines instead of running off the screen */
     lv_obj_set_width(toast, LV_SIZE_CONTENT);
+    i18n_label(toast, message);
     lv_obj_update_layout(toast);
     if (lv_obj_get_width(toast) > NZ_W - 40) {
         lv_label_set_long_mode(toast, LV_LABEL_LONG_WRAP);
         lv_obj_set_width(toast, NZ_W - 40);
+        i18n_label(toast, message);              /* (Arabic: cut into lines of the new width) */
     }
     lv_obj_clear_flag(toast, LV_OBJ_FLAG_HIDDEN);
     lv_obj_align(toast, LV_ALIGN_BOTTOM_MID, 0, -44);
@@ -85,8 +90,14 @@ void ui_toast(const char *message)
     lv_timer_set_repeat_count(toast_timer, 1);
 }
 
+void ui_toast_hide(void)
+{
+    if (toast_timer) { lv_timer_del(toast_timer); toast_timer = NULL; }
+    if (toast) lv_obj_add_flag(toast, LV_OBJ_FLAG_HIDDEN);
+}
+
 void ui_pointer_pos(int *x, int *y) { *x = ptr_x; *y = ptr_y; }
-const char *ui_toast_text(void) { return toast ? lv_label_get_text(toast) : ""; }   /* (for tests) */
+const char *ui_toast_text(void) { return toast_msg; }   /* (for tests) */
 
 /* --- modes --- */
 int ui_mode(void) { return mode; }
@@ -98,6 +109,7 @@ void ui_set_mode(int m)
     if (m == mode) return;
     mode = m;
     desktop_close_menus();
+    theme_use_mode(mode == UI_DESKTOP);            /* (each mode has its own theme) */
     if (mode == UI_DESKTOP) {
         lv_scr_load(desk_scr);
         lv_obj_clear_flag(cursor, LV_OBJ_FLAG_HIDDEN);
@@ -119,15 +131,22 @@ int ui_open_app(int app)
 {
     if (apps_open(app)) return 1;                  /* a built-in NZEUS app */
     if (open_fn && open_fn(app)) return 1;         /* an outside program (core.c) */
-    char msg[64];
-    snprintf(msg, sizeof msg, "%s is coming soon", home_app_name(app));
+    char msg[160];
+    snprintf(msg, sizeof msg, tr("%s is coming soon"), tr(home_app_name(app)));
     ui_toast(msg);
     return 0;
 }
 
 /* --- buttons --- */
+/* the physical button that confirms (Settings > Controls) */
+static int accept_key(void) { return settings_accept_is_b() ? NZ_KEY_B : NZ_KEY_A; }
+
 void ui_key(int key)
 {
+    /* physical A/B -> logical accept/back; keyboard events already carry
+     * actions and do not come through here */
+    if (settings_accept_is_b() && (key == NZ_KEY_A || key == NZ_KEY_B))
+        key = key == NZ_KEY_A ? NZ_KEY_B : NZ_KEY_A;
     if (nzui_key(key)) return;                        /* an open pop-up gets every button */
     if (key == NZ_KEY_SELECT) {                       /* SELECT: switch look */
         ui_set_mode(mode == UI_DESKTOP ? UI_HANDHELD : UI_DESKTOP);
@@ -182,6 +201,7 @@ static void pointer_edge(void)
  * and A works as the left mouse button. */
 void ui_buttons(uint32_t held)
 {
+    home_buttons(held);                            /* (a held D-pad doesn't turn Home's pages) */
     /* the D-pad is the pointer only in desktop mode, and not while a pop-up
      * is open (then the D-pad moves through the pop-up instead) */
     if (mode != UI_DESKTOP || nzui_active()) { pad_hold_frames = 0; pad_down = 0; return; }
@@ -202,7 +222,7 @@ void ui_buttons(uint32_t held)
     } else {
         pad_hold_frames = 0;
     }
-    pad_down = (held & (1u << NZ_KEY_A)) != 0;
+    pad_down = (held & (1u << accept_key())) != 0;
     pointer_edge();
 }
 
@@ -271,7 +291,7 @@ static void flash_end(lv_timer_t *t) { (void)t; if (flash) lv_obj_del(flash); fl
 
 static void shot_now(void)
 {
-    char name[64], msg[96];
+    char name[64], msg[160];
     if (shot_take(name, sizeof name) != 0) { ui_toast("Could not save the screenshot"); return; }
     if (!flash) {                                    /* (the picture is saved first: no flash in it) */
         flash = lv_obj_create(lv_layer_sys());
@@ -283,7 +303,7 @@ static void shot_now(void)
         lv_timer_t *t = lv_timer_create(flash_end, 150, NULL);
         lv_timer_set_repeat_count(t, 1);
     }
-    snprintf(msg, sizeof msg, "Screenshot saved: shots/%s", name);
+    snprintf(msg, sizeof msg, tr("Screenshot saved: shots/%s"), name);
     ui_toast(msg);
 }
 

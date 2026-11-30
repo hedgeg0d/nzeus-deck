@@ -32,7 +32,7 @@ done
 chmod 755 "$T/bin/"*
 printf '#!/bin/sh\necho "$*" >> %s/ip.log\n' "$T" > "$T/bin/fakeip"; chmod 755 "$T/bin/fakeip"
 test -e "$T/bin/[" && echo "NOTE: this BusyBox has '['"
-export QEMU_UNAME=7.2.0-rc5-nzeus-gma-native-net+
+export QEMU_UNAME=7.2.0-rc5-nzeus-public+   # the release kernel (uname -r on BLACK, 2026-11-30)
 S=$T/scripts; mkdir -p "$S"; cp "$HERE"/usbnet-*.sh "$S/"
 F=$T/fake
 pass=0; fail=0

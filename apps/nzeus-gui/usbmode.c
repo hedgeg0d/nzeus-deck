@@ -1,5 +1,6 @@
 /* usbmode.c - Settings > USB: runs nzeus-usbmode.sh in the background (see usbmode.h). */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include "bgjob.h"
@@ -13,6 +14,7 @@ static BgJob st_job, sw_job;                    /* "status" every 3 s; a switch 
 static int state = USBM_CHECKING, ask_now = 1;
 static uint32_t last_ask;
 static char line[96], note[128];
+static int devices;                             /* Devices mode: how many are plugged in */
 
 /* the value of "key=" in the status answer (one fact per line), "" if missing */
 static void value_of(const char *text, const char *key, char *out, int n)
@@ -30,24 +32,29 @@ static void value_of(const char *text, const char *key, char *out, int n)
 
 /* the status answer -> state + one line in plain words. nzeus-usbmode.sh
  * status prints one fact per line: mode=pc|host, then for PC mode pc=
- * (connected...) and ip=, for Devices mode devices= (how many), and error=
- * when something is wrong. */
+ * (connected...), ip= and mtp= (on = the PC can copy files: This PC >
+ * NZEUS Deck), for Devices mode devices= (how many), and error= when
+ * something is wrong. */
 static void read_status(void)
 {
-    char buf[700], mode[8], pc[40], ip[20], dev[8], err[100];
+    char buf[700], mode[8], pc[40], ip[20], dev[8], err[100], mtp[8];
     bgjob_read(&st_job, buf, sizeof buf);
     value_of(buf, "mode", mode, sizeof mode);
     if (!mode[0]) { state = USBM_MISSING; snprintf(line, sizeof line, "not installed"); return; }
     value_of(buf, "pc", pc, sizeof pc);       value_of(buf, "ip", ip, sizeof ip);
     value_of(buf, "devices", dev, sizeof dev);
     value_of(buf, "error", err, sizeof err);
+    value_of(buf, "mtp", mtp, sizeof mtp);
     int has_ip = ip[0] && strcmp(ip, "none");
+    devices = 0;
     if (!strcmp(mode, "pc")) {
         state = USBM_PC;
-        snprintf(line, sizeof line, "PC: %s, network %s",
-                 strncmp(pc, "connected", 9) ? "waiting for the cable" : "connected", has_ip ? ip : "no address yet");
+        snprintf(line, sizeof line, "PC: %s, network %s%s",
+                 strncmp(pc, "connected", 9) ? "waiting for the cable" : "connected", has_ip ? ip : "no address yet",
+                 strcmp(mtp, "on") ? "" : ", files on");
     } else {
         state = USBM_HOST;
+        devices = atoi(dev);
         snprintf(line, sizeof line, "Devices: %s plugged in", dev[0] ? dev : "0");
     }
     if (err[0]) snprintf(note, sizeof note, "Problem: %s", err);
@@ -92,3 +99,4 @@ int usbmode_switch(int to_pc)
 int usbmode_state(void) { return bgjob_running(&sw_job) ? USBM_SWITCHING : state; }
 const char *usbmode_line(void) { return state == USBM_CHECKING ? "checking..." : line; }
 const char *usbmode_note(void) { return note; }
+int usbmode_devices(void) { return state == USBM_HOST ? devices : 0; }

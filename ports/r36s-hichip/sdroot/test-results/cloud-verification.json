@@ -21,8 +21,8 @@
       "y"
     ],
     "CONFIG_INITRAMFS_SOURCE": [
-      "\"/home/nzeus/r36s-linux-port-work-20261007/display-usbfix/initramfs.list\"",
-      "\"/home/nzeus/r36s-linux-port-work-20261007/sdroot/initramfs.list\""
+      "\"<build-home>/r36s-linux-port-work-20261007/display-usbfix/initramfs.list\"",
+      "\"<build-home>/r36s-linux-port-work-20261007/sdroot/initramfs.list\""
     ]
   },
   "variant": "sdroot",

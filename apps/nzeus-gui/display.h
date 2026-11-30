@@ -22,6 +22,11 @@ void nzeus_display_target(uint16_t *screen);
 /* Connects LVGL to nzeus_fb. Call once, after lv_init(). */
 void nzeus_display_init(void);
 
+/* Draw everything that is waiting NOW (LVGL otherwise waits for its next
+ * redraw turn). The frontend uses it for the first picture, before the
+ * screen is switched on. */
+void nzeus_display_refresh_now(void);
+
 /* The CRT themes' old-monitor look (scanlines + glow), applied as the
  * picture is copied into nzeus_fb. */
 void nzeus_display_set_crt(int on);

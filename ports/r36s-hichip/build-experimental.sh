@@ -2,8 +2,8 @@
 # Build artifacts on the PC only. Never uploads, boots, flashes or modifies a card.
 set -euo pipefail
 R=$(cd "$(dirname "$0")" && pwd)
-K=${NZEUS_KERNEL_TREE:-/home/nzeus/r36s-linux-port-20261007}
-W=${NZEUS_PORT_WORK:-/home/nzeus/r36s-linux-port-work-20261007}
+K=${NZEUS_KERNEL_TREE:?set NZEUS_KERNEL_TREE to the pinned kernel checkout}
+W=${NZEUS_PORT_WORK:-$HOME/nzeus-port-work}
 PIN=da5f1a22ef2ff5c46aa3f750fa10825813970b09
 JOBS=${NZEUS_BUILD_JOBS:-8}
 test "$(git -C "$K" rev-parse HEAD)" = "$PIN"

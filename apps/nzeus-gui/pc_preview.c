@@ -8,10 +8,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #include "lvgl.h"
 #include "apps.h"
 #include "display.h"
 #include "home.h"
+#include "settings.h"
 #include "nzui.h"
 #include "ui.h"
 #include "desktop.h"
@@ -66,7 +68,7 @@ static void fake_sysinfo(char *buf, size_t size)
 
 static void close_all_apps(void)
 {
-    for (int id = 0; id < APP_ALL_COUNT; id++) { NzApp *a = apps_get(id); if (a && a->root) apps_close(a); }
+    for (int id = 0; id <= APP_RUNPROG; id++) { NzApp *a = apps_get(id); if (a && a->root) apps_close(a); }
     run(50);
 }
 
@@ -77,6 +79,9 @@ static void render_all(int th)
     close_all_apps();
     run(1900);                                  /* let messages disappear */
     save(th, "home");
+    ui_key(NZ_KEY_R); run(50);                  /* Home page 2: the App Store and its programs */
+    save(th, "home_page2");
+    ui_key(NZ_KEY_L); run(50);
 
     apps_open(APP_SETTINGS); run(100);
     save(th, "settings");
@@ -182,6 +187,37 @@ static void render_all(int th)
     ui_set_mode(UI_HANDHELD);
 }
 
+/* Programs "installed from the App Store" for Home page 2 (one of each category,
+ * long names too): a small program list, installed.txt and home.txt. 12 programs:
+ * page 2 is full (the App Store tile + 11) and page 3 has one. */
+static void fake_appstore(void)
+{
+    static const char *const rows[][3] = {      /* name, category, command */
+        { "ninvaders", "games", "ninvaders" }, { "nethack-console", "games", "nethack" },
+        { "htop", "tools", "htop" }, { "w3m", "internet", "w3m" }, { "git", "programming", "git" },
+        { "ipython3", "python", "ipython3" }, { "multimon-ng", "electronics", "multimon-ng" },
+        { "gnuplot-nox", "science", "gnuplot" }, { "cmus", "media", "cmus" },
+        { "2048", "games", "2048" }, { "sigrok-cli", "electronics", "sigrok-cli" }, { "tmux", "tools", "tmux" },
+    };
+    const int n = sizeof rows / sizeof rows[0];
+    const char *list = "/tmp/nz_preview_catalog.tsv";
+    FILE *c = fopen(list, "w"), *in, *home;
+    mkdir(NZ_DIR, 0755);
+    mkdir(NZ_DIR "/appstore", 0755);
+    in = fopen(NZ_DIR "/appstore/installed.txt", "w");
+    home = fopen(NZ_DIR "/appstore/home.txt", "w");
+    if (!c || !in || !home) { perror("fake App Store files"); if (c) fclose(c); if (in) fclose(in); if (home) fclose(home); return; }
+    fprintf(c, "#nzeus-appstore 1 built=2026-11-28 debian=12.15\n");
+    for (int i = 0; i < n; i++) {   /* name category kind label size version command keys summary */
+        fprintf(c, "%s\t%s\tprog\tS\t100\t1.0\t%s\t\tA program\n", rows[i][0], rows[i][1], rows[i][2]);
+        fprintf(in, "%s\n", rows[i][0]);
+        fprintf(home, "%s\n", rows[i][0]);
+    }
+    fclose(c); fclose(in); fclose(home);
+    setenv("NZ_APPSTORE_CATALOG", list, 1);
+    home_refresh();
+}
+
 int main(int argc, char **argv)
 {
     if (argc > 1) dir = argv[1];
@@ -196,6 +232,7 @@ int main(int argc, char **argv)
     extern int wifi_scan_wait_ms;
     wifi_scan_wait_ms = 200;
     ui_set_status("14:32", 78, 1);
+    fake_appstore();
     const char *only = getenv("NZ_THEME");      /* NZ_THEME=1: just one theme (quicker) */
     for (int th = 0; th < TH_COUNT; th++) {
         if (only && atoi(only) != th) continue;

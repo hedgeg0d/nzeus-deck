@@ -14,6 +14,7 @@ Env:
 import hashlib
 import io
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,13 +27,17 @@ from image_codec import factory_key  # noqa: E402
 
 TOP = None                       # set from the zip: NZEUS-Deck-<version>/
 SUMS = 'more/SHA256SUMS'
-EXPECTED = ['READ ME FIRST.txt', 'install.bat', 'install-new-card.bat', 'uninstall.bat', 'collect-logs.bat',
+EXPECTED = ['READ ME FIRST.txt', 'install.bat', 'install-new-card.bat', 'uninstall.bat', 'collect-logs.bat', 'add-games.bat',
+            'more/installer/add-games.ps1',
             'more/installer/NzeusCard.psm1', 'more/installer/install.ps1', 'more/installer/uninstall.ps1',
-            'more/installer/collect-logs.ps1', 'more/installer/new-card.ps1', 'more/r36s_card.py', 'more/INSTALL.md',
+            'more/installer/collect-logs.ps1', 'more/installer/new-card.ps1', 'more/installer/rescue-board.scr',
+            'more/r36s_card.py', 'more/INSTALL.md',
             'more/SOURCE.txt', 'more/LICENSE', SUMS, 'card/cubegm/advapi32.dll', 'card/cubegm/ApplicationFrame.dll',
             'card/cubegm/xgame-logo.bmp',
             'card/nzeus/nzroot.img', 'card/nzeus/nzdata.img', 'card/nzeus/VERSION']
 MAX_ZIP = 250 * 1024 * 1024
+RESCUE = 'more/installer/rescue-board.scr'       # NZEUS's own board file ("I don't have the original card")
+PSM1 = 'more/installer/NzeusCard.psm1'
 
 
 def sha_stream(f):
@@ -78,6 +83,12 @@ def check_zip(path, key=None, maker_hashes=(), words_dir=None, quiet=False, allo
     hashes = {n: sha_stream(z.open(n)) for n in names}
     bad = [n for n, h in sums.items() if hashes.get(f'{top}/{n}') != h]
     check('sha256sums_match', sums and not bad and set(sums) == set(EXPECTED) - {SUMS}, ', '.join(bad))
+
+    # the rescue board file is a device tree AND exactly the one the zipped installer checks for
+    pinned = re.search(r'RescueBoardSha = "([0-9a-f]{64})"', z.read(f'{top}/{PSM1}').decode('ascii', 'replace'))         if f'{top}/{PSM1}' in names else None
+    rescue = z.read(f'{top}/{RESCUE}') if f'{top}/{RESCUE}' in names else b''
+    check('rescue_board_file_matches_installer', bool(pinned) and rescue[:4] == bytes.fromhex('d00dfeed') and
+          hashlib.sha256(rescue).hexdigest() == pinned.group(1), 'missing, not a device tree, or not the pinned SHA-256')
 
     if words_dir and f'{top}/card/nzeus/nzroot.img' in names:
         with tempfile.TemporaryDirectory(prefix='nzpub-release-') as t:
@@ -128,6 +139,8 @@ def self_test():
     with tempfile.TemporaryDirectory() as t:
         def make(path, extra, after=None):
             files = {n: (b'x' * 10 if not n.endswith('SHA256SUMS') else b'') for n in EXPECTED}
+            files[RESCUE] = bytes.fromhex('d00dfeed') + b'board'
+            files[PSM1] = f'$Script:RescueBoardSha = "{hashlib.sha256(files[RESCUE]).hexdigest()}"'.encode()
             files.update(extra)
             files[SUMS] = '\n'.join(f'{hashlib.sha256(v).hexdigest()}  {n}' for n, v in files.items()
                                             if n in EXPECTED and n != SUMS).encode()
@@ -137,13 +150,15 @@ def self_test():
                     z.writestr(f'NZEUS-Deck-test/{n}', v)
         good, bad = Path(t) / 'good.zip', Path(t) / 'bad.zip'
         make(good, {})
-        make(bad, {'secret.txt': b'...' + key + b'...', 'card/cubegm/advapi32.dll': b'maker kernel'},
+        make(bad, {'secret.txt': b'...' + key + b'...', 'card/cubegm/advapi32.dll': b'maker kernel',
+                   RESCUE: bytes.fromhex('d00dfeed') + b'other board'},
              after={'card/nzeus/VERSION': b'tampered'})
         maker = {hashlib.sha256(b'maker kernel').hexdigest()}
         g = check_zip(good, key, maker, quiet=True, allow_skip=True)
         b = check_zip(bad, key, maker, quiet=True, allow_skip=True)
         s = check_zip(good, None, set(), quiet=True)            # nothing to check the key/maker files with
-    ok = (not g and {'exact_file_list', 'no_nor_dump_or_key', 'no_maker_files', 'sha256sums_match'} <= set(b)
+    ok = (not g and {'exact_file_list', 'no_nor_dump_or_key', 'no_maker_files', 'sha256sums_match',
+                     'rescue_board_file_matches_installer'} <= set(b)
           and any(x.startswith('skipped') for x in s))
     print(('PASS' if ok else 'FAIL') + f' self_test (good zip failed: {g}; bad zip caught: {b}; '
           f'skipped checks count as failed: {s})')

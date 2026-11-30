@@ -24,6 +24,7 @@ const lv_font_t *artext_font_for(const lv_font_t *base, const char *text);
 
 /* Arabic text, ready for LVGL: letters joined, cut into lines that fit `width`
  * pixels (0 = only at line breaks), each line in drawing order.
+ * rtl: 1 = right to left, 0 = left to right, -1 = each paragraph by its first letter.
  * Returns a malloc'd text (free it), NULL = not enough memory / too long. */
 char *artext_layout(const char *text, const lv_font_t *font, lv_coord_t space, int width, int rtl);
 
@@ -32,6 +33,12 @@ char *artext_layout(const char *text, const lv_font_t *font, lv_coord_t space, i
  * 0 = only at line breaks). Other text is set as it is, and a label that showed
  * Arabic before gets its normal font and alignment back. */
 void artext_set(lv_obj_t *l, const char *text, int width);
+
+/* Like artext_set, for the menus of an Arabic screen (i18n.h): each paragraph
+ * (text between line breaks) gets its own direction from its first letter, so
+ * an English program summary above an Arabic sentence still reads correctly;
+ * the label is right-aligned. */
+void artext_set_paras(lv_obj_t *l, const char *text, int width);
 
 /* Like artext_set, but always ONE line that fits `width` pixels: line breaks
  * become spaces, and a longer text is cut after a word, with "..." (for an

@@ -16,6 +16,8 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <signal.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <dirent.h>
 #include <termios.h>
@@ -30,6 +32,12 @@
 #include "home.h"
 #include "terminal.h"
 #include "editor.h"
+
+static int accept_test_result;
+static void accept_test_click(lv_event_t *e) { (void)e; accept_test_result++; }
+static void accept_test_confirm(int yes, void *ctx) { (void)ctx; accept_test_result = yes; }
+static void accept_test_menu(int choice, void *ctx) { (void)ctx; accept_test_result = choice; }
+static void accept_test_prompt(const char *text, void *ctx) { (void)ctx; accept_test_result = text ? 1 : 0; }
 
 const char *app_terminal_input(void);    /* app_terminal.c: what is typed so far */
 lv_obj_t *app_terminal_textbox(void);    /* app_terminal.c: the typed line's box */
@@ -49,15 +57,23 @@ int app_terminal_row_line(int k);        /* the output line on screen row k */
 #include "term_cmds.h"
 #include "hw.h"
 #include "nzeus_tick.h"
+#include "sysinfo.h"                /* sysinfo_version (About) */
 #include <time.h>
 const char *app_files_cwd(void);         /* app_files.c: the folder shown */
 const char *app_files_selected_name(void);
 const char *app_editor_path(void);       /* app_editor.c: the file open in the Editor */
 #include "nzui.h"
+#include "appstore.h"
+#include "iconpack.h"
+#include "icons.h"
 #include "settings.h"
 #include "theme.h"
 #include "wifi.h"
 #include "audio.h"
+#include "btaudio.h"
+#include "btcopy.h"                        /* the sound copy for Bluetooth headphones (game players too) */
+#include <sys/socket.h>
+#include <sys/un.h>
 #include "obd.h"
 #include "carsupport.h"
 #include "carsum.h"
@@ -68,6 +84,9 @@ const char *app_editor_path(void);       /* app_editor.c: the file open in the E
 #include "sha256.h"
 #include "keyvault.h"
 #include "vtwidget.h"
+#include "app_runprog.h"
+#include "nzapps.h"
+#include "gamepad.h"
 int app_settings_section(void);           /* app_settings.c */
 const char *app_settings_row_value(int i);
 int app_python_count(void);               /* app_python.c */
@@ -86,6 +105,12 @@ void battery_reset(void);                 /* core.c: the battery watch */
 lv_obj_t *battery_off_screen(void);
 extern int battery_off_delay_ms;
 int app_media_song_count(void);           /* app_media.c */
+int app_media_video_count(void), app_media_in_videos(void), app_media_video_starting(void), app_media_selected(void);
+const char *app_media_video_result(void), *app_media_info(void), *app_media_title(void), *app_media_row(int i);
+int app_media_open_videos(void);          /* Media > Videos (the App Store opens it) */
+extern const char *media_player_path, *media_video_launcher, *media_card_dir;   /* (fakes below) */
+extern int (*media_usb_mount)(char *out, size_t n);
+extern int (*files_open_video_fn)(const char *path);   /* app_files.c: a video chosen in Files */
 void retro_set_audio_sample_batch(retro_audio_sample_batch_t);
 int app_arduino_connected(void);          /* app_arduino.c */
 lv_obj_t *app_claude_terminal(void);      /* app_claude.c */
@@ -189,6 +214,23 @@ static long file_read(const char *path, char *buf, size_t n)
     return got;
 }
 
+/* Is a small file exactly `text`? */
+static int file_is(const char *path, const char *text)
+{
+    char buf[4096];
+    long n = file_read(path, buf, sizeof buf - 1);
+    if (n < 0) return 0;
+    buf[n] = 0;
+    return !strcmp(buf, text);
+}
+
+/* Write `text` into a file (replacing what was there) */
+static void file_put(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "w");
+    if (f) { fputs(text, f); fclose(f); }
+}
+
 /* How many lines of a file start with `prefix` (the fake WhatsApp script's log) */
 static int lines_starting(const char *path, const char *prefix)
 {
@@ -285,6 +327,7 @@ bool retro_load_game(const struct retro_game_info *);
  * input_state() answers the core's questions from it, the libretro way, the
  * same as nzeus-modern.c does from the console's input events. */
 static uint32_t held;
+static int fake_power_down;
 static uint32_t *keys = &held;
 static int16_t input_state(unsigned port, unsigned device, unsigned index, unsigned id)
 {
@@ -313,6 +356,7 @@ static const char *outdir = ".";
 
 static bool env(unsigned cmd, void *data)
 {
+    if (cmd == NZ_ENV_GET_POWER) { *(int *)data = fake_power_down; return true; }
     if (cmd == RETRO_ENVIRONMENT_SHUTDOWN) shutdown_asked = 1;
     if (cmd == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT && *(enum retro_pixel_format *)data == RETRO_PIXEL_FORMAT_RGB565)
         rgb565_asked = 1;
@@ -350,9 +394,15 @@ static size_t audio_batch(const int16_t *data, size_t frames)
  * run_fullscreen, used by the Web app for NetSurf): here it just runs the
  * program and waits for it, and counts how often it was asked. */
 static int fullscreen_runs;
+static char fullscreen_last[2048];             /* the last run's words, joined by '|' */
 static int fake_fullscreen(const char *const argv[])
 {
     fullscreen_runs++;
+    fullscreen_last[0] = 0;
+    for (int i = 0; argv[i]; i++) {
+        size_t l = strlen(fullscreen_last);
+        snprintf(fullscreen_last + l, sizeof fullscreen_last - l, "%s|", argv[i]);
+    }
     fflush(stdout);
     pid_t pid = fork();
     if (pid < 0) return -1;
@@ -362,6 +412,9 @@ static int fake_fullscreen(const char *const argv[])
     int rc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
     return rc == 127 ? -1 : rc;
 }
+
+/* Media's videos: a pretend USB stick (fs_usb_mount_point would mount a real one) */
+static int fake_usb_mount(char *out, size_t n) { snprintf(out, n, "/tmp/fake_usb"); return 1; }
 
 /* a 440 Hz tone, mono 16-bit WAV: `secs` seconds at `rate` (a rate the player must convert) */
 static void make_tone_at(const char *path, int rate, int secs)
@@ -904,6 +957,49 @@ static lv_obj_t *popup_label(lv_obj_t *o, const char *prefix, int depth)
     return NULL;
 }
 
+/* Does the program screen (app_runprog.c) show `text` on one of its rows?
+ * (exact = 1: a row that is exactly `text`) */
+static int runprog_row_has(const char *text, int exact)
+{
+    for (int r = 0; r < 40; r++) {
+        const char *row = app_runprog_row(r);
+        if (exact ? !strcmp(row, text) : strstr(row, text) != NULL) return 1;
+    }
+    return 0;
+}
+static int runprog_shows(const char *text) { return runprog_row_has(text, 0); }
+
+/* Is there a tile called `name` on the Home page shown now? */
+static int home_page_has(const char *name)
+{
+    for (int i = 0; i < 12; i++) {
+        const char *t = home_tile_name(i);
+        if (t && !strcmp(t, name)) return 1;
+    }
+    return 0;
+}
+
+/* The number in a small file (a pretend program's process number), 0 = none */
+static int file_number(const char *path)
+{
+    char buf[32];
+    long n = file_read(path, buf, sizeof buf - 1);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    return atoi(buf);
+}
+
+/* Is process `pid` completely gone (ended AND collected: a zombie still counts)? */
+static int process_gone(int pid) { return pid > 0 && kill(pid, 0) != 0 && errno == ESRCH; }
+
+/* seconds since some fixed moment (for "within 4 s" checks) */
+static double now_s(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + ts.tv_nsec / 1e9;
+}
+
 /* A test picture as a 24-bit BMP file. check = 1: a 1-pixel pattern of pure
  * red and pure blue ((x + y) odd = red); 0: all pure green. (Pure colours stay
  * exactly the same in RGB565: F800, 001F, 07E0.) */
@@ -1103,6 +1199,751 @@ static void car_recovery_test(void)
     }
 }
 
+static void test_accept_controls(void)
+{
+    /* The new row changes physical buttons, not logical keyboard actions. */
+    tap(3); frames(2);                           /* DOWN: Confirm button */
+    lv_obj_t *hint_test = lv_obj_create(lv_layer_top());
+    const char *const hint_pairs[] = { "D-pad+A", "Type", "B", "Back" };
+    lv_obj_t *hint_row = nz_hints(hint_test, hint_pairs, 2);
+    lv_obj_t *prose = nz_text_label(hint_test, "A module: {accept} opens, {back} cancels. B is a letter.", TS_SMALL);
+    lv_obj_t *changing = nz_text_label(hint_test, "{back}: cancel loading", TS_SMALL);
+    check(!strcmp(lv_label_get_text(prose), "A module: A opens, B cancels. B is a letter."),
+          "Controls: inline templates render concrete buttons without rewriting ordinary A/B");
+
+    check(!settings_accept_is_b() && strstr(app_settings_row_value(4), "A to accept") != NULL,
+          "Controls: A accepts by default");
+    tap(5); frames(2);                           /* RIGHT: B to accept */
+    check(settings_accept_is_b() && strstr(app_settings_row_value(4), "B to accept") != NULL &&
+          !strcmp(lv_label_get_text(lv_obj_get_child(hint_row, 0)), "D-pad+B") &&
+          !strcmp(lv_label_get_text(lv_obj_get_child(hint_row, 2)), "A"),
+          "Controls: switching to B updates existing simple and combined hints live");
+    check(!strcmp(lv_label_get_text(prose), "A module: B opens, A cancels. B is a letter.") &&
+          !strcmp(lv_label_get_text(changing), "A: cancel loading"),
+          "Controls: inline instructions update live alongside button icons");
+    lv_label_set_text(changing, "Loaded: literal A and B");
+    nz_hints_refresh();
+    check(!strcmp(lv_label_get_text(changing), "Loaded: literal A and B"),
+          "Controls: replacing a hint with plain state text retires its old template");
+    settings_reload();
+    check(settings_accept_is_b(), "Controls: choice survives reloading settings");
+    accept_test_result = -1;
+    nz_confirm("Test confirm", accept_test_confirm, NULL); tap(13);
+    check(!nzui_active() && accept_test_result == 0, "Controls: physical A cancels in B-accept mode");
+    nz_confirm("Test confirm", accept_test_confirm, NULL); tap(14);
+    check(!nzui_active() && accept_test_result == 1, "Controls: physical B accepts in B-accept mode");
+    const char *const menu_choices[] = { "First", "Second" };
+    nz_menu("Test menu", menu_choices, 2, accept_test_menu, NULL); tap(14);
+    check(accept_test_result == 0, "Controls: physical B selects a menu item");
+    nz_prompt("Test prompt", "kept", accept_test_prompt, NULL);
+    accept_test_result = -1; tap(13);
+    check(!nzui_active() && accept_test_result == 0, "Controls: physical A cancels text entry");
+    KbEvent enter_test = { KB_ENTER, 0 }, esc_test = { KB_ESC, 0 };
+    nz_confirm("Keyboard Enter", accept_test_confirm, NULL); ui_kbd(&enter_test);
+    check(accept_test_result == 1, "Controls: keyboard Enter still accepts");
+    nz_confirm("Keyboard Esc", accept_test_confirm, NULL); ui_kbd(&esc_test);
+    check(accept_test_result == 0, "Controls: keyboard Esc still cancels");
+    ui_set_mode(UI_DESKTOP);
+    lv_obj_t *click_target = lv_btn_create(lv_layer_top());
+    lv_obj_set_pos(click_target, 300, 200); lv_obj_set_size(click_target, 80, 50);
+    lv_obj_add_event_cb(click_target, accept_test_click, LV_EVENT_CLICKED, NULL);
+    mouse_at(330, 220, 0); frames(2);
+    accept_test_result = 0; tap(13); frames(2);
+    check(accept_test_result == 0, "Controls: A is not a desktop click in B-accept mode");
+    tap(14); frames(2);
+    check(accept_test_result == 1, "Controls: B clicks the desktop pointer in B-accept mode");
+    lv_obj_del(click_target); ui_set_mode(UI_HANDHELD); frames(2);
+    lv_obj_del(hint_test);                        /* refresh must not use deleted labels */
+    tap(14); frames(2);                          /* B accepts the row: back to A */
+    check(!settings_accept_is_b() && strstr(app_settings_row_value(4), "A to accept") != NULL,
+          "Controls: B switches the setting back to A in place");
+}
+
+/* ---- game controllers (gamepad.c) ----
+ * On the console a helper process types a controller's buttons into a
+ * virtual button device that nzeus-modern reads like the console's own
+ * buttons. Here pad_out() puts them straight into the fake buttons instead,
+ * so the Deck sees them the same way. The controllers are pretend ones: one
+ * reads a pipe (the test writes kernel events into it), one gets its events
+ * handed over directly. */
+static int pad_syncs, pad_l2, pad_r2;
+static void pad_out(int code, int value)
+{
+    int bit = -1;
+    switch (code) {
+    case -1:            pad_syncs++; return;          /* (a SYN_REPORT on the console) */
+    case KEY_ESC:       bit = 0; break;               /* SELECT */
+    case KEY_ENTER:     bit = 1; break;               /* START */
+    case KEY_UP:        bit = 2; break;
+    case KEY_DOWN:      bit = 3; break;
+    case KEY_RIGHT:     bit = 5; break;
+    case KEY_LEFT:      bit = 7; break;
+    case KEY_TAB:       bit = 10; break;              /* L1 */
+    case KEY_BACKSPACE: bit = 11; break;              /* R1 */
+    case KEY_SPACE:     bit = 12; break;              /* X */
+    case KEY_LEFTCTRL:  bit = 13; break;              /* A */
+    case KEY_LEFTALT:   bit = 14; break;              /* B */
+    case KEY_LEFTSHIFT: bit = 15; break;              /* Y */
+    case KEY_PAGEUP:    pad_l2 = value; return;       /* L2, R2: not among the fake buttons */
+    case KEY_PAGEDOWN:  pad_r2 = value; return;
+    }
+    if (bit < 0) return;
+    if (value) held |= 1u << bit;
+    else held &= ~(1u << bit);
+}
+
+/* one kernel event into a pretend controller's pipe */
+static void pad_write(int fd, int type, int code, int value)
+{
+    struct input_event ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = (unsigned short)type;
+    ev.code = (unsigned short)code;
+    ev.value = value;
+    if (write(fd, &ev, sizeof ev) != (ssize_t)sizeof ev) {}
+}
+static void pad_press(int fd, int code, int value)
+{
+    pad_write(fd, EV_KEY, code, value);
+    pad_write(fd, EV_SYN, SYN_REPORT, 0);
+    gamepad_poll(0);
+}
+#define HELD(bit) ((held >> (bit)) & 1)
+
+/* Called in Settings > Controls with the "Confirm button" row selected (A accepts). */
+static void test_gamepads(void)
+{
+    char names[200];
+    int pipe_fd[2];
+    gamepad_status_file = "/tmp/fake_gamepads.txt";
+    gamepad_input_dir = "/tmp/fake_no_input";        /* (the PC's own input devices are left alone) */
+    unlink(gamepad_status_file);
+    frames(2);
+    for (int i = 0; i < 100 && strcmp(app_settings_row_value(5), "None connected"); i++) frames(1);
+    check(!strcmp(app_settings_row_value(5), "None connected"),
+          "Game controllers: Settings > Controls says 'None connected' without any");
+    gamepad_init(pad_out);
+    check(gamepad_poll(0) == 0 && file_is(gamepad_status_file, "") && held == 0,
+          "Game controllers: the helper starts with an empty list and no buttons held");
+
+    if (pipe(pipe_fd) != 0) { check(0, "Game controllers: a pipe for the pretend controller"); return; }
+    int sn30 = gamepad_test_attach("8BitDo SN30 Pro", pipe_fd[0], -32768, 32767);
+    int usb = gamepad_test_attach("USB Gamepad", -1, 0, 255);
+    for (int i = 0; i < 100 && !strstr(app_settings_row_value(5), "USB Gamepad"); i++) frames(1);
+    check(sn30 == 0 && usb == 1 && !strcmp(app_settings_row_value(5), "8BitDo SN30 Pro, USB Gamepad") &&
+          gamepad_connected(names, sizeof names) == 2 && file_is(gamepad_status_file, "8BitDo SN30 Pro\nUSB Gamepad\n"),
+          "Game controllers: Settings > Controls lists the two connected controllers");
+    save("core_settings_gamepads");
+    int xbox = gamepad_test_attach("Xbox Wireless Controller", -1, -32768, 32767);
+    for (int i = 0; i < 100 && !strstr(app_settings_row_value(5), "..."); i++) frames(1);
+    check(xbox == 2 && !strcmp(app_settings_row_value(5), "8BitDo SN30 Pro, USB Game..."),
+          "Game controllers: a long list is cut short with '...' so it fits the row");
+    save("core_settings_gamepads_3");
+    gamepad_test_detach(xbox);
+
+    /* the face buttons (A accepts): bottom = A, right = B, top = X, left = Y */
+    pad_syncs = 0;
+    pad_press(pipe_fd[1], BTN_SOUTH, 1);
+    int south_a = HELD(13) && !HELD(14) && pad_syncs == 1;
+    pad_press(pipe_fd[1], BTN_SOUTH, 0);
+    check(south_a && held == 0 && pad_syncs == 2,
+          "Game controllers: the bottom button (read from the controller's events) is A while A confirms, then let go");
+    pad_press(pipe_fd[1], BTN_EAST, 1); int east_b = HELD(14); pad_press(pipe_fd[1], BTN_EAST, 0);
+    pad_press(pipe_fd[1], BTN_NORTH, 1); int north_x = HELD(12); pad_press(pipe_fd[1], BTN_NORTH, 0);
+    pad_press(pipe_fd[1], BTN_WEST, 1); int west_y = HELD(15); pad_press(pipe_fd[1], BTN_WEST, 0);
+    check(east_b && north_x && west_y && held == 0, "Game controllers: right = B, top = X, left = Y (where the console has them)");
+    gamepad_test_event(sn30, EV_KEY, BTN_START, 1); gamepad_test_event(sn30, EV_KEY, BTN_SELECT, 1);
+    gamepad_test_event(sn30, EV_KEY, BTN_TL, 1); gamepad_test_event(sn30, EV_KEY, BTN_TR, 1);
+    gamepad_test_event(sn30, EV_KEY, BTN_TL2, 1); gamepad_test_event(sn30, EV_KEY, BTN_TR2, 1);
+    int all = HELD(1) && HELD(0) && HELD(10) && HELD(11) && pad_l2 && pad_r2;
+    gamepad_test_event(sn30, EV_KEY, BTN_START, 0); gamepad_test_event(sn30, EV_KEY, BTN_SELECT, 0);
+    gamepad_test_event(sn30, EV_KEY, BTN_TL, 0); gamepad_test_event(sn30, EV_KEY, BTN_TR, 0);
+    gamepad_test_event(sn30, EV_KEY, BTN_TL2, 0); gamepad_test_event(sn30, EV_KEY, BTN_TR2, 0);
+    check(all && held == 0 && !pad_l2 && !pad_r2, "Game controllers: START, SELECT, L1, R1, L2 and R2 are the console's");
+
+    /* a plain "USB Gamepad" (joystick buttons 1-10): by position, 3 = bottom, 2 = right, 10 = START */
+    gamepad_test_event(usb, EV_KEY, BTN_THUMB2, 1); int b3 = HELD(13); gamepad_test_event(usb, EV_KEY, BTN_THUMB2, 0);
+    gamepad_test_event(usb, EV_KEY, BTN_THUMB, 1); int b2 = HELD(14); gamepad_test_event(usb, EV_KEY, BTN_THUMB, 0);
+    gamepad_test_event(usb, EV_KEY, BTN_BASE4, 1); int b10 = HELD(1); gamepad_test_event(usb, EV_KEY, BTN_BASE4, 0);
+    check(b3 && b2 && b10 && held == 0, "Game controllers: a plain USB Gamepad's buttons 3, 2 and 10 are A, B and START");
+
+    /* the D-pad: the hat, the left stick (both ranges), a stick resting near the line */
+    gamepad_test_event(sn30, EV_ABS, ABS_HAT0X, 1); gamepad_test_event(sn30, EV_ABS, ABS_HAT0Y, -1);
+    int hat = HELD(5) && HELD(2) && !HELD(7) && !HELD(3);
+    gamepad_test_event(sn30, EV_ABS, ABS_HAT0X, 0); gamepad_test_event(sn30, EV_ABS, ABS_HAT0Y, 0);
+    check(hat && held == 0, "Game controllers: the hat (D-pad) is the D-pad");
+    gamepad_test_event(usb, EV_ABS, ABS_X, 255); int s_right = HELD(5);
+    gamepad_test_event(usb, EV_ABS, ABS_X, 128); int s_mid = held == 0;
+    gamepad_test_event(usb, EV_ABS, ABS_Y, 0); int s_up = HELD(2);
+    gamepad_test_event(usb, EV_ABS, ABS_Y, 127);
+    check(s_right && s_mid && s_up && held == 0, "Game controllers: a 0..255 stick (cheap USB pads' D-pad) moves the D-pad");
+    gamepad_test_event(sn30, EV_ABS, ABS_X, 12000); int small = !HELD(5);      /* about a third: not yet */
+    gamepad_test_event(sn30, EV_ABS, ABS_X, 20000); int pushed = HELD(5);      /* past half way */
+    gamepad_test_event(sn30, EV_ABS, ABS_X, 12000); int kept = HELD(5);        /* back to a third: still held */
+    gamepad_test_event(sn30, EV_ABS, ABS_X, 5000); int let_go = !HELD(5);
+    gamepad_test_event(sn30, EV_ABS, ABS_X, -30000); int left = HELD(7) && !HELD(5);
+    gamepad_test_event(sn30, EV_ABS, ABS_X, 0);
+    check(small && pushed && kept && let_go && left && held == 0,
+          "Game controllers: the left stick counts past half way and lets go below a third (no flicker)");
+    gamepad_test_event(sn30, EV_ABS, ABS_HAT0X, 1); gamepad_test_event(sn30, EV_ABS, ABS_X, 32767);
+    gamepad_test_event(sn30, EV_ABS, ABS_HAT0X, 0); int still = HELD(5);
+    gamepad_test_event(sn30, EV_ABS, ABS_X, 0);
+    gamepad_test_event(sn30, EV_KEY, BTN_SOUTH, 1); gamepad_test_event(usb, EV_KEY, BTN_THUMB2, 1);
+    gamepad_test_event(sn30, EV_KEY, BTN_SOUTH, 0); int both = HELD(13);
+    gamepad_test_event(usb, EV_KEY, BTN_THUMB2, 0);
+    check(still && both && held == 0,
+          "Game controllers: a button stays held while another stick, hat or controller still holds it");
+
+    /* the Deck uses them: the controller's D-pad and bottom button work Settings > Controls */
+    gamepad_test_event(sn30, EV_ABS, ABS_HAT0X, 1); frames(2); gamepad_test_event(sn30, EV_ABS, ABS_HAT0X, 0); frames(2);
+    check(settings_accept_is_b() && strstr(app_settings_row_value(4), "B to accept"),
+          "Game controllers: the controller's D-pad RIGHT changes the Confirm button to B in the Deck");
+    gamepad_follow_settings();                        /* (the helper does this once a second) */
+    gamepad_test_event(sn30, EV_KEY, BTN_SOUTH, 1);
+    int now_b = HELD(14) && !HELD(13);
+    frames(2); gamepad_test_event(sn30, EV_KEY, BTN_SOUTH, 0); frames(2);
+    check(now_b && !settings_accept_is_b() && strstr(app_settings_row_value(4), "A to accept"),
+          "Game controllers: with B to accept the bottom button is B, and it accepts the row (back to A)");
+    gamepad_follow_settings();
+    gamepad_test_event(sn30, EV_KEY, BTN_SOUTH, 1); int again_a = HELD(13); gamepad_test_event(sn30, EV_KEY, BTN_SOUTH, 0);
+    check(again_a && held == 0, "Game controllers: ...and the helper follows the setting back (bottom = A)");
+
+    /* unplugged with a button held: the button is let go, the list forgets it */
+    pad_press(pipe_fd[1], BTN_TR, 1);
+    int r1 = HELD(11);
+    close(pipe_fd[1]);                                /* (its file ends, like an unplugged device) */
+    gamepad_poll(0);
+    check(r1 && held == 0 && gamepad_connected(names, sizeof names) == 1 && !strcmp(names, "USB Gamepad"),
+          "Game controllers: unplugged while R1 is held -> R1 is let go and the list forgets it");
+    gamepad_test_event(0, EV_KEY, BTN_THUMB2, 1);
+    gamepad_test_detach(0);
+    check(held == 0 && gamepad_connected(names, sizeof names) == 0, "Game controllers: the last one unplugged too (A let go)");
+    gamepad_close();
+    for (int i = 0; i < 100 && strcmp(app_settings_row_value(5), "None connected"); i++) frames(1);
+    check(access(gamepad_status_file, F_OK) != 0 && !strcmp(app_settings_row_value(5), "None connected"),
+          "Game controllers: the helper's end removes its list; Settings says none again");
+    held = 0;
+}
+
+/* ---- Arabic menus (i18n.c): Settings > Appearance > Language ----
+ * The words of Home, the Tools list, Settings, the App Store, the power menu
+ * and the common pop-ups come from one table (English -> Arabic). These tests
+ * check the table itself (every format keeps its %s/%d, every letter is in the
+ * fonts, every tr("...") in the code has its Arabic), then switch to Arabic the
+ * way a user does, look at each screen (joined letters, right to left, nothing
+ * past the edge of its row or of the 640 x 480 screen) and switch back. */
+#include <ctype.h>
+#include "i18n.h"
+#include "artext.h"
+#include "carreport_int.h"                /* rp_shape_arabic: the joined letters the fonts must have */
+const char *app_settings_row_label_text(int i);
+const char *app_settings_row_value_text(int i);
+const char *app_settings_section_text(int i);
+lv_obj_t *app_settings_row_part(int i, int part);
+lv_obj_t *app_settings_section_obj(int i);
+lv_obj_t *app_settings_note(void);
+const char *app_appstore_title(void);
+const char *app_appstore_text(void);
+int app_appstore_state(void);
+int app_appstore_rows(void);
+lv_obj_t *app_appstore_list_obj(int programs);
+lv_obj_t *app_appstore_row_part(int i, int part);
+
+/* the printf signs of a format, in order ("%s %d %.1f" -> "sdf"); "%%" counts too */
+static void format_signs(const char *f, char *out, size_t n)
+{
+    size_t k = 0;
+    for (; *f; f++) {
+        if (*f != '%') continue;
+        f++;
+        while (*f && strchr("0123456789.-+ #l", *f)) f++;   /* flags, width, precision, long */
+        if (*f && k + 1 < n) out[k++] = *f;
+        if (!*f) break;
+    }
+    out[k] = 0;
+}
+
+/* is every letter of this text (after joining) in font f or the fonts after it? */
+static int font_has_all(const lv_font_t *f, const char *text, uint32_t *missing)
+{
+    static char shaped[4096];
+    if (rp_shape_arabic(text, shaped, sizeof shaped) < 0) return 0;
+    uint32_t k = 0, c;
+    while ((c = _lv_txt_encoded_next(shaped, &k)) != 0) {
+        lv_font_glyph_dsc_t g;
+        if (c == '\n' || c == 0x200E || c == 0x200F) continue;       /* (direction marks are never drawn) */
+        if (!lv_font_get_glyph_dsc(f, &g, c, 0)) { *missing = c; return 0; }
+    }
+    return 1;
+}
+
+/* the English of the table, as a set */
+static int in_table(const char *en)
+{
+    for (int i = 0; i < i18n_count(); i++) if (!strcmp(i18n_english(i), en)) return 1;
+    return 0;
+}
+
+/* every tr("...") in the GUI's code: has the table its Arabic? Returns how
+ * many have not (the first one into `first`) */
+static int untranslated_literals(char *first, size_t n, int *seen)
+{
+    int missing = 0;
+    *seen = 0;
+    first[0] = 0;
+    DIR *d = opendir(NZ_REPO "/apps/nzeus-gui");
+    struct dirent *de;
+    while (d && (de = readdir(d)) != NULL) {
+        size_t len = strlen(de->d_name);
+        if (len < 3 || strcmp(de->d_name + len - 2, ".c") || !strcmp(de->d_name, "i18n.c")) continue;
+        char path[600];
+        snprintf(path, sizeof path, NZ_REPO "/apps/nzeus-gui/%s", de->d_name);
+        FILE *f = fopen(path, "rb");
+        if (!f) continue;
+        fseek(f, 0, SEEK_END);
+        long size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        char *src = malloc((size_t)size + 1);
+        if (!src) { fclose(f); continue; }
+        size = (long)fread(src, 1, (size_t)size, f);
+        src[size] = 0;
+        fclose(f);
+        for (char *p = src; (p = strstr(p, "tr(\"")) != NULL; p++) {
+            if (p > src && (isalnum((unsigned char)p[-1]) || p[-1] == '_')) continue;   /* (str(" ...) */
+            char key[1024];
+            size_t k = 0;
+            const char *q = p + 3;
+            while (*q == '"') {                     /* "one" "two": C joins them into one text */
+                q++;
+                while (*q && *q != '"') {
+                    char c = *q++;
+                    if (c == '\\') { c = *q++; if (c == 'n') c = '\n'; }   /* \n, \", \\ */
+                    if (k + 1 < sizeof key) key[k++] = c;
+                }
+                if (*q) q++;
+                while (*q == ' ' || *q == '\n' || *q == '\r' || *q == '\t') q++;
+            }
+            key[k] = 0;
+            (*seen)++;
+            if (!in_table(key)) {
+                missing++;
+                if (!first[0]) snprintf(first, n, "%s: \"%.80s\"", de->d_name, key);
+            }
+        }
+        free(src);
+    }
+    if (d) closedir(d);
+    return missing;
+}
+
+static lv_area_t area_of(lv_obj_t *o)
+{
+    lv_area_t a = { 0, 0, -1, -1 };
+    if (o) { lv_obj_update_layout(o); lv_obj_get_coords(o, &a); }
+    return a;
+}
+
+/* the first and the last character drawn on a label (left and right on the screen) */
+static uint32_t first_char(lv_obj_t *l)
+{
+    uint32_t k = 0;
+    return l ? _lv_txt_encoded_next(lv_label_get_text(l), &k) : 0;
+}
+static uint32_t last_char(lv_obj_t *l)
+{
+    uint32_t k = 0, c, last = 0;
+    const char *t = l ? lv_label_get_text(l) : "";
+    while ((c = _lv_txt_encoded_next(t, &k)) != 0) last = c;
+    return last;
+}
+#define SYM_LEFT  0xF053                      /* LV_SYMBOL_LEFT, LV_SYMBOL_RIGHT */
+#define SYM_RIGHT 0xF054
+
+/* a label shows Arabic joined (no loose letters) */
+static int shows_joined(lv_obj_t *l)
+{
+    const char *t = l ? lv_label_get_text(l) : "";
+    return arabic_count(t, 1) > 0 && arabic_count(t, 0) == 0;
+}
+
+/* Settings' rows of the section shown: names and values inside their row,
+ * the name on the right, the value on its left, not touching (1 = all fine) */
+static int settings_rows_fit(char *bad, size_t n)
+{
+    for (int i = 0; i < 8; i++) {
+        lv_obj_t *row = app_settings_row_part(i, 0), *l = app_settings_row_part(i, 1), *v = app_settings_row_part(i, 2);
+        if (!row) break;
+        lv_area_t R = area_of(row), L = area_of(l), V = area_of(v);
+        int has_label = l && lv_label_get_text(l)[0];
+        int ok = R.x2 < 640 && R.x1 >= 0;
+        if (has_label) ok &= L.x1 >= R.x1 && L.x2 <= R.x2 && R.x2 - L.x2 <= 16;     /* the name: at the right */
+        if (has_label && v && lv_label_get_text(v)[0]) ok &= V.x1 >= R.x1 && V.x2 < L.x1 - 4;   /* the value: left of it */
+        if (!has_label && v && artext_has_arabic(app_settings_row_value_text(i)))   /* a whole-row line */
+            ok &= V.x1 >= R.x1 && V.x2 <= R.x2;
+        if (!ok) { snprintf(bad, n, "row %d (%s)", i, app_settings_row_label_text(i)); return 0; }
+    }
+    return 1;
+}
+
+/* The README's App Store pictures, made from the REAL lists instead of the tests'
+ * small one: NZ_README_CATALOG = core/deck-modern/appstore/catalog.tsv,
+ * NZ_README_NZAPPS = core/deck-modern/appstore/nzeus-apps.tsv. Without them
+ * (every normal run) this does nothing. Saves readme_appstore_games (the Games
+ * shelf) and readme_appstore_nzeus (the NZEUS apps shelf), then closes the store. */
+static void readme_shots(void)
+{
+    const char *cat = getenv("NZ_README_CATALOG"), *nz = getenv("NZ_README_NZAPPS");
+    if (!cat || !*cat || !nz || !*nz) return;
+    char old_cat[600], old_nz[600];
+    snprintf(old_cat, sizeof old_cat, "%s", getenv("NZ_APPSTORE_CATALOG") ? getenv("NZ_APPSTORE_CATALOG") : "");
+    snprintf(old_nz, sizeof old_nz, "%s", getenv("NZ_APPSTORE_NZAPPS") ? getenv("NZ_APPSTORE_NZAPPS") : "");
+    setenv("NZ_APPSTORE_CATALOG", cat, 1);
+    setenv("NZ_APPSTORE_NZAPPS", nz, 1);
+    ui_open_app(APP_APPSTORE); frames(10);
+    for (int i = 0; i < 12 && app_appstore_category() != AS_CAT_GAMES; i++) {
+        tap(app_appstore_category() < AS_CAT_GAMES ? 3 : 2); frames(1);      /* DOWN / UP to Games */
+    }
+    frames(125);                                                           /* (let any message fade) */
+    printf("INFO  README: App Store Games shelf, %d programs\n", app_appstore_rows());
+    save("readme_appstore_games");
+    for (int i = 0; i < 12 && app_appstore_category() != AS_CAT_NZEUS; i++) { tap(2); frames(1); }   /* UP */
+    frames(5);
+    printf("INFO  README: App Store NZEUS apps shelf, %d apps\n", app_appstore_rows());
+    save("readme_appstore_nzeus");
+    NzApp *a = apps_get(APP_APPSTORE);
+    if (a && a->root) apps_close(a);
+    frames(5);
+    if (old_cat[0]) setenv("NZ_APPSTORE_CATALOG", old_cat, 1); else unsetenv("NZ_APPSTORE_CATALOG");
+    if (old_nz[0]) setenv("NZ_APPSTORE_NZAPPS", old_nz, 1); else unsetenv("NZ_APPSTORE_NZAPPS");
+}
+
+static void test_arabic(const char *pics)
+{
+    char why[200];
+    /* ---- the table ---- */
+    {
+        int dupes = 0, formats = 0, arabic = 0;
+        char first_format[200] = "";
+        for (int i = 0; i < i18n_count(); i++) {
+            char a[32], b[32];
+            for (int j = 0; j < i; j++) dupes += !strcmp(i18n_english(i), i18n_english(j));
+            format_signs(i18n_english(i), a, sizeof a);
+            format_signs(i18n_arabic(i), b, sizeof b);
+            if (strcmp(a, b)) { formats++; if (!first_format[0]) snprintf(first_format, sizeof first_format, "%.60s", i18n_english(i)); }
+            arabic += artext_has_arabic(i18n_arabic(i)) && !artext_has_arabic(i18n_english(i));
+        }
+        printf("      Arabic words: %d in the table\n", i18n_count());
+        check(i18n_count() > 300 && dupes == 0 && arabic == i18n_count(),
+              "Arabic: the table has 300+ entries, each English once, each with Arabic letters");
+        snprintf(why, sizeof why, "Arabic: every translated format keeps its %%s/%%d in the same order (first different: %s)",
+                 first_format[0] ? first_format : "none");
+        check(formats == 0, why);
+        /* every letter in the fonts the menus use: the themes' small, body and heading fonts + Arabic */
+        int all = 1;
+        uint32_t missing = 0;
+        char where[160] = "";
+        const int themes_to_check[] = { TH_ORIGINAL, TH_GREEN_CRT };
+        for (int t = 0; t < 2; t++) {
+            const NzTheme *th = theme_get(themes_to_check[t]);
+            const lv_font_t *fonts[] = { th->font_small, th->font_body, th->font_heading };
+            for (int f = 0; f < 3; f++)
+                for (int i = 0; i < i18n_count() && all; i++)
+                    if (!font_has_all(artext_font(fonts[f]), i18n_arabic(i), &missing)) {
+                        all = 0;
+                        snprintf(where, sizeof where, "U+%04X in \"%.40s\" (%s)", (unsigned)missing, i18n_english(i), th->name);
+                    }
+        }
+        snprintf(why, sizeof why, "Arabic: every letter of every translation is in the menu fonts (joined forms too)%s%s",
+                 where[0] ? ": missing " : "", where);
+        check(all, why);
+        char first[200];
+        int seen = 0, untranslated = untranslated_literals(first, sizeof first, &seen);
+        printf("      tr(\"...\") in the code: %d\n", seen);
+        snprintf(why, sizeof why, "Arabic: every tr(\"...\") in the code has its Arabic in i18n.c%s%s",
+                 untranslated ? ", missing: " : "", untranslated ? first : "");
+        check(seen > 100 && untranslated == 0, why);
+    }
+
+    /* ---- start: Home, English (no Settings or App Store open) ---- */
+    NzApp *sa = apps_get(APP_SETTINGS), *st = apps_get(APP_APPSTORE);
+    if (sa && sa->root) apps_close(sa);
+    if (st && st->root) apps_close(st);
+    if (nzui_active()) nzui_key(NZ_KEY_B);
+    ui_set_mode(UI_HANDHELD);
+    frames(3);
+    check(i18n_lang() == LANG_EN && !strcmp(tr("Settings"), "Settings") && !strcmp(home_tile_name(11), "Settings") &&
+          !strcmp(tr("no such words"), "no such words"),
+          "Language: English to start with (tr gives the English back)");
+
+    /* ---- Settings > Appearance > Language: RIGHT = العربية ---- */
+    ui_open_app(APP_SETTINGS); frames(3);
+    tap(13);                                          /* A: the rows */
+    tap(3); tap(3);                                   /* DOWN x2: Language */
+    if (!app_settings_in_panel())
+        printf("      (Settings did not take A: mode %d, in front %d, pop-up %d)\n", ui_mode(),
+               apps_focused() ? apps_focused()->id : -1, nzui_active());
+    check(app_settings_in_panel() && !strcmp(app_settings_row_label_text(2), "Language") && strstr(app_settings_row_value(2), "English"),
+          "Settings > Appearance: a Language row (English)");
+    tap(5); frames(3);                                /* RIGHT: Arabic */
+    check(i18n_lang() == LANG_AR && file_contains(NZ_SDCARD "/nzeus/settings.ini", "language=ar") &&
+          !strcmp(tr("Settings"), "الإعدادات"),
+          "Language: RIGHT on the row switches to Arabic, saved as language=ar");
+    lv_obj_t *bar = lv_obj_get_child(sa->host, 0), *title = lv_obj_get_child(bar, 1);
+    check(!strcmp(i18n_label_text(title), "الإعدادات") && shows_joined(title) &&
+          area_of(title).x2 > 560 && area_of(lv_obj_get_child(bar, 0)).x1 > 600,
+          "Language: the title bar at once in Arabic (joined letters), on the right with its icon");
+    /* mirrored like an Arabic phone, at once after the switch: the Back hint on
+     * the title bar's left; Settings' sections on the right, the rows on their left */
+    {
+        lv_obj_t *secs = lv_obj_get_parent(app_settings_section_obj(0)), *panel = lv_obj_get_parent(app_settings_row_part(0, 0));
+        lv_area_t SA = area_of(secs), PA = area_of(panel), TA = area_of(title), HA = area_of(lv_obj_get_child(bar, 2));
+        check(HA.x2 < TA.x1 && HA.x1 < 40, "Mirrored in Arabic: the title bar's Back hint on the left, the title on its right");
+        check(SA.x1 > PA.x2 && SA.x2 == 639 && PA.x1 == 0,
+              "Mirrored in Arabic: Settings' sections on the right of the screen, the rows' panel on their left");
+    }
+    check(!strcmp(app_settings_section_text(0), "المظهر") && !strcmp(app_settings_section_text(7), "واي فاي") &&
+          !strcmp(app_settings_section_text(8), "بلوتوث") &&
+          !strcmp(app_settings_row_label_text(0), "السمة") && !strcmp(app_settings_row_label_text(2), "اللغة") &&
+          strstr(app_settings_row_value_text(2), "العربية") && strstr(app_settings_row_value_text(0), "الأصلية") &&
+          shows_joined(app_settings_row_part(0, 1)),
+          "Settings in Arabic at once: sections, rows and values (Wi-Fi keeps its name)");
+    {
+        int fit = 1;
+        for (int i = 0; i < 13; i++) {                /* the sections: icon and name on the right, inside the box */
+            lv_obj_t *b = app_settings_section_obj(i);
+            lv_area_t B = area_of(b), I = area_of(lv_obj_get_child(b, 0)), L = area_of(lv_obj_get_child(b, 1));
+            fit &= I.x2 <= B.x2 && I.x1 > L.x2 && L.x1 >= B.x1 && B.x2 - I.x2 <= 12;
+        }
+        check(fit, "Settings in Arabic: every section reads from the right (icon, then the name), nothing cut off");
+    }
+    check(settings_rows_fit(why, sizeof why), "Settings > Appearance in Arabic: names on the right, values on their left, inside the rows");
+    check(first_char(app_settings_row_part(0, 2)) == SYM_LEFT && last_char(app_settings_row_part(0, 2)) == SYM_RIGHT &&
+          first_char(app_settings_row_part(2, 2)) == SYM_LEFT && last_char(app_settings_row_part(2, 2)) == SYM_RIGHT,
+          "Settings in Arabic: a value's arrows stay < on the left and > on the right (LEFT = less, as in English)");
+    save("arabic_settings_appearance");
+    /* every section: rows inside the screen, names and values not touching */
+    tap(14);                                          /* B: the sections */
+    tap(7); frames(2);                                /* LEFT: towards the rows (on the left in Arabic) */
+    check(app_settings_in_panel(), "Mirrored in Arabic: LEFT goes from Settings' sections into the rows (they are on the left)");
+    if (app_settings_in_panel()) { tap(14); frames(2); }   /* B: the sections again (only from the rows: B on the sections closes Settings) */
+    {
+        int fit = 1;
+        char bad[300] = "";
+        static const char *const shots[13] = { NULL, "arabic_settings_sound", NULL, "arabic_settings_time", "arabic_settings_controls",
+                                               "arabic_settings_storage", NULL, "arabic_settings_wifi", "arabic_settings_bluetooth",
+                                               "arabic_settings_usb", "arabic_settings_remote", "arabic_settings_about", "arabic_settings_power" };
+        for (int s = 1; s < 13; s++) {
+            tap(3); frames(3);                        /* DOWN: the next section */
+            if (!settings_rows_fit(why, sizeof why) && fit) {
+                fit = 0;
+                snprintf(bad, sizeof bad, "%s: %s", app_settings_section_text(s), why);
+            }
+            if (s == 3)                               /* Date & time: the Day ("السبت 14") inside its arrows */
+                fit &= first_char(app_settings_row_part(1, 2)) == SYM_LEFT && last_char(app_settings_row_part(1, 2)) == SYM_RIGHT;
+            if (s == 12)                              /* Power: the buttons' arrow on the left, pointing left */
+                fit &= first_char(app_settings_row_part(0, 1)) == SYM_LEFT && strstr(app_settings_row_label_text(0), "NZEUS Deck");
+            if (shots[s]) { ui_toast_hide(); frames(2); save(shots[s]); }
+        }
+        snprintf(why, sizeof why, "Settings in Arabic: every section's rows fit (name right, value left)%s%s", bad[0] ? " - not: " : "", bad);
+        check(fit, why);
+        tap(2); tap(2); frames(3);                    /* UP x2: Remote access, its note */
+        lv_obj_t *note = app_settings_note();
+        check(note && shows_joined(note) && strstr(i18n_label_text(note), "ssh nzeus-deck") &&
+              area_of(note).x2 <= 640 && lv_obj_get_style_text_align(note, 0) == LV_TEXT_ALIGN_RIGHT,
+              "Settings > Remote access in Arabic: the note wraps right to left, the command kept as it is");
+        tap(3); tap(3); frames(2);                    /* DOWN x2: Power */
+    }
+    tap(13); tap(13); frames(3);                      /* A: rows, A: Restart NZEUS Deck */
+    check(nzui_active() && !strcmp(i18n_label_text(nz_popup_title()), "إعادة تشغيل NZEUS Deck؟") && shows_joined(nz_popup_title()),
+          "Settings > Power in Arabic: the question is Arabic (the name NZEUS Deck kept)");
+    {                                                 /* English: [No] [Yes] at the right; Arabic: [Yes] [No] at the left */
+        lv_obj_t *box = nz_popup_title() ? lv_obj_get_parent(nz_popup_title()) : NULL, *row = box ? lv_obj_get_child(box, 1) : NULL;
+        lv_area_t BA = area_of(box), NoA = area_of(row ? lv_obj_get_child(row, 0) : NULL), YesA = area_of(row ? lv_obj_get_child(row, 1) : NULL);
+        check(row && YesA.x2 < NoA.x1 && NoA.x2 < (BA.x1 + BA.x2) / 2,
+              "Mirrored in Arabic: a yes/no question's buttons at the left, Yes first from the left");
+    }
+    save("arabic_confirm");
+    tap(14); frames(2);                               /* B: no */
+    tap(14); tap(14); frames(3);                      /* B: sections, B: Home */
+
+    /* ---- Home ---- */
+    {
+        int names_ok = !strcmp(home_tile_name(0), "الطرفية") && !strcmp(home_tile_name(1), "الملفات") &&
+                       !strcmp(home_tile_name(3), "بايثون") && !strcmp(home_tile_name(7), "أردوينو") &&
+                       !strcmp(home_tile_name(8), "كلود") && !strcmp(home_tile_name(10), "ألعاب كلاسيكية") &&
+                       !strcmp(home_tile_name(11), "الإعدادات");
+        int fit = 1, joined = 1;
+        for (int i = 0; i < 12; i++) {
+            lv_obj_t *t = home_tile_obj(i), *nm = t ? lv_obj_get_child(t, 1) : NULL;
+            lv_area_t T = area_of(t), N = area_of(nm);
+            fit &= nm && N.x1 >= T.x1 + 2 && N.x2 <= T.x2 - 2 && N.y2 <= T.y2;
+            if (i != 3 && i != 7 && i != 8) joined &= shows_joined(nm);
+        }
+        check(names_ok && joined, "Home in Arabic: the tiles' names (Python, Arduino and Claude in Arabic letters too), letters joined");
+        check(fit, "Home in Arabic: every name fits inside its tile");
+        lv_obj_t *h = home_hint_row();
+        lv_area_t H = area_of(h);
+        check(h && lv_obj_get_style_flex_flow(h, 0) == LV_FLEX_FLOW_ROW_REVERSE &&
+              !strcmp(i18n_label_text(lv_obj_get_child(h, 1)), "تنقل") &&
+              area_of(lv_obj_get_child(h, 0)).x1 > area_of(lv_obj_get_child(h, 2)).x2 && H.x1 >= 0 && H.x2 < 640,
+              "Home in Arabic: the hint bar reads from the right (D-pad first), and fits the screen");
+        /* mirrored: the tiles start at the top right, the status bar's name on the right */
+        lv_obj_t *scr = lv_obj_get_parent(home_tile_obj(0)), *hbar = lv_obj_get_child(scr, 0), *dots = lv_obj_get_child(scr, 1);
+        lv_area_t T0 = area_of(home_tile_obj(0)), T3 = area_of(home_tile_obj(3)), T4 = area_of(home_tile_obj(4));
+        lv_area_t NmA = area_of(lv_obj_get_child(hbar, 0)), StA = area_of(lv_obj_get_child(hbar, 1));
+        check(T0.x1 > T3.x2 && T4.x1 == T0.x1 && T3.x1 >= 0 && T0.x2 < 640 &&
+              lv_obj_get_style_flex_flow(dots, 0) == LV_FLEX_FLOW_ROW_REVERSE,
+              "Mirrored in Arabic: Home's tiles from the right (Terminal top right, Python top left), the page dots too");
+        check(NmA.x2 > 600 && StA.x1 < 40 && StA.x2 < NmA.x1,
+              "Mirrored in Arabic: Home's status bar: NZEUS Deck on the right, the clock on the left");
+        ui_toast_hide(); frames(3);
+        save("arabic_home");
+        /* the D-pad follows the picture: on the top row, RIGHT x3 reaches Terminal, LEFT goes on to Files */
+        int sel_before = home_selected();             /* (put back afterwards: the tests after these expect it) */
+        home_key(NZ_KEY_UP); home_key(NZ_KEY_UP); home_key(NZ_KEY_UP);
+        home_key(NZ_KEY_RIGHT); home_key(NZ_KEY_RIGHT); home_key(NZ_KEY_RIGHT);
+        int at_start = home_selected(), page_start = home_page();
+        home_key(NZ_KEY_LEFT);
+        int after_left = home_selected();
+        home_key(NZ_KEY_RIGHT);
+        check(page_start == 1 && at_start == 0 && after_left == 1 && home_selected() == 0,
+              "Mirrored in Arabic: on Home RIGHT goes towards Terminal (top right), LEFT to the next tile on its left");
+        for (int k = 0; k < 6 && home_page() > 1; k++) home_key(NZ_KEY_L);   /* (if not: back to page 1) */
+        for (int k = 0; k < 6 && home_page() > 1; k++) home_key(NZ_KEY_R);
+        for (int k = 0; k < 3; k++) home_key(NZ_KEY_UP);   /* the selection as it was: from Terminal (Arabic: LEFT = the next tile) */
+        for (int k = 0; k < 3; k++) home_key(NZ_KEY_RIGHT);
+        for (int k = 0; k < sel_before / 4; k++) home_key(NZ_KEY_DOWN);
+        for (int k = 0; k < sel_before % 4; k++) home_key(NZ_KEY_LEFT);
+        check(home_selected() == sel_before, "Arabic Home: the selection is back where it was (the tests after these expect it)");
+        frames(2);
+    }
+    /* the Tools list (Y) */
+    home_key(NZ_KEY_Y); frames(3);
+    {
+        lv_obj_t *r0 = nz_menu_row_label(0), *row0 = r0 ? lv_obj_get_parent(r0) : NULL;
+        check(nzui_active() && !strcmp(i18n_label_text(nz_popup_title()), "الأدوات") &&
+              !strcmp(i18n_label_text(r0), "مدير المهام") && !strcmp(i18n_label_text(nz_menu_row_label(11)), "المتجر") &&
+              !strcmp(i18n_label_text(nz_menu_row_label(9)), "ماسح Bluetooth") &&
+              area_of(r0).x2 > area_of(row0).x2 - 50 && shows_joined(r0),
+              "Tools list in Arabic: its title and rows, read from the right (picture on the right)");
+        save("arabic_tools_menu");
+        tap(14); frames(2);
+    }
+    /* the power menu */
+    nz_power_menu(); frames(2);
+    check(nzui_active() && !strcmp(i18n_label_text(nz_popup_title()), "الطاقة") &&
+          !strcmp(i18n_label_text(nz_menu_row_label(0)), "إيقاف التشغيل") &&
+          !strcmp(i18n_label_text(nz_menu_row_label(1)), "إعادة التشغيل") &&
+          area_of(nz_menu_row_label(0)).x2 <= area_of(lv_obj_get_parent(nz_menu_row_label(0))).x2,
+          "Power menu in Arabic: Shutdown and Reboot in Arabic, inside their tiles");
+    {                                                 /* mirrored: Shutdown the rightmost tile, RIGHT moves towards it */
+        lv_area_t P0 = area_of(lv_obj_get_parent(nz_menu_row_label(0))), P1 = area_of(lv_obj_get_parent(nz_menu_row_label(1)));
+        int sel = nzui_selected();
+        nzui_key(NZ_KEY_RIGHT);
+        int after = nzui_selected();
+        nzui_key(NZ_KEY_LEFT);
+        check(P0.x1 > P1.x2 && sel >= 1 && after == sel - 1 && nzui_selected() == sel,
+              "Mirrored in Arabic: the power menu from the right (Shutdown rightmost), RIGHT moves towards it");
+    }
+    save("arabic_power_menu");
+    tap(14); frames(2);
+    /* messages */
+    ui_toast("Desktop mode");
+    check(!strcmp(ui_toast_text(), "وضع سطح المكتب"), "Messages in Arabic: a toast is translated (\"Desktop mode\")");
+    ui_toast("Is the PC cable UNPLUGGED? Devices mode puts power on the port: never connect the PC in Devices mode.");
+    frames(2);
+    save("arabic_toast_long");
+    ui_toast_hide();
+
+    /* ---- the App Store ---- */
+    {
+        char cat[600], old_cat[600];
+        snprintf(old_cat, sizeof old_cat, "%s", getenv("NZ_APPSTORE_CATALOG") ? getenv("NZ_APPSTORE_CATALOG") : "");
+        snprintf(cat, sizeof cat, "%s/../appstore_catalog.tsv", pics);
+        setenv("NZ_APPSTORE_CATALOG", cat, 1);
+        mkdir(NZ_DIR "/appstore", 0755);
+        ui_open_app(APP_APPSTORE); frames(5);
+        check(app_appstore_state() == 0 && strstr(app_appstore_title(), "البرامج") && app_appstore_rows() > 0,
+              "App Store in Arabic: the bar says the category and how many programs");
+        save("arabic_appstore_list");
+        {                                             /* mirrored: categories on the right, the programs on their left */
+            lv_area_t CA = area_of(app_appstore_list_obj(0)), PA = area_of(app_appstore_list_obj(1));
+            lv_area_t IcA = area_of(app_appstore_row_part(0, 0)), NmA = area_of(app_appstore_row_part(0, 1)),
+                      SzA = area_of(app_appstore_row_part(0, 2));
+            check(CA.x1 > PA.x2 && CA.x2 == 639 && PA.x1 == 0,
+                  "Mirrored in Arabic: the App Store's categories on the right, the programs' list on their left");
+            check(IcA.x1 > NmA.x2 && SzA.x2 < NmA.x1 && SzA.x1 >= PA.x1 && IcA.x2 <= PA.x2,
+                  "Mirrored in Arabic: a program row reads from the right (icon, name, then the size on the left)");
+        }
+        /* a text prompt (Search): its button hints on the right */
+        nz_prompt(tr("Search for a program"), "", NULL, NULL); frames(2);
+        {
+            lv_obj_t *box = lv_obj_get_parent(nz_popup_title());
+            lv_area_t BA = area_of(box), HA = area_of(lv_obj_get_child(box, 3));
+            check(HA.x2 >= BA.x2 - 14 && HA.x1 > BA.x1 + 30, "Mirrored in Arabic: a text prompt's button hints on the right");
+            save("arabic_prompt");
+        }
+        nzui_key(NZ_KEY_B); frames(2);
+        tap(7); tap(13); frames(3);                   /* LEFT: the programs (on the left in Arabic), A: details */
+        check(app_appstore_state() == 1 && strstr(app_appstore_text(), "الحجم") && strstr(app_appstore_text(), "الإصدار"),
+              "App Store in Arabic: a program's page (its Debian summary stays English)");
+        save("arabic_appstore_details");
+        tap(14); frames(2); tap(14); frames(3);       /* B: the list, B: close */
+        if (old_cat[0]) setenv("NZ_APPSTORE_CATALOG", old_cat, 1);
+    }
+
+    /* ---- a new theme while Arabic: the words drawn again with its fonts ---- */
+    int theme_was = theme_index();
+    theme_set(TH_GREEN_CRT); frames(3);
+    {
+        lv_obj_t *nm = lv_obj_get_child(home_tile_obj(0), 1);
+        const lv_font_t *f = nm ? lv_obj_get_style_text_font(nm, 0) : NULL;
+        check(f && f->dsc == theme()->font_body->dsc && f->fallback && shows_joined(nm),
+              "Arabic + a new theme (Green CRT): the names are drawn again in the new theme's font");
+        ui_toast_hide(); frames(3);
+        save("arabic_home_green_crt");
+    }
+    theme_set(theme_was); frames(3);                  /* (the theme it had) */
+
+    /* ---- back to English the same way ---- */
+    ui_open_app(APP_SETTINGS); frames(3);
+    tap(13); tap(3); tap(3);                          /* A: rows, DOWN x2: Language */
+    tap(5); frames(3);                                /* RIGHT: English */
+    bar = lv_obj_get_child(sa->host, 0); title = lv_obj_get_child(bar, 1);
+    check(i18n_lang() == LANG_EN && file_contains(NZ_SDCARD "/nzeus/settings.ini", "language=en") &&
+          !strcmp(app_settings_section_text(0), "Appearance") && !strcmp(app_settings_row_label_text(2), "Language") &&
+          strstr(app_settings_row_value(2), "English") && !strcmp(lv_label_get_text(title), "Settings") &&
+          area_of(title).x1 < 60 && arabic_count(lv_label_get_text(app_settings_row_part(0, 1)), 1) == 0,
+          "Language: back to English the same way (Settings, its title bar on the left again)");
+    {                                                 /* English as before: sections on the left, Back hint on the right */
+        lv_obj_t *secs = lv_obj_get_parent(app_settings_section_obj(0)), *panel = lv_obj_get_parent(app_settings_row_part(0, 0));
+        lv_area_t SA = area_of(secs), PA = area_of(panel), TA = area_of(title), HA = area_of(lv_obj_get_child(bar, 2));
+        check(SA.x1 == 0 && SA.x2 == 189 && PA.x1 == 190 && PA.x2 == 639 && HA.x1 > TA.x2 && HA.x2 > 600,
+              "Language: English again at once: Settings' sections on the left (0-189), the rows right of them, Back on the right");
+    }
+    save("arabic_back_to_english_settings");
+    tap(14); tap(14); frames(3);                      /* B, B: Home */
+    {
+        lv_obj_t *nm = lv_obj_get_child(home_tile_obj(0), 1), *h = home_hint_row();
+        check(!strcmp(home_tile_name(0), "Terminal") && !strcmp(lv_label_get_text(nm), "Terminal") &&
+              lv_obj_get_style_text_font(nm, 0) == theme()->font_body &&
+              lv_obj_get_style_flex_flow(h, 0) == LV_FLEX_FLOW_ROW && !strcmp(lv_label_get_text(lv_obj_get_child(h, 1)), "Move"),
+              "Language: Home is English again (its own font, hints from the left)");
+        lv_obj_t *scr = lv_obj_get_parent(home_tile_obj(0)), *hbar = lv_obj_get_child(scr, 0);
+        lv_area_t T0 = area_of(home_tile_obj(0)), T3 = area_of(home_tile_obj(3));
+        int sel = home_selected();
+        home_key(NZ_KEY_RIGHT);
+        int moved = home_selected();
+        home_key(NZ_KEY_LEFT);
+        check(T0.x1 == 10 && T3.x1 > T0.x2 && area_of(lv_obj_get_child(hbar, 0)).x1 < 20 &&
+              area_of(lv_obj_get_child(hbar, 1)).x2 > 600 && lv_obj_get_style_flex_flow(lv_obj_get_child(scr, 1), 0) == LV_FLEX_FLOW_ROW &&
+              (sel % 4 == 3 || moved == sel + 1) && home_selected() == sel,
+              "Language: Home from the left again (Terminal top left, NZEUS Deck on the left, RIGHT = the next tile)");
+        ui_toast_hide(); frames(3);
+        save("arabic_back_to_english_home");
+    }
+}
+
 int main(int argc, char **argv)
 {
     /* glibc keeps a few freed blocks in a per-thread cache that still counts
@@ -1129,6 +1970,7 @@ int main(int argc, char **argv)
     char cmd[600];
     snprintf(cmd, sizeof cmd, "cp %s/* /tmp/fake_sdcard/pictures/", pics);
     if (system(cmd) != 0) printf("FAIL  could not copy the test pictures from %s\n", pics);
+    setenv("NZ_ICON_DIR", NZ_REPO "/core/deck-modern/icons", 1);   /* the icon packs (iconpack.h) */
 
 
     /* the clock keeper: the console has no clock battery and starts in 1970;
@@ -1151,6 +1993,7 @@ int main(int argc, char **argv)
     hw_power_driver = "/tmp/fake_power/driver";
     hw_backlight_file = "/tmp/fake_backlight/r36s-avp/brightness";
     hw_backlight_glob = "/tmp/fake_backlight/*";
+    hw_avp_check_glob = "/tmp/no_such_avp_check";   /* (no AVP check: the brightness is set at once) */
     hw_ctl_dev = "/tmp/no_such_controlC0";
     hw_pcm_dev = "/tmp/no_such_pcmC0D0p";
     hw_headphones_file = "/tmp/no_such_headphones";
@@ -1167,6 +2010,58 @@ int main(int argc, char **argv)
     retro_init();
     retro_load_game(NULL);
     frames(5);
+    {
+        nz_power_menu(); frames(2);
+        check(nzui_active() && nzui_selected() == 1, "Power: Sleep is hidden by default (Shutdown, Reboot; Reboot selected)");
+        tap(5); check(nzui_selected() == 1, "Power: RIGHT stays on Reboot (no Sleep tile)");
+        tap(14); frames(2);
+        settings_set("power_sleep", "on");                /* (the checks below: with Sleep offered) */
+        fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
+        check(!nzui_active(), "Power: a single press does not open the menu");
+        fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
+        check(nzui_active() && nzui_selected() == 2, "Power: a double press opens with Sleep selected");
+        save("power_menu");
+        tap(7); check(nzui_selected() == 1, "Power: LEFT selects Reboot");
+        tap(7); check(nzui_selected() == 0, "Power: LEFT selects Shutdown");
+        tap(5); check(nzui_selected() == 1, "Power: RIGHT selects Reboot");
+        tap(14); check(!nzui_active(), "Power: B cancels");
+        nz_power_menu(); tap(13);
+        check(!nzui_active() && !strcmp(ui_toast_text(), "Sleep is not available here"),
+              "Power: selecting Sleep calls the hardware layer");
+        nz_power_menu(); tap(7); tap(13);
+        check(!nzui_active() && !strcmp(ui_toast_text(), "Reboot is not possible here"),
+              "Power: selecting Reboot calls the hardware layer");
+        int power_offs = hw_test_power_offs;
+        nz_power_menu(); tap(7); tap(7); tap(13);
+        check(!nzui_active() && hw_test_power_offs == power_offs + 1,
+              "Power: selecting Shutdown calls the hardware layer");
+        frames(40);
+        fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
+        check(!nzui_active(), "Power: presses outside the double-press window do not open the menu");
+        frames(40);
+        nz_confirm("Keep this dialog?", NULL, NULL);
+        nz_power_menu(); tap(14);
+        check(nzui_active(), "Power: cancel restores the previous dialog");
+        tap(14);
+        check(!nzui_active(), "Power: the restored dialog still accepts input");
+        settings_set("accept_button", "b");
+        nz_power_menu(); tap(13);
+        check(!nzui_active(), "Power: A cancels when B is the accept button");
+        settings_set("accept_button", "a");
+        settings_set("power_sleep", "off");
+        if (getenv("NZ_POWER_MENU_ONLY")) {
+            void retro_deinit(void);
+            retro_deinit();
+            return failures ? 1 : 0;
+        }
+    }
+    if (getenv("NZ_ARABIC_ONLY")) {                   /* (only the Arabic menus' tests: quick to run) */
+        test_arabic(pics);
+        printf("%s\n", failures ? "ARABIC TESTS FAILED" : "ARABIC TESTS PASSED");
+        void retro_deinit(void);
+        retro_deinit();
+        return failures ? 1 : 0;
+    }
     if (getenv("NZ_PDF_READER_ONLY")) {
         pdf_reader_test();
         void retro_deinit(void);
@@ -1222,6 +2117,17 @@ int main(int argc, char **argv)
     *keys |= 1u << 5; frames(45); *keys &= ~(1u << 5); frames(2);   /* hold RIGHT ~0.7 s */
     check(selected_tile() == 3, "holding RIGHT repeats to the end of the row");
     tap(7); tap(7); tap(7);
+
+    if (getenv("NZ_CONTROLS_ONLY")) {
+        ui_open_app(APP_SETTINGS); frames(2);
+        for (int i = 0; i < 4; i++) tap(3);            /* Controls section */
+        tap(13);                                     /* enter rows */
+        for (int i = 0; i < 3; i++) tap(3);            /* pin row, before Confirm */
+        test_accept_controls();
+        test_gamepads();
+        printf("%s\n", failures ? "CONTROLS TESTS FAILED" : "CONTROLS TESTS PASSED");
+        return failures ? 1 : 0;
+    }
 
     tap(3); tap(13);                                 /* Car, then A */
     frames(3);
@@ -1976,8 +2882,32 @@ int main(int argc, char **argv)
             zram_swaps_file = "/proc/swaps";
             tap(14);                                       /* B: the sections */
         }
+        /* About: the version is the release's own (the card's nzeus/VERSION), never the old fixed "0.9" */
+        {
+            const char *vf = "/tmp/fake_nzeus_VERSION";
+            FILE *f = fopen(vf, "w");
+            if (f) { fputs("v9.8-beta.7\n", f); fclose(f); }
+            sysinfo_version_file = vf;
+            for (int i = 0; i < 6; i++) tap(3);        /* DOWN x6: About */
+            frames(2);
+            check(app_settings_section() == 11 && !strcmp(app_settings_row_value(0), "NZEUS Deck v9.8-beta.7") &&
+                  !strstr(app_settings_row_value(0), "0.9"),
+                  "Settings > About: Version shows the release's own version (nzeus/VERSION on the card)");
+            char v[96];
+            unlink(vf);
+            sysinfo_version(v, sizeof v);
+            check(!strcmp(v, "NZEUS Deck (development build)"),
+                  "About: no VERSION file (a PC build) says \"development build\", not a made-up number");
+            f = fopen(vf, "w");
+            if (f) { fputs("v1.0 $(reboot)\n", f); fclose(f); }
+            sysinfo_version(v, sizeof v);
+            check(!strcmp(v, "NZEUS Deck (development build)"),
+                  "About: a VERSION file with odd characters is not shown");
+            unlink(vf);
+            sysinfo_version_file = "/sdcard/nzeus/VERSION";
+            tap(3);                                    /* DOWN: Power (the last) */
+        }
         /* all 13 sections: the last one (Power) must be fully on the screen when chosen */
-        for (int i = 0; i < 7; i++) tap(3);            /* DOWN x7: Power (the last) */
         frames(2);
         { int app_settings_section_on_screen(int i);
           check(app_settings_section() == 12 && app_settings_section_on_screen(12) && app_settings_section_on_screen(0),
@@ -2066,15 +2996,87 @@ int main(int argc, char **argv)
             check(file_contains("/tmp/fake_voldown_calls", "key") && !strcmp(ui_toast_text(), "The Vol- button works now"),
                   "Settings > Controls: ...and 'nzeus-voldown key' gives the Vol- button back");
             voldown_sys_file = "/tmp/no_such_voldown";
+            test_accept_controls();
+            test_gamepads();
             tap(14); frames(2);                            /* B: the sections */
         }
         tap(14); frames(3);
-        /* home: no Wi-Fi tile any more; its place is "Tools" (the same list as Y) */
+        /* home: no Wi-Fi or Tools tile; the Y button opens the Tools list (tile 10 is Retro Games) */
         int home_was = home_selected();               /* (put back at the end: later tests count from it) */
         for (int i = 0; i < 3; i++) { home_key(NZ_KEY_UP); home_key(NZ_KEY_LEFT); }
         home_key(NZ_KEY_DOWN); home_key(NZ_KEY_DOWN); home_key(NZ_KEY_RIGHT); home_key(NZ_KEY_RIGHT);
-        home_key(NZ_KEY_A); frames(3);
-        check(home_selected() == 10 && nzui_active() && !apps_focused(), "Home: the tile where Wi-Fi was opens the Tools list");
+        check(home_selected() == 10 && !strcmp(home_tile_name(10), "Retro Games"), "Home: tile 10 (where Wi-Fi was) is Retro Games");
+        ui_toast_hide(); frames(3);                   /* (drawn, without an earlier test's toast) */
+        save("core_home_retro_tile");
+
+        /* ---- the icon packs (iconpack.h): Flat by default, Glossy, Classic ---- */
+        {
+            check(iconpack_current() == ICONPACK_FLAT && home_tile_icon_src(0) == iconpack_get("terminal", 72) &&
+                  iconpack_get("terminal", 72), "Icon packs: a new Deck starts with the Flat pack (Home drawn with it)");
+            iconpack_set(ICONPACK_GLOSSY);
+            ui_open_app(APP_SETTINGS); frames(3); tap(14); frames(3);    /* (Home shows again) */
+            const lv_img_dsc_t *g = iconpack_get("terminal", 72);
+            check(iconpack_current() == ICONPACK_GLOSSY && g && g->header.w == 72 && g->header.h == 72 &&
+                  g->header.cf == LV_IMG_CF_TRUE_COLOR_ALPHA && g->data_size == 72 * 72 * 3 &&
+                  iconpack_get("terminal", 72) == g,
+                  "Icon packs: Glossy; a picture is read once (72 x 72, colour + see-through) and kept");
+            check(home_tile_icon_src(0) == g && home_tile_icon_src(10) == iconpack_get("retro-games", 72),
+                  "Icon packs: Home's tiles show the pack's pictures (Terminal, Retro Games)");
+            check(!iconpack_get("no-such-picture", 72) && !iconpack_get("../settings", 72) && !iconpack_get("Terminal", 72) &&
+                  !iconpack_get("terminal", 48) &&
+                  iconpack_get2("prog-no-such-program", "cat-games", 32) == iconpack_get("cat-games", 32) &&
+                  iconpack_get2("prog-2048", "cat-games", 32) != iconpack_get("cat-games", 32),
+                  "Icon packs: no picture (a missing key, a path, capitals, a size not made) = NULL; a program falls back to its category");
+            /* every key in both packs, in all three sizes */
+            int complete = 1;
+            const char *keys[] = { "terminal", "files", "editor", "python", "car", "web", "electronics", "arduino",
+                                   "claude", "media", "settings", "appstore", "retro-games", "cat-installed", "cat-tested",
+                                   "cat-nzeus", "cat-games", "cat-tools", "cat-internet", "cat-programming", "cat-python",
+                                   "cat-electronics", "cat-science", "cat-sound", "prog-2048", "prog-bastet", "prog-ninvaders",
+                                   "prog-nsnake", "prog-moon-buggy", "prog-greed", "prog-btop", "prog-mc", "prog-tmux", "prog-cmatrix",
+                                   "taskmanager", "calculator", "notes", "clock", "images", "whatsapp", "probe", "devtools",
+                                   "health", "bluetooth", "update", "screenshot" };
+            for (int pk = ICONPACK_FLAT; pk >= ICONPACK_GLOSSY; pk--) {
+                iconpack_set(pk);
+                for (unsigned k = 0; k < sizeof keys / sizeof *keys; k++)
+                    complete &= iconpack_get(keys[k], 72) && iconpack_get(keys[k], 32) && iconpack_get(keys[k], 24);
+            }
+            check(complete, "Icon packs: Glossy and Flat both have every app, category and tested program, in 72, 32 and 24 px");
+            iconpack_set(ICONPACK_FLAT);
+            const lv_img_dsc_t *f = iconpack_get("terminal", 72);
+            check(iconpack_loaded() == 1 && !strcmp(settings_get("icons", ""), "flat") && f && f != g,
+                  "Icon packs: Flat is saved (icons=flat); the Glossy pictures are let go, Flat's are read");
+            ui_open_app(APP_SETTINGS); frames(3); tap(14); frames(3);    /* (Home shows again) */
+            check(home_tile_icon_src(0) == iconpack_get("terminal", 72),
+                  "Icon packs: back on Home, its tiles are drawn with the new pack");
+            ui_toast_hide(); frames(3);
+            save("core_home_icons_flat");
+            iconpack_set(ICONPACK_CLASSIC);
+            ui_open_app(APP_SETTINGS); frames(3); tap(14); frames(3);
+            check(!iconpack_get("terminal", 72) && iconpack_loaded() == 0 && home_tile_icon_src(0) == icon_get(ICON_TERMINAL, 48),
+                  "Icon packs: Classic = the line icons as before (no pictures read)");
+            setenv("NZ_ICON_DIR", "/tmp/no_such_icon_dir", 1);
+            iconpack_set(ICONPACK_GLOSSY);
+            ui_open_app(APP_SETTINGS); frames(3); tap(14); frames(3);
+            check(!iconpack_get("terminal", 72) && home_tile_icon_src(0) == icon_get(ICON_TERMINAL, 48),
+                  "Icon packs: no picture files at all -> the line icons (nothing breaks)");
+            setenv("NZ_ICON_DIR", NZ_REPO "/core/deck-modern/icons", 1);
+            iconpack_set(ICONPACK_CLASSIC);                    /* (Home redraws when the pack changes) */
+            ui_open_app(APP_SETTINGS); frames(3); tap(14); frames(3);
+            iconpack_set(ICONPACK_GLOSSY);
+            ui_open_app(APP_SETTINGS); frames(3); tap(14); frames(3);
+            check(iconpack_get("prog-nzeus-emulators", 32) == iconpack_get("retro-games", 32) && iconpack_get("retro-games", 32),
+                  "Icon packs: Retro Games' program in the store (nzeus-emulators) has the Retro Games picture");
+            ui_toast_hide(); frames(3);
+            check(home_tile_icon_src(0) == iconpack_get("terminal", 72), "Icon packs: (test set-up) Glossy again");
+            save("core_home_icons_glossy");
+            iconpack_set(ICONPACK_FLAT);                       /* (the default again for the tests after this) */
+            ui_open_app(APP_SETTINGS); frames(3); tap(14); frames(3);
+        }
+        home_key(NZ_KEY_Y); frames(3);
+        check(nzui_active() && !apps_focused(), "Home: Y opens the Tools list");
+        check(nz_menu_row_has_pic(0) && nz_menu_row_has_pic(1) && nz_menu_row_has_pic(12),
+              "Tools list: its rows have the icon pack's pictures (Task Manager, Calculator, Screenshot)");
         save("core_home_tools_menu");
         tap(14); frames(3);
         home_key(NZ_KEY_START); frames(3);
@@ -2112,15 +3114,21 @@ int main(int argc, char **argv)
               "Battery: Linux's own capacity (87 %) and charger/online win when the driver gives them");
         unlink(hw_capacity_file); unlink(hw_charger_file); unlink(FAKE_LEVELS);
         check(hw_battery_percent() == -1 && hw_battery_charging() == 0, "Battery: no driver = unknown, not charging");
-        /* brightness: r36s-avp takes the 0..255 level as it is; otherwise another backlight, scaled */
+        /* brightness: r36s-avp alone takes the 0..255 level as it is; another backlight
+         * (r36s-pwm: the AVP is off) is scaled and comes FIRST (2026-11-29) */
         check(hw_set_brightness(100) == -1, "Brightness: no backlight device = -1 (Settings says so)");
-        if (system("mkdir -p /tmp/fake_backlight/r36s-avp /tmp/fake_backlight/r36s-pwm && "
-                   "touch /tmp/fake_backlight/r36s-avp/brightness /tmp/fake_backlight/r36s-pwm/brightness && "
-                   "echo 100 > /tmp/fake_backlight/r36s-pwm/max_brightness") != 0) {}
+        if (system("mkdir -p /tmp/fake_backlight/r36s-avp && touch /tmp/fake_backlight/r36s-avp/brightness") != 0) {}
         char lv[32] = "";
         check(hw_set_brightness(100) == 0 && file_lines(hw_backlight_file, 0, lv, sizeof lv) == 1 && !strcmp(lv, "255"),
-              "Brightness: 100 % writes 255 to /sys/class/backlight/r36s-avp/brightness");
-        if (system("rm -rf /tmp/fake_backlight/r36s-avp") != 0) {}
+              "Brightness: 100 % writes 255 to /sys/class/backlight/r36s-avp/brightness (the only one)");
+        if (system("mkdir -p /tmp/fake_backlight/r36s-pwm && : > /tmp/fake_backlight/r36s-avp/brightness && "
+                   "touch /tmp/fake_backlight/r36s-pwm/brightness && "
+                   "echo 100 > /tmp/fake_backlight/r36s-pwm/max_brightness") != 0) {}
+        lv[0] = 0;
+        check(hw_set_brightness(100) == 0 && file_lines(hw_backlight_file, 0, lv, sizeof lv) == 0 &&
+              file_lines("/tmp/fake_backlight/r36s-pwm/brightness", 0, lv, sizeof lv) == 1 && !strcmp(lv, "100"),
+              "Brightness: with r36s-pwm there, r36s-avp is not even tried (on the console it waits 2 s)");
+        if (system("rm -rf /tmp/fake_backlight/r36s-avp && : > /tmp/fake_backlight/r36s-pwm/brightness") != 0) {}
         check(hw_set_brightness(50) == 0 && file_lines("/tmp/fake_backlight/r36s-pwm/brightness", 0, lv, sizeof lv) == 1 &&
               !strcmp(lv, "31"), "Brightness: without r36s-avp the native backlight gets the same level scaled (50 % = 81/255 -> 31/100)");
         if (system("rm -rf /tmp/fake_backlight/r36s-pwm") != 0) {}
@@ -2213,9 +3221,13 @@ int main(int argc, char **argv)
                   "  printf 'DC:2C:26:01:02:03\\tKeys-To-Go\\tkeyboard\\tclassic\\t-52\\tyes\\n'\n"
                   "  printf 'AA:AA:AA:00:00:01\\tOld Mouse\\tmouse\\tclassic\\t-60\\tyes\\n'\n"
                   "  printf '11:22:33:44:55:66\\tPixel 7\\tphone\\tdual\\t-70\\tno\\n'\n"
-                  "  printf '22:33:44:55:66:77\\tCheap Mouse\\tmouse\\tclassic\\t-75\\tyes\\n' ;;\n"
+                  "  printf '22:33:44:55:66:77\\tCheap Mouse\\tmouse\\tclassic\\t-75\\tyes\\n'\n"
+                  "  printf 'E4:17:D8:00:00:01\\tSN30 Pro\\tgamepad\\tclassic\\t-80\\tyes\\n'\n"
+                  "  [ -e $D/scan_extra ] && cat $D/scan_extra; true ;;\n"
                   "pair) echo \"$2\" > $D/pair_addr; echo \"pairing $2 (classic)...\"\n"
                   "  case \"$(cat $D/mode)\" in\n"
+                  "  pad) echo 'confirm - accepting ...'; echo paired\n"
+                  "     printf '%s\\tSN30 Pro\\tgamepad\\tclassic\\tconnected\\n' \"$2\" >> $D/list; echo connected ;;\n"
                   "  passkey) echo 'passkey 123456 - type it on the keyboard, then press Enter'\n"
                   "     i=0; while [ ! -e $D/go ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done\n"
                   "     echo 'typed 6'; echo paired; printf '%s\\tKeys-To-Go\\tkeyboard\\tclassic\\tconnected\\n' \"$2\" >> $D/list; echo connected ;;\n"
@@ -2223,6 +3235,8 @@ int main(int argc, char **argv)
                   "     read n; echo \"$n\" > $D/got\n"
                   "     if [ \"$n\" = 654321 ]; then echo paired; printf '%s\\tMX Keys\\tkeyboard\\tle\\tconnected\\n' \"$2\" >> $D/list; echo connected\n"
                   "     else echo 'error pairing failed: authentication failed'; exit 1; fi ;;\n"
+                  "  audio) echo paired; printf '%s\\tWH-1000XM4\\taudio\\tclassic\\tnot-connected\\n' \"$2\" >> $D/list\n"
+                  "     echo 'audio - ready for sound: choose it in Settings > Sound > Output' ;;\n"
                   "  *) echo 'error pairing failed: authentication failed'; exit 1 ;;\n"
                   "  esac ;;\n"
                   "survey) echo \"$*\" > $D/survey_args\n"     /* the deck's Bluetooth scanner */
@@ -2230,6 +3244,10 @@ int main(int argc, char **argv)
                   "  printf '4F:11:22:33:44:56\\tle-random\\t-70\\t-\\t-\\t-\\t-\\t004c:1219100000000000\\t(no name)\\n'\n"
                   "  printf 'C4:00:00:00:00:05\\tle-random\\t-55\\t-8\\t-\\t03c2\\t1812\\t01da:0102\\tLE Mouse\\n' ;;\n"
                   "connect) echo connected ;;\n"
+                  "audio) echo \"$2\" > $D/audio_addr\n"        /* the headphones' sound service (stays running) */
+                  "  trap 'rm -f /tmp/fake_bt_audio.state; touch $D/audio_stopped; exit 0' TERM\n"
+                  "  printf 'state=streaming\\naddr=%s\\nname=WH-1000XM4\\npid=%s\\nwhy=\\n' \"$2\" $$ > /tmp/fake_bt_audio.state\n"
+                  "  while :; do sleep 0.1; done ;;\n"
                   "disconnect) echo disconnected ;;\n"
                   "remove) grep -v \"^$2\" $D/list > $D/l2; mv $D/l2 $D/list; echo removed ;;\n"
                   "esac\n", bf);
@@ -2279,17 +3297,19 @@ int main(int argc, char **argv)
         check(app_settings_bt_page() == P_FIND && bt_scanning(), "Bluetooth: Find devices starts a search");
         frames(30);
         save("core_bt_4_searching");
-        WAIT_FOR(!bt_scanning() && app_settings_bt_rows() == 5);
-        check(file_contains("/tmp/fake_bt/scan_args", "scan 10") && bt_found_count() == 4 && app_settings_bt_rows() == 5 &&
+        WAIT_FOR(!bt_scanning() && app_settings_bt_rows() == 6);
+        check(file_contains("/tmp/fake_bt/scan_args", "scan 10") && bt_found_count() == 5 && app_settings_bt_rows() == 6 &&
               !strcmp(bt_found(0)->name, "MX Keys") && bt_found(2)->supported == 0,
               "Bluetooth: the search (10 s) lists the devices found, strongest first, without the paired one");
         check(app_settings_bt_row_greyed(3) && !app_settings_bt_row_greyed(2) && !app_settings_bt_row_greyed(4),
               "Bluetooth: a device that is not a keyboard/mouse is greyed out");
+        check(!app_settings_bt_row_greyed(5) && bt_found(4)->supported && !strcmp(bt_found(4)->kind, "gamepad"),
+              "Bluetooth: a game controller is found and can be paired (not greyed)");
         save("core_bt_4_found");
         theme_set(TH_AMBER_CRT); frames(3); save("core_bt_4b_found_crt");
         theme_set(TH_ORIGINAL); frames(2);
         tap(3); tap(3); tap(3); tap(13); frames(2);       /* the phone: A */
-        check(app_settings_bt_page() == P_FIND && strstr(app_settings_bt_message(), "not a keyboard or mouse"),
+        check(app_settings_bt_page() == P_FIND && strstr(app_settings_bt_message(), "not a keyboard, mouse, game controller or headphones"),
               "Bluetooth: A on a greyed device explains it and does not pair");
 
         /* pairing a keyboard that shows a passkey */
@@ -2313,7 +3333,7 @@ int main(int argc, char **argv)
         /* pairing a keyboard that asks for the number the device shows */
         if (system("echo enter > /tmp/fake_bt/mode; rm -f /tmp/fake_bt/slow") != 0) {}
         tap(14); tap(3); tap(13);                         /* B: rows, DOWN: Find devices..., A */
-        WAIT_FOR(!bt_scanning() && app_settings_bt_rows() == 4);
+        WAIT_FOR(!bt_scanning() && app_settings_bt_rows() == 5);
         tap(3); tap(13);                                  /* DOWN: MX Keys, A */
         WAIT_FOR(nzui_active());
         check(app_settings_bt_page() == P_PAIR && nzui_active(), "Bluetooth: enter-passkey asks for the number");
@@ -2328,7 +3348,7 @@ int main(int argc, char **argv)
         /* a pairing that fails */
         if (system("echo error > /tmp/fake_bt/mode") != 0) {}
         tap(14); tap(3); tap(13);                         /* B: rows, DOWN: Find devices..., A */
-        WAIT_FOR(!bt_scanning() && app_settings_bt_rows() == 3);
+        WAIT_FOR(!bt_scanning() && app_settings_bt_rows() == 4);
         tap(3); tap(3); tap(13);                          /* DOWN x2: Cheap Mouse, A */
         WAIT_FOR(strstr(app_settings_bt_note(), "Pairing failed"));
         check(app_settings_bt_page() == P_PAIR && !strcmp(app_settings_bt_note(), "Pairing failed: authentication failed") &&
@@ -2352,6 +3372,18 @@ int main(int argc, char **argv)
         tap(13); tap(13);                                 /* Keys-To-Go (connected): menu, A: Disconnect */
         WAIT_FOR(!strcmp(app_settings_bt_message(), "Disconnected"));
         check(!strcmp(app_settings_bt_message(), "Disconnected"), "Bluetooth: Disconnect runs nzeus-bt disconnect");
+
+        /* pairing a game controller (no number to type: "just works") */
+        if (system("echo pad > /tmp/fake_bt/mode") != 0) {}
+        tap(14); tap(3); tap(13);                         /* B: rows, DOWN: Find devices..., A */
+        WAIT_FOR(!bt_scanning() && app_settings_bt_rows() == 5);
+        tap(3); tap(3); tap(3); tap(3); tap(13);          /* DOWN x4: SN30 Pro, A */
+        WAIT_FOR(app_settings_bt_page() == P_MINE && bt_device_count() == 3);
+        check(file_contains("/tmp/fake_bt/pair_addr", "E4:17:D8:00:00:01") && app_settings_bt_page() == P_MINE &&
+              !strcmp(app_settings_bt_message(), "Connected - try the buttons!") && bt_device_count() == 3 &&
+              !strcmp(bt_device(2)->kind, "gamepad") && bt_device(2)->connected,
+              "Bluetooth: a game controller pairs; My devices shows it connected (try the buttons)");
+        save("core_bt_7b_gamepad");
 
         /* the same page in a desktop window (narrower) */
         ui_set_mode(UI_DESKTOP); ui_open_app(APP_SETTINGS); frames(6);
@@ -2396,6 +3428,165 @@ int main(int argc, char **argv)
             tap(14); tap(14); frames(3);
             check(apps_focused() == NULL, "BT scanner: B leaves");
             if (system("rm -f /tmp/fake_bt/on") != 0) {}
+        }
+
+        /* Bluetooth headphones (btaudio.c): pair them, the sound goes there (Sound > Output),
+         * the Deck's own sound is copied to the audio service, programs get an ALSA setting */
+        {
+            btaudio_state_path = "/tmp/fake_bt_audio.state";
+            btaudio_sock_path = "/tmp/fake_bt_audio.sock";
+            btaudio_volume_path = "/tmp/fake_bt_audio.volume";
+            btaudio_asound_path = "/tmp/fake_asound.conf";
+            const char *HP = "00:1B:66:00:00:10";
+            int had = bt_device_count();                   /* devices paired by the tests before (keyboards, controller) */
+            if (system("rm -f /tmp/fake_bt_audio.* /tmp/fake_asound.conf /tmp/fake_bt/audio_*; touch /tmp/fake_bt/on; "
+                       "echo audio > /tmp/fake_bt/mode; "
+                       "printf '00:1B:66:00:00:10\\tWH-1000XM4\\taudio\\tclassic\\t-45\\tyes\\n' > /tmp/fake_bt/scan_extra") != 0) {}
+            ui_open_app(APP_SETTINGS); frames(3);
+            int sec_now = app_settings_section();
+            for (int i = sec_now; i < 8; i++) tap(3);        /* DOWN: Bluetooth */
+            for (int i = sec_now; i > 8; i--) tap(2);
+            tap(13);                                          /* A: rows */
+            WAIT_FOR(bt_state() == BT_ON);
+            tap(3); tap(3); tap(3); tap(13);                  /* DOWN x3: Find devices..., A */
+            WAIT_FOR(!bt_scanning() && app_settings_bt_rows() == 5);
+            check(bt_found_count() == 4 && !strcmp(bt_found(3)->name, "WH-1000XM4") && bt_found(3)->supported &&
+                  !app_settings_bt_row_greyed(4), "Headphones: the search lists them as usable (not greyed out)");
+            save("core_bthp_1_found");
+            tap(3); tap(3); tap(3); tap(3); tap(13);          /* DOWN x4: the headphones, A: pair */
+            WAIT_FOR(app_settings_bt_page() == P_MINE);
+            check(app_settings_bt_page() == P_MINE && !strcmp(app_settings_bt_message(), "Paired - the sound now plays on it"),
+                  "Headphones: pairing ends on My devices: 'Paired - the sound now plays on it'");
+            check(!strcmp(btaudio_output(), HP) && file_contains(NZ_SDCARD "/nzeus/settings.ini", "audio_out=00:1B:66:00:00:10") &&
+                  file_contains(NZ_SDCARD "/nzeus/settings.ini", "audio_out_name=WH-1000XM4"),
+                  "Headphones: chosen as the sound output at once (and saved)");
+            check(file_contains("/tmp/fake_asound.conf", "Settings > Sound > Output") &&
+                  file_contains("/tmp/fake_asound.conf", "|exec " NZ_SDCARD "/nzeus/bin/nzeus-bt feed") &&
+                  file_contains("/tmp/fake_asound.conf", "slave.pcm \"hw:0,0\"") && file_contains("/tmp/fake_asound.conf", "rate 44100"),
+                  "Headphones: the ALSA setting for programs (speaker + a copy through nzeus-bt feed) is written");
+            WAIT_FOR(btaudio_playing());
+            check(btaudio_playing() && file_contains("/tmp/fake_bt/audio_addr", HP),
+                  "Headphones: the audio service runs (nzeus-bt audio ADDR) and says it plays");
+            WAIT_FOR(bt_device_count() == had + 1);
+            frames(5);
+            save("core_bthp_2_mine");
+            /* the Deck's own sound: a copy to the service's socket */
+            {
+                int rx = socket(AF_UNIX, SOCK_DGRAM, 0);
+                struct sockaddr_un sa;
+                memset(&sa, 0, sizeof sa);
+                sa.sun_family = AF_UNIX;
+                snprintf(sa.sun_path, sizeof sa.sun_path, "%s", btaudio_sock_path);
+                unlink(sa.sun_path);
+                int bound = rx >= 0 && bind(rx, (struct sockaddr *)&sa, sizeof sa) == 0;
+                static int16_t tone[1500 * 2], got[4096];
+                for (int i = 0; i < 1500 * 2; i++) tone[i] = (int16_t)((i / 2) % 50 < 25 ? 3000 : -3000);
+                size_t took = hw_pcm_write(tone, 1500);
+                ssize_t n1 = bound ? recv(rx, got, sizeof got, MSG_DONTWAIT) : -1;
+                int same = n1 == 1024 * 4 && !memcmp(got, tone, 1024 * 4);
+                ssize_t n2 = bound ? recv(rx, got, sizeof got, MSG_DONTWAIT) : -1;
+                same = same && n2 == 476 * 4 && !memcmp(got, tone + 1024 * 2, 476 * 4);
+                check(took == 1500 && same, "Headphones: the Deck's sound goes to the service too, in pieces of 1024 samples");
+
+                /* the game players (btcopy.c with no Deck settings: btcopy_wanted NULL): they
+                 * write to the sound card themselves, often at another rate (BLACK 2026-11-30:
+                 * Pepsiman was silent on a JBL speaker) */
+                int (*deck_wanted)(void) = btcopy_wanted;
+                btcopy_wanted = NULL;
+                static int16_t at48[4800 * 2];
+                for (int i = 0; i < 4800; i++) { at48[i * 2] = (int16_t)(i * 6); at48[i * 2 + 1] = (int16_t)(-i * 6); }
+                size_t frames44 = 0;
+                int rising = 1;
+                int prevl = -1;
+                for (int k = 0; k < 2; k++) {                  /* two calls: the pieces must join up */
+                    btcopy_send(at48 + k * 2400 * 2, 2400, 48000);
+                    ssize_t r;
+                    while (bound && (r = recv(rx, got, sizeof got, MSG_DONTWAIT)) > 0)
+                        for (ssize_t j = 0; j < r / 4; j++, frames44++) {
+                            rising &= got[j * 2] >= prevl && abs(got[j * 2 + 1] + got[j * 2]) <= 1;
+                            prevl = got[j * 2];
+                        }
+                }
+                check(frames44 >= 4405 && frames44 <= 4411 && rising,
+                      "Headphones: a game's 48 kHz sound reaches the service as 44.1 kHz (4800 -> ~4410 frames, smooth across calls)");
+                if (rx >= 0) close(rx);
+                unlink(btaudio_sock_path);
+                /* nobody listening: the player keeps playing, and waits 1 s before trying again */
+                btcopy_send(tone, 1500, 44100);
+                rx = socket(AF_UNIX, SOCK_DGRAM, 0);
+                bound = rx >= 0 && bind(rx, (struct sockaddr *)&sa, sizeof sa) == 0;
+                btcopy_send(tone, 1500, 44100);
+                ssize_t quiet = bound ? recv(rx, got, sizeof got, MSG_DONTWAIT) : 0;
+                usleep(1100 * 1000);
+                btcopy_send(tone, 1500, 44100);
+                ssize_t again = bound ? recv(rx, got, sizeof got, MSG_DONTWAIT) : -1;
+                check(bound && quiet < 0 && again == 1024 * 4,
+                      "Headphones: a game with no audio service drops the copy and tries again only after 1 s");
+                btcopy_wanted = deck_wanted;
+                if (rx >= 0) close(rx);
+                unlink(btaudio_sock_path);
+            }
+            /* Sound section: Output = the headphones (playing), the speaker row says so */
+            tap(14); frames(2);                               /* B: the Bluetooth rows */
+            tap(14); frames(2);                               /* B: the sections */
+            for (int i = 0; i < 7; i++) tap(2);               /* UP x7: Sound */
+            tap(13); frames(3);                               /* A: rows */
+            for (int i = 0; i < 100 && !strstr(app_settings_row_value(2), "playing"); i++) frames(1);
+            check(app_settings_section() == 1 && strstr(app_settings_row_value(2), "WH-1000XM4 (playing)") &&
+                  strstr(app_settings_row_value(1), "Off (Bluetooth plays)"),
+                  "Sound: Output 'WH-1000XM4 (playing)', Speaker 'Off (Bluetooth plays)'");
+            check(strstr(app_settings_bt_note(), "The sound plays on WH-1000XM4") && strstr(app_settings_bt_note(), "the speaker plays again"),
+                  "Sound: the note under the rows says where the sound goes and what happens when they disconnect");
+            save("core_bthp_3_sound");
+            tap(5); frames(2);                                /* RIGHT on Volume */
+            char vol[16] = "";
+            file_lines("/tmp/fake_bt_audio.volume", 0, vol, sizeof vol);
+            check(atoi(vol) == settings_get_int("volume", 70) && strcmp(ui_toast_text(), "Volume: no sound device here"),
+                  "Sound: the volume goes to the headphones' service too (no 'no sound device' with headphones)");
+            tap(3); tap(3); tap(5); frames(3);                /* DOWN x2: Output, RIGHT: back to the speaker */
+            WAIT_FOR(access("/tmp/fake_bt/audio_stopped", F_OK) == 0);
+            check(!btaudio_active() && strstr(app_settings_row_value(2), "Speaker") && access("/tmp/fake_asound.conf", F_OK) != 0 &&
+                  access("/tmp/fake_bt/audio_stopped", F_OK) == 0 && file_contains(NZ_SDCARD "/nzeus/settings.ini", "audio_out=\n"),
+                  "Sound: Output -> Speaker stops the service and removes the ALSA setting");
+            tap(5); frames(3);                                /* RIGHT: the headphones again */
+            WAIT_FOR(btaudio_playing());
+            check(!strcmp(btaudio_output(), HP) && btaudio_playing() && access("/tmp/fake_asound.conf", F_OK) == 0,
+                  "Sound: Output -> the headphones again (the service starts again)");
+            /* the service ends by itself (crash): the Deck starts it again after a few seconds */
+            if (system("rm -f /tmp/fake_bt/audio_stopped") != 0) {}
+            {
+                char pidline[32] = "";
+                file_lines("/tmp/fake_bt_audio.state", 3, pidline, sizeof pidline);
+                int pid = atoi(pidline + 4);
+                if (pid > 0) kill(-pid, SIGKILL);
+                for (int i = 0; i < 600 && !(btaudio_playing() && file_lines("/tmp/fake_bt_audio.state", 3, pidline, sizeof pidline) >= 4 &&
+                                              atoi(pidline + 4) != pid); i++) frames(1);
+                check(pid > 0 && btaudio_playing() && atoi(pidline + 4) != pid, "Headphones: a service that died is started again");
+            }
+            /* a file we did not write is never removed */
+            if (system("echo 'pcm.!default { type hw card 0 }' > /tmp/fake_asound.conf") != 0) {}
+            btaudio_set_output("", NULL);
+            check(file_contains("/tmp/fake_asound.conf", "type hw card 0"), "Sound: someone else's asound.conf is left alone");
+            if (system("rm -f /tmp/fake_asound.conf") != 0) {}
+            /* My devices: A on the headphones -> Use for sound / Forget */
+            tap(14); frames(2);                               /* B: the sections */
+            for (int i = 0; i < 7; i++) tap(3);               /* DOWN x7: Bluetooth */
+            tap(13); tap(3); tap(3); tap(13);                 /* A: rows, DOWN x2: My devices, A */
+            WAIT_FOR(app_settings_bt_page() == P_MINE && app_settings_bt_rows() == had + 1);
+            for (int i = 0; i < had; i++) tap(3);             /* DOWN: the headphones (the last row) */
+            tap(13); frames(2);                               /* A: menu */
+            save("core_bthp_4_menu");
+            tap(13); frames(3);                               /* A: Use for sound */
+            check(!strcmp(btaudio_output(), HP) && !strcmp(app_settings_bt_message(), "Sound goes to it when it is connected"),
+                  "My devices: 'Use for sound' on headphones chooses them");
+            WAIT_FOR(btaudio_playing());
+            tap(13); tap(3); tap(13); frames(2);              /* A: menu, DOWN: Forget, A */
+            tap(13);                                          /* A: yes */
+            WAIT_FOR(bt_device_count() == had);
+            check(!btaudio_active() && bt_device_count() == had, "My devices: forgetting the headphones gives the sound back to the speaker");
+            tap(14); tap(14); tap(14); frames(3);             /* B: rows, sections, out */
+            check(apps_focused() == NULL, "Headphones: B leads out of Settings");
+            if (system("rm -f /tmp/fake_bt/on /tmp/fake_bt/scan_extra /tmp/fake_bt_audio.*") != 0) {}
         }
 
         /* Update NZEUS (app_update.c) with a pretend nzeus-update.sh (the real one: core/deck-modern/tests) */
@@ -2450,6 +3641,1651 @@ int main(int argc, char **argv)
             check(apps_focused() == NULL, "Update: B leaves");
             if (system("rm -f /tmp/fake_upd_fail /tmp/fake_upd_did") != 0) {}
         }
+
+        /* long pop-up menus (more than 12 rows: the closer rows). The Car's 17 model
+         * years, Arduino's program and port lists and Electronics' choices all use
+         * nz_menu: every row must be there and the whole box on the 640 x 480 screen */
+        {
+            static const char *const years[] = { "2026", "2025", "2024", "2023", "2022", "2021", "2020", "2019", "2018",
+                                                  "2017", "2016", "2015", "2014", "2013", "2012", "2011", "2010" };
+            static const int sizes[] = { 13, 16, 17 };
+            static const char *const shots[] = { "core_menu_13_rows", "core_menu_16_rows", "core_menu_17_years" };
+            int all = 1;
+            for (int k = 0; k < 3; k++) {
+                int n = sizes[k];
+                nz_menu("Model year", years, n, NULL, NULL);
+                frames(3);
+                lv_obj_t *top = lv_layer_top();
+                lv_obj_t *backdrop = lv_obj_get_child(top, (int32_t)lv_obj_get_child_cnt(top) - 1);
+                lv_obj_t *mbox = backdrop ? lv_obj_get_child(backdrop, 0) : NULL;
+                lv_area_t b = { 0 }, last = { 0 };
+                lv_obj_t *lastrow = NULL;
+                if (mbox) {
+                    lv_obj_update_layout(mbox);
+                    lv_obj_get_coords(mbox, &b);
+                    lv_obj_t *lbl = popup_label(mbox, years[n - 1], 8);   /* the last year's label ... */
+                    lastrow = lbl ? lv_obj_get_parent(lbl) : NULL;       /* ... and its row */
+                    if (lastrow) lv_obj_get_coords(lastrow, &last);
+                }
+                /* (the box may scroll: then the last row must come into view when selected) */
+                for (int i = 0; i < n - 1; i++) nzui_key(NZ_KEY_DOWN);
+                frames(2);
+                if (lastrow) lv_obj_get_coords(lastrow, &last);
+                int ok = mbox && b.y1 >= 0 && b.y2 <= NZ_H - 1 && lastrow && nzui_selected() == n - 1 &&
+                         last.y1 >= b.y1 && last.y2 <= b.y2;
+                if (!ok) {
+                    all = 0;
+                    printf("NOTE  menu with %d rows: box %d..%d, last row %d..%d, selected %d\n",
+                           n, (int)b.y1, (int)b.y2, (int)last.y1, (int)last.y2, nzui_selected());
+                }
+                save(shots[k]);
+                nzui_key(NZ_KEY_B); frames(2);
+            }
+            check(all && !nzui_active(), "Menus: 13, 16 and 17 rows: every row there, the box on the screen, the last row in view when chosen");
+        }
+
+        /* App Store catalog (appstore.c): the list of programs (here the small test
+         * list tests/appstore_catalog.tsv: 30 programs, 3 Tested, 2 Python libraries),
+         * what the store installed (NZ_DIR/appstore/installed.txt, written by
+         * nzeus-apps.sh) and the Home pages' tiles (NZ_DIR/appstore/home.txt) */
+        {
+            char cat[600];
+            const char *bad = "/tmp/fake_appstore_bad.tsv";
+            const char *home = NZ_DIR "/appstore/home.txt";
+            int out[64], k;
+            snprintf(cat, sizeof cat, "%s/../appstore_catalog.tsv", pics);
+            unsetenv("NZ_APPSTORE_CATALOG");
+            check(!strcmp(as_catalog_path(), "/usr/local/lib/nzeus/appstore/catalog.tsv"),
+                  "App Store catalog: the console's list by default");
+            setenv("NZ_APPSTORE_CATALOG", cat, 1);
+            check(!strcmp(as_catalog_path(), cat), "App Store catalog: NZ_APPSTORE_CATALOG points to another list");
+            if (system("rm -rf " NZ_DIR "/appstore") != 0) {}
+            mkdir(NZ_DIR "/appstore", 0755);
+            file_put(NZ_DIR "/appstore/installed.txt", "2048\nhtop\npython3-yaml\n");
+            /* (glibc keeps every value setenv was ever given: give each one once
+             * before counting memory, so only appstore.c's memory is counted) */
+            setenv("NZ_APPSTORE_CATALOG", "/tmp/no_such_appstore_catalog.tsv", 1);
+            setenv("NZ_APPSTORE_CATALOG", bad, 1);
+            setenv("NZ_APPSTORE_CATALOG", cat, 1);
+            long heap0 = heap_used();
+
+            int n = as_load();
+            check(n == 30 && as_count() == 30, "App Store catalog: reads all 30 programs of the test list");
+            int inh = as_find("nethack-console"), iser = as_find("python3-serial");
+            const AsEntry *e = inh >= 0 ? as_get(inh) : NULL;
+            check(e && !strcmp(e->name, "nethack-console") && e->category == AS_CAT_GAMES && e->tested && !e->is_lib &&
+                  e->size_kb == 6100 && !strcmp(e->version, "3.6.6-3") && !strcmp(e->command, "nethack") &&
+                  !strcmp(e->keys, "A=space Y=q") && !strcmp(e->summary, "Dungeon exploration game (text version)"),
+                  "App Store catalog: every field of a row (with its button keys)");
+            e = iser >= 0 ? as_get(iser) : NULL;
+            check(e && e->is_lib && e->tested && e->category == AS_CAT_PYTHON && !strcmp(e->command, "serial") &&
+                  !strcmp(e->keys, "") && !strcmp(e->summary, "Pyserial - module encapsulating access for the port"),
+                  "App Store catalog: a Python library (the empty keys field is kept, not skipped)");
+            check(as_find("no-such-program") == -1 && as_find("") == -1 && as_get(30) == NULL && as_get(-1) == NULL,
+                  "App Store catalog: unknown names and numbers give nothing");
+
+            int every = 1;                                  /* the test list has 3+ programs in each */
+            for (int c = AS_CAT_GAMES; c < AS_CAT_COUNT; c++) {
+                k = as_list(c, out, 64);
+                if (k < 3) every = 0;
+                for (int j = 0; j < k; j++) if (as_get(out[j])->category != c) every = 0;
+            }
+            check(every, "App Store catalog: every category has its programs (media -> Sound & Video)");
+            k = as_list(AS_CAT_GAMES, out, 64);
+            check(k == 5 && !strcmp(as_get(out[0])->name, "nethack-console") && !strcmp(as_get(out[1])->name, "2048") &&
+                  !strcmp(as_get(out[2])->name, "bastet") && !strcmp(as_get(out[3])->name, "moon-buggy") &&
+                  !strcmp(as_get(out[4])->name, "ninvaders"),
+                  "App Store catalog: Games = the Tested game first, then A to Z");
+            k = as_list(AS_CAT_GAMES, out, 2);
+            check(k == 2 && !strcmp(as_get(out[0])->name, "nethack-console") && !strcmp(as_get(out[1])->name, "2048"),
+                  "App Store catalog: a short page gets the first ones in the same order");
+            k = as_list(AS_CAT_TESTED, out, 64);
+            check(k == 3 && !strcmp(as_get(out[0])->name, "htop") && !strcmp(as_get(out[1])->name, "nethack-console") &&
+                  !strcmp(as_get(out[2])->name, "python3-serial"),
+                  "App Store catalog: the Tested shelf = the 3 tested programs, A to Z");
+            k = as_list(AS_CAT_INSTALLED, out, 64);
+            check(k == 3 && !strcmp(as_get(out[0])->name, "htop") && !strcmp(as_get(out[1])->name, "2048") &&
+                  !strcmp(as_get(out[2])->name, "python3-yaml") && as_get(as_find("2048"))->installed && !as_get(inh)->installed,
+                  "App Store catalog: Installed = exactly the names in installed.txt (Tested first)");
+            k = as_search("SERIAL", out, 64);
+            check(k == 2 && !strcmp(as_get(out[0])->name, "python3-serial") && !strcmp(as_get(out[1])->name, "minicom"),
+                  "App Store catalog: search, any case: a name match first, then a match in a summary");
+            check(as_search("", out, 64) == 0 && as_search("zzzz", out, 64) == 0 && as_search("game", out, 1) == 1,
+                  "App Store catalog: search with nothing typed or no match finds nothing; a short page stops early");
+            check(!strcmp(as_category_name(AS_CAT_INSTALLED), "Installed") &&
+                  !strcmp(as_category_name(AS_CAT_TESTED), "\xe2\x98\x85 Tested") &&
+                  !strcmp(as_category_name(AS_CAT_GAMES), "Games") &&
+                  !strcmp(as_category_name(AS_CAT_SOUND), "Sound & Video") &&
+                  !strcmp(as_category_name(AS_CAT_COUNT), ""),
+                  "App Store catalog: category names for the screen");
+
+            as_set_installed_from_status("INSTALLED 2048\n");
+            int marked = 0;
+            for (int j = 0; j < as_count(); j++) marked += as_get(j)->installed;
+            check(marked == 1 && as_get(as_find("2048"))->installed, "App Store catalog: the helper's status marks only 2048 installed");
+            as_set_installed_from_status("BROKEN\nINSTALLED htop\nINSTALLED not-in-the-list\nINSTALLEDtmux\n");
+            marked = 0;
+            for (int j = 0; j < as_count(); j++) marked += as_get(j)->installed;
+            check(marked == 1 && as_get(as_find("htop"))->installed, "App Store catalog: other status lines are ignored");
+
+            /* the Home pages. A change reads home.txt first (Home has read it before,
+             * when it was empty), so the tiles written there since are kept */
+            file_put(home, "htop\n");
+            as_home_add("2048");
+            check(file_is(home, "htop\n2048\n") && as_home_count() == 2,
+                  "App Store Home: adding reads home.txt first, so the tiles written there since are kept");
+            as_home_remove("2048");
+            check(file_is(home, "htop\n"), "App Store Home: removing keeps the others");
+            /* home.txt keeps only programs still installed (installed.txt) */
+            file_put(home, "htop\nmc\npython3-yaml\nhtop\n");
+            n = as_home_load();
+            check(n == 1 && as_home_count() == 1 && !strcmp(as_home_name(0), "htop") && as_home_name(1) == NULL &&
+                  file_is(home, "htop\n"),
+                  "App Store Home: a program no longer installed (and a library, a repeat) is dropped from home.txt");
+            as_home_add("2048");
+            check(as_home_count() == 2 && as_home_has("2048") && file_is(home, "htop\n2048\n"),
+                  "App Store Home: add 2048 -> saved at the end of home.txt");
+            as_home_add("python3-serial");
+            as_home_add("2048");
+            as_home_add("no-such-program");
+            check(as_home_count() == 2 && !as_home_has("python3-serial") && file_is(home, "htop\n2048\n"),
+                  "App Store Home: a library, a repeat and an unknown name are not added");
+            as_home_remove("htop");
+            check(as_home_count() == 1 && !as_home_has("htop") && as_home_has("2048") && file_is(home, "2048\n"),
+                  "App Store Home: remove -> gone from home.txt");
+            check(as_home_load() == 1 && !strcmp(as_home_name(0), "2048"), "App Store Home: read back the same");
+            /* installed.txt there but unreadable (here: a folder): keep every tile, don't save */
+            file_put(home, "2048\nmc\n");
+            rename(NZ_DIR "/appstore/installed.txt", NZ_DIR "/appstore/installed.keep");
+            mkdir(NZ_DIR "/appstore/installed.txt", 0755);
+            n = as_home_load();
+            check(n == 2 && file_is(home, "2048\nmc\n"),
+                  "App Store Home: installed.txt can't be read -> the tiles are kept and home.txt is not rewritten");
+            rmdir(NZ_DIR "/appstore/installed.txt");
+            rename(NZ_DIR "/appstore/installed.keep", NZ_DIR "/appstore/installed.txt");
+            /* home.txt itself unreadable (a folder): change nothing, leave nothing behind */
+            unlink(home);
+            mkdir(home, 0755);
+            as_home_load();
+            as_home_add("htop");
+            struct stat hst;
+            check(stat(home, &hst) == 0 && S_ISDIR(hst.st_mode) && access(NZ_DIR "/appstore/home.txt.new", F_OK) != 0,
+                  "App Store Home: home.txt can't be read -> an add changes nothing");
+            rmdir(home);
+            /* a full card while saving (home.txt.new -> /dev/full): the good home.txt stays */
+            file_put(home, "2048\n");
+            as_home_load();
+            if (symlink("/dev/full", NZ_DIR "/appstore/home.txt.new") != 0) {}
+            as_home_add("htop");
+            check(file_is(home, "2048\n") && access(NZ_DIR "/appstore/home.txt.new", F_OK) != 0,
+                  "App Store Home: a failed save keeps the old home.txt (no cut-off file)");
+            unlink(NZ_DIR "/appstore/home.txt.new");
+
+            /* missing or damaged lists: -1, nothing kept, no crash */
+            as_load();                                      /* (a second load replaces the first) */
+            setenv("NZ_APPSTORE_CATALOG", "/tmp/no_such_appstore_catalog.tsv", 1);
+            check(as_load() == -1 && as_count() == 0 && as_get(0) == NULL, "App Store catalog: a missing list -> -1");
+            file_put(bad, "#some other list 1\n2048\tgames\tprog\tT\t180\t0.20\t2048\t\tSlide tiles\n");
+            setenv("NZ_APPSTORE_CATALOG", bad, 1);
+            check(as_load() == -1 && as_count() == 0, "App Store catalog: a wrong first line -> -1");
+            file_put(bad, "#nzeus-appstore 1 built=2026-11-28 debian=12.15\n"
+                          "2048\tgames\tprog\tT\t180\t0.20\t2048\t\tSlide tiles\n"
+                          "bastet\tgames\tprog\tS\t240\t0.43\n");
+            check(as_load() == -1 && as_count() == 0 && as_search("2048", out, 64) == 0,
+                  "App Store catalog: a row with too few columns -> -1 (no half list)");
+            file_put(bad, "#nzeus-appstore 1 built=2026-11-28 debian=12.15\n"
+                          "2048\tgames\tprog\tT\t180\t0.20\t2048\t\tSlide tiles\textra\n");
+            check(as_load() == -1, "App Store catalog: a row with too many columns -> -1");
+            {   /* a zero byte inside the file (would end the text early: a half list) */
+                static const char nul_list[] = "#nzeus-appstore 1 built=2026-11-28 debian=12.15\n"
+                                               "2048\tgames\tprog\tT\t180\t0.20\t2048\t\tSlide tiles\n"
+                                               "\0bastet\tgames\tprog\tS\t240\t0.43\tbastet\t\tBlocks\n";
+                FILE *nf = fopen(bad, "wb");
+                if (nf) { fwrite(nul_list, 1, sizeof nul_list - 1, nf); fclose(nf); }
+                check(as_load() == -1 && as_count() == 0, "App Store catalog: a zero byte inside -> -1");
+            }
+            file_put(bad, "#nzeus-appstore 1 built=2026-11-28 debian=12.15\n");
+            check(as_load() == 0 && as_list(AS_CAT_GAMES, out, 64) == 0, "App Store catalog: an empty list is not damaged (0 programs)");
+            file_put(bad, "");
+            check(as_load() == -1, "App Store catalog: an empty file -> -1");
+            as_free();
+            check(as_count() == 0 && as_list(AS_CAT_GAMES, out, 64) == 0 && as_find("2048") == -1,
+                  "App Store catalog: freed");
+            check(heap_used() == heap0, "App Store catalog: no memory left behind after loads, searches and frees");
+            unsetenv("NZ_APPSTORE_CATALOG");
+            unlink(bad);
+            if (system("rm -rf " NZ_DIR "/appstore") != 0) {}
+        }
+
+        /* App Store (app_appstore.c): the screen, with the small test list and a pretend
+         * nzeus-apps.sh (the real one: core/deck-modern/tests). The pretend helper keeps
+         * its own notes in /tmp/fake_apps: calls (every command), broken (status says
+         * BROKEN), plan_error / install_error (the error line to print), hold (the
+         * install waits half-way while it is there), remove_also (plan-remove names
+         * python3-scipy too), prune (status forgets this name, as if it was removed
+         * in the Terminal), lost (status says LOST for each name in it that is not
+         * installed: programs a new system took away; an install takes its name
+         * out, forget-lost deletes it), fail_NAME (installing NAME prints this error) */
+        {
+            int app_appstore_state(void), app_appstore_category(void), app_appstore_rows(void), app_appstore_bar(void);
+            const char *app_appstore_title(void), *app_appstore_text(void), *app_appstore_row(int i);
+            enum { S_LIST, S_DETAILS, S_CHECKING, S_INSTALLING, S_REMOVING, S_DONE, S_ERROR, S_BROKEN,
+                   S_REPAIRING, S_NO_CATALOG, S_REINSTALL };
+            const char *inst = NZ_DIR "/appstore/installed.txt", *home = NZ_DIR "/appstore/home.txt";
+            const char *big = "/tmp/fake_appstore_big.tsv";
+            char cat[600];
+            snprintf(cat, sizeof cat, "%s/../appstore_catalog.tsv", pics);
+            if (system("rm -rf /tmp/fake_apps " NZ_DIR "/appstore && mkdir -p /tmp/fake_apps") != 0) {}
+            FILE *hf = fopen("/tmp/fake_sdcard/nzeus/bin/nzeus-apps.sh", "w");
+            if (hf) {
+                fputs("D=/tmp/fake_apps; I=/tmp/fake_sdcard/nzeus/appstore/installed.txt\n"
+                      "echo \"$*\" >> $D/calls\n"
+                      "case \"$1\" in\n"
+                      "status) [ -e $D/slow_status ] && sleep 1.5; [ -e $D/broken ] && echo BROKEN\n"
+                      "  if [ -s $D/prune ]; then p=$(cat $D/prune); H=${I%/*}/home.txt\n"
+                      "    grep -vx \"$p\" $I > $I.new; mv $I.new $I; grep -vx \"$p\" $H > $H.new; mv $H.new $H; rm -f $D/prune; fi\n"
+                      "  if [ -f $D/lost ]; then while read -r n; do grep -qx \"$n\" $I 2>/dev/null || echo \"LOST $n\"; done < $D/lost; fi\n"
+                      "  [ -f $I ] && while read -r n; do\n"
+                      "    if cut -f1 \"$NZ_APPSTORE_CATALOG\" | grep -qx \"$n\" ||\n"
+                      "       { [ -n \"$NZ_APPSTORE_NZAPPS\" ] && cut -f1 \"$NZ_APPSTORE_NZAPPS\" | grep -qx \"$n\"; }; then\n"
+                      "      echo \"INSTALLED $n\"; if [ -f $D/newer ] && grep -qx \"$n\" $D/newer; then echo \"NEWER $n\"; fi\n"
+                      "    else echo \"OLD $n\"; fi\n"
+                      "  done < $I ;;\n"
+                      "plan) sleep 0.2; [ -e $D/plan_error ] && { echo \"error $(cat $D/plan_error)\"; exit 1; }\n"
+                      "  echo 'STEP lists'; sleep 0.8; echo 'DOWNLOAD 2150'; echo 'SPACE 5300'; echo 'EXTRA 1' ;;\n"
+                      "install) echo 'STEP download'; echo 'PROGRESS 0'; sleep 0.2; echo 'PROGRESS 50'\n"
+                      "  [ -e $D/install_error ] && { echo \"error $(cat $D/install_error)\"; exit 1; }\n"
+                      "  [ -e $D/install_silent ] && exit 1\n"
+                      "  [ -e $D/fail_$2 ] && { echo \"error $(cat $D/fail_$2)\"; exit 1; }\n"
+                      "  k=0; while [ -e $D/hold ] && [ $k -lt 300 ]; do sleep 0.1; k=$((k+1)); done\n"
+                      "  echo 'PROGRESS 100'; echo 'STEP install'; echo 'PROGRESS 40'; sleep 0.2; echo 'PROGRESS 100'\n"
+                      "  mkdir -p ${I%/*}; echo \"$2\" >> $I\n"
+                      "  if [ -f $D/lost ]; then grep -vx \"$2\" $D/lost > $D/lost.new; mv $D/lost.new $D/lost; fi\n"
+                      "  echo DONE ;;\n"
+                      "remove) grep -qx \"$2\" $I || { echo 'error That program was not installed from the App Store.'; exit 1; }\n"
+                      "  sleep 0.2; grep -vx \"$2\" $I > $I.new; mv $I.new $I; echo DONE ;;\n"
+                      "plan-remove) sleep 0.2; if [ -e $D/remove_also ]; then echo 'EXTRA 1'; echo 'ALSO python3-scipy'\n"
+                      "  else echo 'EXTRA 0'; fi ;;\n"
+                      "repair) sleep 0.2; rm -f $D/broken; echo DONE ;;\n"
+                      "forget-lost) rm -f $D/lost; echo DONE ;;\n"
+                      "esac\n", hf);
+                fclose(hf);
+            }
+            setenv("NZ_APPSTORE_CATALOG", cat, 1);
+            setenv("NZ_APPS_LOCK", "/tmp/fake_apps/lock", 1);    /* (the helper's lock: /run/nzeus-apps.lock) */
+            /* pretend programs for the program screen (app_runprog.c), found through PATH:
+             * each one saves its process number (/tmp/fake_runprog/NAME.pid), switches to the
+             * alternate screen, prints FAKE PROGRAM READY, then echoes every key it reads as
+             * KEY <hex bytes> (raw: Ctrl+C and Enter arrive as bytes). ninvaders is the store's
+             * name for it, in a games folder that is not on PATH (/tmp/fake_games, standing in
+             * for /usr/games: NZ_GAMES_DIRS); stubborn ignores SIGTERM (only SIGKILL ends it) */
+            if (system("rm -rf /tmp/fake_runprog /tmp/fake_games && mkdir -p /tmp/fake_runprog /tmp/fake_games") != 0) {}
+            file_put("/tmp/fake_runprog/fakeprog",
+                     "#!/bin/sh\n"
+                     "echo $$ > /tmp/fake_runprog/${0##*/}.pid\n"
+                     "[ \"${0##*/}\" = stubborn ] && trap '' TERM\n"
+                     "stty raw -echo\n"
+                     "printf '\\033[?1049h\\033[H\\033[2JFAKE PROGRAM READY\\r\\n'\n"
+                     "printf 'LANG=%s\\r\\n' \"$LANG\"\n"
+                     "while :; do\n"
+                     "  k=$(dd bs=16 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n')\n"
+                     "  [ -n \"$k\" ] || exit 0\n"
+                     "  printf 'KEY %s\\r\\n' \"$k\"\n"
+                     "done\n");
+            /* smallgame: like many small games, it draws only a 20 x 8 corner of the screen
+             * (a blue board), until Enter puts a message on row 16; q ends it */
+            file_put("/tmp/fake_runprog/smallgame",
+                     "#!/bin/sh\n"
+                     "stty raw -echo\n"
+                     "printf '\\033[?1049h\\033[H\\033[2J\\033[?25l'\n"
+                     "i=1; while [ $i -le 8 ]; do printf '\\033[%d;1H\\033[44m%20s\\033[0m' $i ''; i=$((i+1)); done\n"
+                     "printf '\\033[2;3H\\033[44mSMALL GAME\\033[0m'\n"
+                     "while :; do\n"
+                     "  k=$(dd bs=16 count=1 2>/dev/null | od -An -tx1 | tr -d ' \\n')\n"
+                     "  [ -n \"$k\" ] || exit 0\n"
+                     "  [ \"$k\" = 0d ] && printf '\\033[16;1HGAME OVER, press q'\n"
+                     "  [ \"$k\" = 71 ] && exit 0\n"
+                     "done\n");
+            if (system("chmod 755 /tmp/fake_runprog/fakeprog /tmp/fake_runprog/smallgame && cd /tmp/fake_runprog && "
+                       "cp fakeprog /tmp/fake_games/ninvaders && cp fakeprog stubborn") != 0) {}
+            setenv("NZ_GAMES_DIRS", "/tmp/fake_games", 1);
+            char old_path[2048];
+            snprintf(old_path, sizeof old_path, "%s", getenv("PATH") ? getenv("PATH") : "/usr/bin:/bin");
+            {
+                char path[2100];
+                snprintf(path, sizeof path, "/tmp/fake_runprog:%s", old_path);
+                setenv("PATH", path, 1);
+            }
+
+            /* opens on Tested (nothing installed yet, so no Installed category) */
+            ui_open_app(APP_APPSTORE); frames(3);
+            WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(5);
+            check(app_appstore_state() == S_LIST && app_appstore_category() == AS_CAT_TESTED && app_appstore_rows() == 3 &&
+                  strstr(app_appstore_row(0), "htop") && strstr(app_appstore_row(1), "nethack-console") &&
+                  strstr(app_appstore_title(), "Tested"),
+                  "App Store: opens on Tested (no Installed yet) with the 3 tested programs, A to Z");
+            frames(125);                                      /* (let Update's last message fade) */
+            save("core_appstore_1_list");
+            theme_set(TH_GREEN_CRT); frames(3); save("core_appstore_1c_list_crt"); theme_set(TH_ORIGINAL); frames(2);
+            tap(3);                                           /* DOWN: Games */
+            check(app_appstore_category() == AS_CAT_GAMES && app_appstore_rows() == 5 &&
+                  strstr(app_appstore_row(0), "nethack-console") && strstr(app_appstore_row(1), "2048") &&
+                  strstr(app_appstore_row(4), "ninvaders") && strstr(app_appstore_row(0), "6.0 MB") &&
+                  strstr(app_appstore_row(1), "0.2 MB"),
+                  "App Store: Games = the tested game first, then A to Z, each with its size");
+
+            /* X: search (the on-screen keyboard) -> a "Search: serial" category */
+            tap(12); frames(2);
+            check(nzui_active(), "App Store: X asks what to search for");
+            type_line("serial"); frames(3);
+            check(app_appstore_category() == AS_CAT_COUNT && app_appstore_rows() == 2 &&
+                  strstr(app_appstore_row(0), "python3-serial") && strstr(app_appstore_row(1), "minicom") &&
+                  strstr(app_appstore_title(), "Search: serial"),
+                  "App Store: search for \"serial\" finds python3-serial (and minicom by its summary)");
+            save("core_appstore_1b_search");
+
+            /* details of ninvaders: Search, Tested, Games -> RIGHT, DOWN x4, A */
+            tap(7); tap(3); tap(3); tap(5);
+            for (int i = 0; i < 4; i++) tap(3);
+            tap(13); frames(2);
+            check(app_appstore_state() == S_DETAILS && !strcmp(app_appstore_title(), "ninvaders") &&
+                  strstr(app_appstore_text(), "Space invaders-like game") && strstr(app_appstore_text(), "Should run"),
+                  "App Store: A on a program shows its details (name, what it is, Should run)");
+            save("core_appstore_2_details");
+            tap(15); frames(2);                               /* Y: not installed from the store */
+            check(app_appstore_state() == S_DETAILS && !nzui_active() && !file_contains("/tmp/fake_apps/calls", "remove"),
+                  "App Store: Y on a program the store didn't install offers no remove");
+
+            /* the battery: low and not charging -> asks first; charging -> no question */
+            file_put(hw_capacity_file, "20\n");
+            file_put(hw_charger_file, "0\n");
+            tap(13); frames(2);
+            check(nzui_active() && popup_label(lv_layer_top(), "Battery is low", 8) && !file_contains("/tmp/fake_apps/calls", "plan"),
+                  "App Store: battery 20 % and not charging -> it asks before installing");
+            tap(14); frames(2);                               /* B: no */
+            check(app_appstore_state() == S_DETAILS && !file_contains("/tmp/fake_apps/calls", "plan"),
+                  "App Store: no to the battery question -> nothing is done");
+            file_put(hw_charger_file, "1\n");
+
+            /* A: Checking... -> the question with the sizes -> installing -> done */
+            tap(13); frames(2);
+            check(!nzui_active() && app_appstore_state() == S_CHECKING && strstr(app_appstore_title(), "Checking"),
+                  "App Store: charging -> no battery question; A checks what the program needs");
+            WAIT_FOR(app_appstore_state() != S_CHECKING || strstr(app_appstore_text(), "Debian's list"));
+            check(strstr(app_appstore_text(), "Getting Debian's list of programs") != NULL,"App Store: says when it gets Debian's list (STEP lists)");
+            WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+            lv_obj_t *q = popup_label(lv_layer_top(), "Install ninvaders?", 8);
+            check(nzui_active() && q && strstr(ltext(q), "2.1 MB") && strstr(ltext(q), "5.2 MB") && strstr(ltext(q), "Keep the charger in"),
+                  "App Store: asks before installing, with the sizes in MB and \"Keep the charger in\"");
+            check(file_contains("/tmp/fake_apps/calls", "plan ninvaders") && !file_contains("/tmp/fake_apps/calls", "install"),
+                  "App Store: the check is nzeus-apps.sh plan NAME (nothing installed yet)");
+            file_put("/tmp/fake_apps/hold", "");
+            tap(13); frames(3);                               /* A: yes */
+            WAIT_FOR(strstr(app_appstore_text(), "50%"));
+            check(app_appstore_state() == S_INSTALLING && strstr(app_appstore_title(), "ninvaders") &&
+                  strstr(app_appstore_text(), "Downloading") && strstr(app_appstore_text(), "50%") &&
+                  file_contains(NZ_DIR "/appstore/job.log", "PROGRESS 50"),
+                  "App Store: installing shows the step and its percent (its output in nzeus/appstore/job.log)");
+            save("core_appstore_3_installing");
+            tap(14); frames(2);                               /* B: not now */
+            check(apps_focused() && apps_focused()->id == APP_APPSTORE &&
+                  !strcmp(ui_toast_text(), "Installing - please wait until it is done"),
+                  "App Store: B can't leave half-way through an install (the same message as Update)");
+            apps_close(apps_get(APP_APPSTORE)); frames(3);    /* closed anyway (e.g. from the desktop) */
+            ui_open_app(APP_APPSTORE); frames(5);
+            check(app_appstore_state() == S_INSTALLING && strstr(app_appstore_text(), "50%"),
+                  "App Store: closed and opened again during an install -> still installing, with its progress");
+            unlink("/tmp/fake_apps/hold");
+            WAIT_FOR(app_appstore_state() != S_INSTALLING);
+            check(app_appstore_state() == S_DONE && strstr(app_appstore_title(), "Installed") &&
+                  file_is(home, "ninvaders\n"),
+                  "App Store: done -> \"Installed\", and ninvaders gets a Home tile (home.txt)");
+            tap(14); frames(2);                               /* B: the list (it was opened again: on Tested) */
+            /* UP: Installed (above Tested, once status has answered) */
+            for (int w = 0; w < 100 && app_appstore_category() != AS_CAT_INSTALLED; w++) tap(2);
+            check(app_appstore_state() == S_LIST && app_appstore_category() == AS_CAT_INSTALLED && app_appstore_rows() == 1 &&
+                  strstr(app_appstore_row(0), "ninvaders") && strstr(app_appstore_row(0), "installed"),
+                  "App Store: back in the list: Installed comes first, and ninvaders says installed");
+            save("core_appstore_3b_installed");
+
+            /* details X on installed ninvaders: Hide from Home / Show on Home */
+            tap(5); tap(13); frames(2);                       /* RIGHT, A */
+            check(app_appstore_state() == S_DETAILS && strstr(app_appstore_text(), "On the Home screen"),
+                  "App Store: an installed program's details say it is on the Home screen");
+            tap(12); frames(2);                               /* X: hide */
+            check(file_is(home, "") && strstr(app_appstore_text(), "Hidden from the Home screen"),
+                  "App Store: X = Hide from Home (gone from home.txt)");
+            tap(12); frames(2);                               /* X: show again */
+            check(file_is(home, "ninvaders\n") && strstr(app_appstore_text(), "On the Home screen"),
+                  "App Store: X again = Show on Home");
+            tap(13); frames(2);                               /* A: Open -> the program screen */
+            WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
+            check(apps_focused() && apps_focused()->id == APP_RUNPROG && app_runprog_running() &&
+                  runprog_shows("FAKE PROGRAM READY") && file_number("/tmp/fake_runprog/ninvaders.pid") > 0,
+                  "App Store: A on an installed program opens it on the program screen (its command, ninvaders)");
+            save("core_appstore_2b_program");
+            tap(1); frames(2); tap(3); tap(13); frames(2);    /* START, DOWN, A: Close the program */
+            WAIT_FOR(!app_runprog_running());
+            tap(14); frames(3);                               /* B: back to the store */
+            check(apps_focused() && apps_focused()->id == APP_APPSTORE && app_appstore_state() == S_DETAILS &&
+                  process_gone(file_number("/tmp/fake_runprog/ninvaders.pid")),
+                  "App Store: the program closed, B goes back to its details (the program is gone)");
+
+            /* Y: remove. It first asks the helper what else would go (plan-remove),
+             * then asks; here numpy-style: another package needs it */
+            file_put("/tmp/fake_apps/remove_also", "");
+            tap(15); frames(2);
+            check(app_appstore_state() == S_CHECKING && strstr(app_appstore_text(), "removing ninvaders"),
+                  "App Store: Y first works out what removing it involves");
+            WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+            lv_obj_t *rq = popup_label(lv_layer_top(), "Remove ninvaders?", 8);
+            check(nzui_active() && rq && strstr(ltext(rq), "1 other package that needs it: python3-scipy") &&
+                  file_contains("/tmp/fake_apps/calls", "plan-remove ninvaders"),
+                  "App Store: the remove question names what else goes with it (nzeus-apps.sh plan-remove)");
+            save("core_appstore_3c_remove_also");
+            tap(14); frames(2);                               /* B: no */
+            check(app_appstore_state() == S_DETAILS && file_contains(inst, "ninvaders"),
+                  "App Store: no -> nothing is removed");
+            unlink("/tmp/fake_apps/remove_also");
+            /* Y again: nothing else goes -> the plain question -> gone from the list,
+             * installed.txt and home.txt */
+            tap(15); frames(2);
+            WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+            rq = popup_label(lv_layer_top(), "Remove ninvaders?", 8);
+            check(nzui_active() && rq && strstr(ltext(rq), "Its Home screen tile goes too") && !strstr(ltext(rq), "other package"),
+                  "App Store: Y on a store program asks before removing");
+            tap(13); frames(2);
+            WAIT_FOR(app_appstore_state() != S_REMOVING);
+            check(app_appstore_state() == S_DONE && strstr(app_appstore_title(), "Removed") &&
+                  file_contains("/tmp/fake_apps/calls", "remove ninvaders") && file_is(home, "") && file_is(inst, ""),
+                  "App Store: removed -> its Home tile goes too");
+            tap(14); frames(2);
+            WAIT_FOR(app_appstore_category() != AS_CAT_INSTALLED);
+            check(app_appstore_state() == S_LIST && app_appstore_category() == AS_CAT_TESTED,
+                  "App Store: back in the list: Installed is empty again, so it is gone (Tested first)");
+            tap(7); tap(3); tap(5);                           /* LEFT, DOWN: Games, RIGHT */
+            for (int i = 0; i < 4; i++) tap(3);
+            check(app_appstore_category() == AS_CAT_GAMES && strstr(app_appstore_row(4), "ninvaders") &&
+                  !strstr(app_appstore_row(4), "installed") && strstr(app_appstore_row(4), "0.1 MB"),
+                  "App Store: ninvaders has its size again");
+
+            /* every helper error shows its plain message, and the store stays usable */
+            {
+                static const char *const errs[][2] = {
+                    { "no internet. Connect to Wi-Fi in Settings, then try again.", "No internet. Connect to Wi-Fi" },
+                    { "Not enough space: needs 120 MB, 80 MB free.", "Not enough space: needs 120 MB, 80 MB free." },
+                    { "Another install or update is running. Please wait until it is done.", "Another install or update is running" },
+                };
+                int all = 1;
+                for (int i = 0; i < 3; i++) {
+                    file_put("/tmp/fake_apps/plan_error", errs[i][0]);
+                    tap(13); frames(2); tap(13); frames(2);   /* A: details, A: install */
+                    WAIT_FOR(app_appstore_state() != S_CHECKING);
+                    if (app_appstore_state() != S_ERROR || !strstr(app_appstore_text(), errs[i][1])) {
+                        all = 0;
+                        printf("NOTE  App Store error %d: state %d, \"%s\"\n", i, app_appstore_state(), app_appstore_text());
+                    }
+                    if (i == 0) save("core_appstore_4_error");
+                    tap(14); frames(2);                       /* B: back to the list */
+                    frames(30);                               /* (an error asks status again: was an install cut off?) */
+                    if (app_appstore_state() != S_LIST) all = 0;
+                }
+                /* apt says an earlier install was cut off (dpkg's journal): the error
+                 * asks status again, so B goes to the repair screen */
+                file_put("/tmp/fake_apps/plan_error", "An earlier install was interrupted. Press {back}, then {accept} to repair it.");
+                file_put("/tmp/fake_apps/broken", "");
+                tap(13); frames(2); tap(13); frames(2);
+                WAIT_FOR(app_appstore_state() != S_CHECKING); frames(30);
+                int interrupted = app_appstore_state() == S_ERROR && strstr(app_appstore_text(), "Press B, then A to repair");
+                tap(14); frames(2);
+                check(interrupted && app_appstore_state() == S_BROKEN,
+                      "App Store: a check that finds an interrupted install says so, and B shows the repair screen");
+                tap(13); frames(2);                           /* A: repair */
+                WAIT_FOR(app_appstore_state() == S_LIST); frames(30);
+                unlink("/tmp/fake_apps/plan_error");
+                file_put("/tmp/fake_apps/install_error", "Debian's server did not answer. Try again later.");
+                tap(13); frames(2); tap(13); frames(2);
+                WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+                tap(13); frames(2);                           /* A: yes */
+                WAIT_FOR(app_appstore_state() != S_INSTALLING);
+                if (app_appstore_state() != S_ERROR || !strstr(app_appstore_text(), "Debian's server did not answer")) all = 0;
+                tap(14); frames(2);
+                unlink("/tmp/fake_apps/install_error");
+                frames(30);                                   /* (installs wait for the status after a job) */
+                check(all && app_appstore_state() == S_LIST, "App Store: every helper error shows its plain message (capital first letter)");
+                /* the helper stops with no answer at all: where apt's details are */
+                file_put("/tmp/fake_apps/install_silent", "");
+                tap(13); frames(2); tap(13); frames(2);
+                WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+                tap(13); frames(2);
+                WAIT_FOR(app_appstore_state() != S_INSTALLING);
+                check(app_appstore_state() == S_ERROR && strstr(app_appstore_text(), "nzeus/appstore/last.log") &&
+                      !strstr(app_appstore_text(), "job.log"),
+                      "App Store: an install that stops with no answer points at nzeus/appstore/last.log (apt's details)");
+                tap(14); frames(2);
+                unlink("/tmp/fake_apps/install_silent");
+                tap(7); tap(3); frames(2);                    /* LEFT: the categories, DOWN: Tools */
+                check(app_appstore_category() == AS_CAT_TOOLS && app_appstore_rows() == 5, "App Store: ... and the store stays usable");
+            }
+            tap(14); frames(3);
+            check(apps_focused() == NULL, "App Store: B leaves");
+
+            /* a program removed in the Terminal: status forgets it, and its Home tile
+             * goes at once (12 tiles = 3 Home pages; 11 = 2) */
+            {
+                const char *twelve = "ninvaders\nhtop\nw3m\ngit\nipython3\navrdude\nunits\ncmus\n2048\ntmux\nlynx\nnethack-console\n";
+                file_put(inst, twelve);
+                file_put(home, twelve);
+                home_refresh();
+                int pages = home_page_count();
+                file_put("/tmp/fake_apps/prune", "nethack-console");
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(home_page_count() != pages); frames(2);
+                check(pages == 3 && home_page_count() == 2 && !file_contains(home, "nethack-console"),
+                      "App Store: status forgets a program removed outside the store, and Home loses its tile at once");
+                tap(14); frames(3);
+                file_put(inst, "");
+                file_put(home, "");
+                home_refresh();
+            }
+
+            /* a program the store installed that a newer list no longer has (found on the
+             * console: Atomic Tanks left the list and could not be removed): it shows
+             * under Installed with a note, gets no Home tile, A can't open it, Y removes it */
+            {
+                file_put(inst, "atanks\n");
+                file_put(home, "atanks\n");
+                if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(5);
+                check(app_appstore_category() == AS_CAT_INSTALLED && app_appstore_rows() == 1 &&
+                      strstr(app_appstore_row(0), "atanks") && strstr(app_appstore_row(0), "installed"),
+                      "App Store: a program no longer in the list (status OLD) still shows under Installed");
+                tap(5); tap(13); frames(2);                   /* RIGHT, A: its details */
+                check(app_appstore_state() == S_DETAILS && strstr(app_appstore_text(), "no longer in the App Store list"),
+                      "App Store: its details say it is no longer in the list");
+                save("core_appstore_6_old_program");
+                tap(13); frames(2);                           /* A: can't open it */
+                check(app_appstore_state() == S_DETAILS && !(apps_focused() && apps_focused()->id == APP_RUNPROG),
+                      "App Store: A does not try to open a program the list no longer describes");
+                tap(15); frames(2);                           /* Y: remove */
+                WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+                check(nzui_active() && popup_label(lv_layer_top(), "Remove atanks?", 8),
+                      "App Store: Y asks before removing it");
+                tap(13); frames(2);
+                WAIT_FOR(app_appstore_state() != S_REMOVING);
+                check(app_appstore_state() == S_DONE && file_contains("/tmp/fake_apps/calls", "remove atanks") &&
+                      file_is(inst, ""),
+                      "App Store: ... and removes it (nzeus-apps.sh remove atanks)");
+                tap(14); frames(3);
+                tap(14); frames(3);
+                file_put(inst, "");
+                file_put(home, "");
+                home_refresh();
+            }
+
+            /* install.bat run again (a new system image): status says LOST for the programs
+             * it took away. The store asks once each time it opens: A = install them again,
+             * one after the other (one that fails doesn't stop the others), B = not now,
+             * Y = don't ask again. A name the list no longer has (atanks) is left out */
+            {
+                const char *lost = "/tmp/fake_apps/lost", *calls = "/tmp/fake_apps/calls";
+                file_put(inst, "");
+                file_put(home, "");
+                file_put(lost, "ninvaders\nhtop\natanks\n2048\n");
+                file_put("/tmp/fake_apps/fail_htop", "Debian's list does not have this program.");
+                file_put(hw_capacity_file, "80\n");
+                file_put(hw_charger_file, "1\n");
+                if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(app_appstore_state() == S_REINSTALL); frames(2);
+                lv_obj_t *root = apps_focused() ? apps_focused()->root : NULL;
+                printf("      Install again: [%s] [%s]\n", app_appstore_title(), app_appstore_text());
+                check(app_appstore_state() == S_REINSTALL && !strcmp(app_appstore_title(), "Install your 3 programs again?") &&
+                      strstr(app_appstore_text(), "install.bat") && strstr(app_appstore_text(), ": ninvaders, htop, 2048.") &&
+                      strstr(app_appstore_text(), "Wi-Fi") && strstr(app_appstore_text(), "games, saves and settings were kept") &&
+                      !strstr(app_appstore_text(), "atanks") && root && popup_label(root, "Install again", 8) &&
+                      popup_label(root, "Don't ask again", 8) && popup_label(root, "Not now", 8),
+                      "Install again: after install.bat the store asks \"Install your 3 programs again?\" and names them");
+                ui_toast_hide();                              /* (the last test's message: not part of this screen) */
+                frames(1);
+                save("core_appstore_12_reinstall");
+                tap(14); frames(3);                           /* B: not now */
+                check(app_appstore_state() == S_LIST && !file_contains(calls, "install ") && !file_contains(calls, "forget-lost") &&
+                      file_contains(lost, "htop"),
+                      "Install again: B = not now (nothing installed, nothing forgotten)");
+                frames(30);                                   /* (no second question while it stays open) */
+                check(app_appstore_state() == S_LIST, "Install again: asked once while the store is open");
+                tap(14); frames(3);                           /* B: the store closes */
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(app_appstore_state() == S_REINSTALL); frames(2);
+                check(app_appstore_state() == S_REINSTALL, "Install again: asked again the next time the store opens");
+                tap(13); frames(3);                           /* A: install again */
+                WAIT_FOR(app_appstore_state() == S_INSTALLING && strstr(app_appstore_title(), "of 3")); frames(1);
+                printf("      Installing: [%s]\n", app_appstore_title());
+                check(strstr(app_appstore_title(), "Installing 1 of 3: ninvaders") || strstr(app_appstore_title(), "Installing 2 of 3") ||
+                      strstr(app_appstore_title(), "Installing 3 of 3"),
+                      "Install again: \"Installing 1 of 3: ninvaders...\", one after the other");
+                WAIT_FOR(app_appstore_state() == S_DONE); frames(5);
+                printf("      Done: [%s] [%s]\n", app_appstore_title(), app_appstore_text());
+                check(app_appstore_state() == S_DONE && file_contains(calls, "install ninvaders\ninstall htop\ninstall 2048\n") &&
+                      !file_contains(calls, "plan ") && !strcmp(app_appstore_title(), "Installed again: 2 of 3 programs") &&
+                      strstr(app_appstore_text(), "Could not install: htop") &&
+                      strstr(app_appstore_text(), "Debian's list does not have this program.") &&
+                      strstr(app_appstore_text(), "offers it again the next time"),
+                      "Install again: all three in turn; one that fails doesn't stop the others, and the end says which and why");
+                check(file_contains(inst, "ninvaders\n") && file_contains(inst, "2048\n") && !file_contains(inst, "htop") &&
+                      file_contains(home, "ninvaders\n") && file_contains(home, "2048\n") && file_contains(lost, "htop\n") &&
+                      !file_contains(lost, "ninvaders") && !file_contains(lost, "2048"),
+                      "Install again: the ones that came back have their Home tiles again; the failed one is still offered");
+                save("core_appstore_12b_reinstall_done");
+                tap(14); frames(5);                           /* B: the list */
+                check(app_appstore_state() == S_LIST, "Install again: B after it goes back to the list (no second question)");
+                tap(14); frames(3);
+                /* the one left: Y = don't ask again */
+                unlink("/tmp/fake_apps/fail_htop");
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(app_appstore_state() == S_REINSTALL); frames(2);
+                check(!strcmp(app_appstore_title(), "Install your 1 program again?") && strstr(app_appstore_text(), ": htop."),
+                      "Install again: next time only the one still missing");
+                ui_toast_hide();
+                tap(15); frames(3);                           /* Y: don't ask again */
+                WAIT_FOR(access(lost, F_OK) != 0); frames(2);
+                check(app_appstore_state() == S_LIST && file_contains(calls, "forget-lost") && access(lost, F_OK) != 0 &&
+                      !strcmp(ui_toast_text(), "The App Store won't ask again"),
+                      "Install again: Y = don't ask again (nzeus-apps.sh forget-lost)");
+                tap(14); frames(3);
+                if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(file_contains(calls, "status")); frames(20);
+                check(app_appstore_state() == S_LIST, "Install again: ... and it isn't asked any more");
+                tap(14); frames(3);
+                file_put(inst, "");
+                file_put(home, "");
+                home_refresh();
+            }
+
+            /* Settings > Controls > Confirm button = B (hedgeg0d's PR #5): the store's hints,
+             * its texts and its questions name the button that really confirms, and a
+             * physical B confirms in the store too */
+            {
+                settings_set("accept_button", "b");
+                nz_hints_refresh();
+                file_put(inst, "");
+                file_put(home, "");
+                if (system("rm -f /tmp/fake_apps/calls /tmp/fake_apps/plan_error") != 0) {}
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(10);
+                tap(5); frames(2);                            /* RIGHT: the programs */
+                tap(14); frames(2);                           /* physical B = confirm: the details */
+                lv_obj_t *what = popup_label(apps_focused()->root, "Install", 8);
+                lv_obj_t *cap = what ? lv_obj_get_child(lv_obj_get_parent(what), (int32_t)lv_obj_get_index(what) - 1) : NULL;
+                lv_obj_t *back = popup_label(apps_focused()->root, "Back", 8);
+                lv_obj_t *bcap = back ? lv_obj_get_child(lv_obj_get_parent(back), (int32_t)lv_obj_get_index(back) - 1) : NULL;
+                check(app_appstore_state() == S_DETAILS && cap && !strcmp(lv_label_get_text(cap), "B") &&
+                      bcap && !strcmp(lv_label_get_text(bcap), "A"),
+                      "Confirm = B: physical B opens a program's page; its hints say B Install, A Back");
+                save("core_appstore_11_accept_b");
+                for (int k = 0; k < 40 && !nzui_active(); k++) {   /* B: install (once the store knows what is installed) */
+                    tap(14); frames(2);
+                    WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+                    if (!nzui_active()) frames(10);
+                }
+                check(nzui_active() && popup_label(lv_layer_top(), "B  Yes", 8) && popup_label(lv_layer_top(), "A  No", 8),
+                      "Confirm = B: the install question shows B Yes, A No");
+                tap(13); frames(2);                           /* physical A = no */
+                check(!nzui_active() && !file_contains("/tmp/fake_apps/calls", "install "),
+                      "Confirm = B: physical A answers no (nothing is installed)");
+                file_put("/tmp/fake_apps/plan_error", "An earlier install was interrupted. Press {back}, then {accept} to repair it.");
+                tap(14); frames(2);                           /* B: install again -> the helper's error */
+                WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+                check(app_appstore_state() == S_ERROR && strstr(app_appstore_text(), "Press A, then B to repair it."),
+                      "Confirm = B: the helper's {back}/{accept} message names A then B");
+                unlink("/tmp/fake_apps/plan_error");
+                tap(13); frames(5);                           /* A = back: the list */
+                tap(13); frames(3);                           /* A = back: the store closes */
+                app_runprog_open("true", "");
+                WAIT_FOR(!app_runprog_running() && app_runprog_status()[0]);
+                check(strstr(app_runprog_status(), "Program ended (press A)") != NULL,
+                      "Confirm = B: the program screen's note says press A (the back button)");
+                tap(13); frames(3);                           /* physical A = back: it closes */
+                check(apps_focused() == NULL, "Confirm = B: physical A leaves the ended program");
+                settings_set("accept_button", "a");
+                nz_hints_refresh();
+            }
+
+            /* NZEUS apps (spec section 13, docs/GAMES-APPS.md): community apps from
+             * nzeus-apps.tsv, not from Debian. The Games app (type hub) first, then a
+             * player (an emulator). Installing the Games app brings the Games tile and the
+             * Settings "Emulators" page; removing it takes them away. A player lists the user's
+             * own games (ROMS/SYSTEM on the SD card) and starts full screen with HOME = its
+             * saves folder */
+            {
+                int app_settings_section(void);
+                const char *app_appstore_row_sub(int i);
+                const char *nzl = "/tmp/fake_nzeus_apps.tsv", *nzbad = "/tmp/fake_nzeus_apps_bad.tsv";
+                const char *sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+                char text[2000], hubrow[600], row[600];
+                snprintf(hubrow, sizeof hubrow, "nzeus-games\tgames\t0.1\t40\t"
+                         "https://github.com/dev/games/releases/download/v0.1/nzeus-games-0.1.tar.gz\t%s\t"
+                         "hedge\tGPL-3.0\tThe Games app: the home of your games\tnzeus-thing nzeus-missing\n", sha);
+                snprintf(row, sizeof row, "nzeus-thing\tgames\t1.0\t2600\t"
+                         "https://github.com/dev/thing/releases/download/v1.0/nzeus-thing-1.0.tar.gz\t%s\t"
+                         "hedge\tGPL-3.0\tA test emulator for the console\n", sha);
+                snprintf(text, sizeof text, "#nzeus-apps 1\n%s%s", hubrow, row);
+                file_put(nzl, text);
+                setenv("NZ_APPSTORE_NZAPPS", nzl, 1);
+                setenv("NZ_GAMES_HOME", "/tmp/fake_nzgames", 1);
+                setenv("NZ_SD_GAMES", "/tmp/fake_sd/nzeus/games", 1);
+                setenv("NZ_NZAPP_DIR", "/tmp/fake_nzapps", 1);
+                if (system("rm -rf /tmp/fake_nzapps /tmp/fake_nzgames /tmp/fake_sd && mkdir -p /tmp/fake_nzapps") != 0) {}
+                file_put(inst, "");
+                file_put(home, "");
+
+                /* the list */
+                int listed = as_load(), out[64];
+                const AsEntry *e = as_get(as_find("nzeus-thing"));
+                int ng = as_list(AS_CAT_GAMES, out, 64);
+                check(listed == 32 && e && e->nzapp && e->tested && e->category == AS_CAT_GAMES &&
+                      !strcmp(e->author, "hedge") && !strcmp(e->license, "GPL-3.0") && !strcmp(e->version, "1.0") &&
+                      e->size_kb == 2600 && as_list(AS_CAT_NZEUS, out, 8) == 2 &&
+                      !strcmp(as_category_name(AS_CAT_NZEUS), "NZEUS apps") &&
+                      as_get(as_find("2048")) && !as_get(as_find("2048"))->nzapp,
+                      "NZEUS apps: nzeus-apps.tsv adds community apps (author, license, version, size; a shelf of their own)");
+                check(!strcmp(as_get(as_find("nzeus-games"))->parts, "nzeus-thing nzeus-missing") && !strcmp(e->parts, ""),
+                      "NZEUS apps: an optional 10th field names a row's parts (the Games app's emulators)");
+                as_list(AS_CAT_GAMES, out, 64);
+                check(ng >= 3 && !strcmp(as_get(out[0])->name, "nzeus-games") && !as_get(out[1])->nzapp &&
+                      !strcmp(as_get(out[ng - 1])->name, "nzeus-thing"),
+                      "NZEUS apps: components follow ordinary apps in Games");
+                as_free();
+                snprintf(text, sizeof text, "#nzeus-apps 1\n%snzeus-other\tgames\t1.0\t10\tonly five\tfields\n", row);
+                file_put(nzbad, text);
+                setenv("NZ_APPSTORE_NZAPPS", nzbad, 1);
+                listed = as_load();
+                check(listed == 30 && as_find("nzeus-thing") < 0 && as_list(AS_CAT_NZEUS, out, 8) == 0,
+                      "NZEUS apps: one damaged row leaves the whole file out (never a half shelf)");
+                as_free();
+                snprintf(text, sizeof text, "#nzeus-apps 1\n%.*s\tparts\textra\n", (int)strlen(row) - 1, row);
+                file_put(nzbad, text);
+                listed = as_load();
+                check(listed == 30 && as_find("nzeus-thing") < 0,
+                      "NZEUS apps: a row with more than 10 fields is damaged too");
+                as_free();
+                file_put(nzbad, "#nzeus-apps 1\n2048\tgames\t1.0\t10\turl\tsha\tme\tMIT\tNot the Debian one\n");
+                listed = as_load();
+                e = as_get(as_find("2048"));
+                check(listed == 30 && e && !e->nzapp && as_list(AS_CAT_NZEUS, out, 8) == 0,
+                      "NZEUS apps: a name that Debian's list already has is not taken");
+                as_free();
+                setenv("NZ_APPSTORE_NZAPPS", nzl, 1);
+
+                /* no Games app yet: no Emulators page in Settings */
+                ui_open_app(APP_SETTINGS); frames(3);
+                for (int k = 0; k < 16; k++) tap(3);          /* DOWN to the last section */
+                check(app_settings_section() == 12 && !nzapps_games_app(NULL),
+                      "NZEUS apps: without the Games app, Settings has no Emulators page (the last section is Power)");
+                tap(14); frames(3);
+
+                /* the Retro Games tile (page 1, tile 10) without the Games app: the App Store.
+                 * Its program (nzeus-emulators) isn't in this test list: the store opens as usual */
+                if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                int retro_page = home_page(), retro_sel = home_selected();   /* (put back at the end: later tests count from it) */
+                for (int k = 0; k < 3 && home_page() > 1; k++) tap(10);    /* L1: page 1 */
+                for (int k = 0; k < 3; k++) { home_key(NZ_KEY_UP); home_key(NZ_KEY_LEFT); }
+                home_key(NZ_KEY_DOWN); home_key(NZ_KEY_DOWN); home_key(NZ_KEY_RIGHT); home_key(NZ_KEY_RIGHT);
+                check(home_selected() == 10 && !strcmp(home_tile_name(10), "Retro Games"),
+                      "Retro Games: its tile is on page 1, where the Tools tile was");
+                check(home_tile_badge(10) && !home_tile_badge(9) && !home_tile_badge(11),
+                      "Retro Games: not installed -> a download sign on its tile (and on no other tile)");
+                home_key(NZ_KEY_A); frames(3);
+                WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(5);
+                check(apps_focused() && apps_focused()->id == APP_APPSTORE && app_appstore_state() == S_LIST,
+                      "Retro Games: not installed -> the tile opens the App Store (a list without it: the store as usual)");
+                tap(14); frames(3);                           /* B: the store closes */
+                /* ... and on a program the list has, the store opens on that program's page */
+                if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                app_appstore_open_program("nzeus-games"); frames(3);
+                WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(5);
+                check(apps_focused() && apps_focused()->id == APP_APPSTORE && app_appstore_state() == S_DETAILS &&
+                      !strcmp(app_appstore_title(), "nzeus-games"),
+                      "Retro Games: the store opens straight on the program's page (one A installs it)");
+                save("core_retro_tile_store_page");
+                app_appstore_open_program("nzeus-thing"); frames(3);
+                check(app_appstore_state() == S_DETAILS && !strcmp(app_appstore_title(), "nzeus-thing"),
+                      "Retro Games: asked again while the store is open, it goes to that page");
+                tap(14); frames(3);                           /* B: the list */
+                tap(14); frames(3);                           /* B: the store closes */
+                check(!apps_focused(), "Retro Games: B, B leaves the store as usual");
+                for (int k = 0; k < 3; k++) { home_key(NZ_KEY_UP); home_key(NZ_KEY_LEFT); }   /* back to where it was */
+                for (int k = 1; k < retro_page; k++) tap(11);                                 /* (R1 keeps the place) */
+                for (int k = 0; k < retro_sel / 4; k++) home_key(NZ_KEY_DOWN);
+                for (int k = 0; k < retro_sel % 4; k++) home_key(NZ_KEY_RIGHT);
+                check(home_page() == retro_page && home_selected() == retro_sel, "Retro Games: (test set-up) the selection is back where it was");
+
+                /* the store: the shelf after Tested, marked as community apps */
+                if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(5);
+                tap(3); frames(2);                            /* DOWN: the next category */
+                printf("      NZEUS apps shelf: %d rows: [%s | %s] [%s]\n", app_appstore_rows(), app_appstore_row(0),
+                       app_appstore_row_sub(0), app_appstore_row(1));
+                check(app_appstore_category() == AS_CAT_NZEUS && app_appstore_rows() == 2 &&
+                      strstr(app_appstore_row(0), "nzeus-games") && strstr(app_appstore_row_sub(0), "community app") &&
+                      strstr(app_appstore_row(1), "nzeus-thing"),
+                      "NZEUS apps: a shelf of its own after Tested, the Games app first; rows say \"community app\"");
+                save("core_appstore_7_nzeus_apps");
+                tap(5); tap(13); frames(2);                   /* RIGHT, A: the Games app's page */
+                check(app_appstore_state() == S_DETAILS &&
+                      strstr(app_appstore_text(), "By hedge, a community developer (not part of Debian or NZEUS Deck)") &&
+                      strstr(app_appstore_text(), "License GPL-3.0") &&
+                      strstr(app_appstore_text(), "Version 0.1 (tested on the console)") &&
+                      strstr(app_appstore_text(), "Your games go in:  /tmp/fake_sd/nzeus/games/roms/<system>") &&
+                      strstr(app_appstore_text(), "BIOS files (if needed):  /tmp/fake_sd/nzeus/games/bios") &&
+                      !strstr(app_appstore_text(), "Saves:"),
+                      "NZEUS apps: its page names the developer, license and where games go, in short labelled lines");
+                save("core_appstore_8_nzeus_app_details");
+                /* its parts on its page: the app first, then the parts the list has (not nzeus-missing),
+                 * each with its state; the D-pad picks the row the buttons act on */
+                { const char *app_appstore_part_row(int i); const char *app_appstore_target(void);
+                  check(strstr(app_appstore_text(), "Emulators: 0 of 1 installed") &&
+                        strstr(app_appstore_part_row(0), "The Games app") && strstr(app_appstore_part_row(0), "not installed") &&
+                        strstr(app_appstore_part_row(1), "A test emulator for the console") && strstr(app_appstore_part_row(1), "not installed") &&
+                        !app_appstore_part_row(2)[0] && !strcmp(app_appstore_target(), "nzeus-games"),
+                        "NZEUS apps: a page with parts lists the app (by its short name), then its emulators, each installed or not");
+                  save("core_appstore_8b_nzeus_parts");
+                  tap(3); frames(2);                          /* DOWN: nzeus-thing */
+                  check(!strcmp(app_appstore_target(), "nzeus-thing") && !strcmp(app_appstore_title(), "nzeus-games") &&
+                        popup_label(apps_focused()->root, "Install", 8),
+                        "NZEUS apps: DOWN picks a part on the same page; A installs that part");
+                  tap(2); frames(2);                          /* UP: the app again */
+                  check(!strcmp(app_appstore_target(), "nzeus-games"), "NZEUS apps: UP goes back to the app itself"); }
+                /* install the Games app (the placeholder's shape: type hub, settings options) */
+                tap(13); frames(2);                           /* A: install (first what it takes) */
+                WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+                check(nzui_active() && popup_label(lv_layer_top(), "Install nzeus-games?\nFrom a community developer (hedge).", 8),
+                      "NZEUS apps: the question says it comes from a community developer");
+                /* (what the real helper makes from the release: the app in GAMES/NAME, a Home tile) */
+                if (system("mkdir -p /tmp/fake_nzgames/nzeus-games") != 0) {}
+                file_put("/tmp/fake_nzgames/nzeus-games/nzeus-app.txt",
+                         "name=nzeus-games\nversion=0.1\ntitle=Games\ntype=hub\nrun=games-app\nsettings=--settings\nlicense=LICENSE.txt\n");
+                file_put("/tmp/fake_nzgames/nzeus-games/games-app",
+                         "#!/bin/sh\necho \"GAMES HOME=$HOME ARGS=$* BIOS=$NZ_GAMES_BIOS\" > /tmp/fake_nzapps/ran.txt\n");
+                if (system("chmod 755 /tmp/fake_nzgames/nzeus-games/games-app") != 0) {}
+                tap(13); frames(2);                           /* yes */
+                WAIT_FOR(app_appstore_state() != S_INSTALLING);
+                WAIT_FOR(file_contains("/tmp/fake_apps/calls", "install nzeus-games")); frames(10);
+                file_put(home, "nzeus-games\n");
+                check(app_appstore_state() == S_DONE && strstr(app_appstore_text(), "Its tile is on the Home screen") &&
+                      nzapps_games_app(NULL) == 1,
+                      "NZEUS apps: the Games app installs through the helper; its tile and Settings page come with it");
+                hw_fullscreen_run = fake_fullscreen;
+                fullscreen_runs = 0;
+                unlink("/tmp/fake_nzapps/ran.txt");
+                tap(13); frames(3);                           /* A: open it */
+                check(fullscreen_runs == 1 &&
+                      file_contains("/tmp/fake_nzapps/ran.txt", "GAMES HOME=/tmp/fake_nzgames/saves ARGS= BIOS=/tmp/fake_sd/nzeus/games/bios"),
+                      "NZEUS apps: the Games app starts full screen, told where the BIOS files are, HOME = the saves folder");
+                tap(14); frames(10);                          /* B: back to its page (it has parts) */
+                check(app_appstore_state() == S_DETAILS && !strcmp(app_appstore_title(), "nzeus-games"),
+                      "NZEUS apps: after installing an app with parts, B goes back to its page");
+                tap(14); frames(10);                          /* B: the list */
+                tap(14); frames(3);                           /* (the store closes) */
+
+                /* the Settings "Emulators" page, and its button: the Games app's own settings */
+                ui_open_app(APP_SETTINGS); frames(3);
+                for (int k = 0; k < 16; k++) tap(3);          /* DOWN to the last section */
+                check(app_settings_section() == 13 && strstr(app_settings_row_value(0), "Games 0.1") &&
+                      strstr(app_settings_row_value(2), "nzeus/games/roms"),
+                      "NZEUS apps: with the Games app, Settings has an Emulators page (its name, where the games go)");
+                save("core_settings_games");
+                unlink("/tmp/fake_nzapps/ran.txt");
+                tap(5); tap(3); tap(13); frames(3);           /* RIGHT, DOWN, A: Emulators app settings */
+                check(fullscreen_runs == 2 && file_contains("/tmp/fake_nzapps/ran.txt", "ARGS=--settings"),
+                      "NZEUS apps: Settings > Emulators > Emulators app settings starts the Games app with its settings options");
+                tap(14); tap(14); frames(3);
+
+                /* a player (an emulator): no games yet, then the user's games, then full screen */
+                if (system("mkdir -p /tmp/fake_nzgames/nzeus-thing/bin") != 0) {}
+                file_put("/tmp/fake_nzgames/nzeus-thing/nzeus-app.txt",
+                         "name=nzeus-thing\nversion=1.0\ntitle=Test emulator\ntype=player\nrun=bin/thing -iso {file}\n"
+                         "files=.cue .iso\nsystem=psx\nlicense=gpl.txt\n");
+                file_put("/tmp/fake_nzgames/nzeus-thing/bin/thing",
+                         "#!/bin/sh\necho \"HOME=$HOME ARGS=$*\" > /tmp/fake_nzapps/ran.txt\n");
+                if (system("chmod 755 /tmp/fake_nzgames/nzeus-thing/bin/thing") != 0) {}
+                file_put(inst, "nzeus-games\nnzeus-thing\n");
+                nzapps_open("nzeus-thing"); frames(2);
+                check(nzui_active() && popup_label(lv_layer_top(), "No games yet", 8) && nzapps_game_count() == 0,
+                      "NZEUS apps: an emulator with no games -> \"No games yet\" and where they go (the store never downloads games)");
+                save("core_appstore_9_nzeus_no_games");
+                tap(13); frames(2);                           /* OK */
+                if (system("mkdir -p '/tmp/fake_sd/nzeus/games/roms/psx/Disc set' /tmp/fake_sd/nzeus/games/roms/psx/a/b") != 0) {}
+                file_put("/tmp/fake_sd/nzeus/games/roms/psx/Game One.cue", "x");
+                file_put("/tmp/fake_sd/nzeus/games/roms/psx/Disc set/Two.ISO", "x");
+                file_put("/tmp/fake_sd/nzeus/games/roms/psx/notes.txt", "x");
+                file_put("/tmp/fake_sd/nzeus/games/roms/psx/a/b/too-deep.cue", "x");
+                unlink("/tmp/fake_nzapps/ran.txt");
+                nzapps_open("nzeus-thing"); frames(2);
+                check(nzui_active() && popup_label(lv_layer_top(), "Test emulator: choose a game", 8) &&
+                      nzapps_game_count() == 2 && !strcmp(nzapps_game(0), "Disc set/Two.ISO") &&
+                      !strcmp(nzapps_game(1), "Game One.cue"),
+                      "NZEUS apps: an emulator lists the user's games from the SD card (its endings, any case, one folder down)");
+                save("core_appstore_10_nzeus_games");
+                tap(3); tap(13); frames(3);                   /* DOWN, A: Game One.cue */
+                check(file_contains("/tmp/fake_nzapps/ran.txt",
+                                    "HOME=/tmp/fake_nzgames/saves/psx ARGS=-iso /tmp/fake_sd/nzeus/games/roms/psx/Game One.cue"),
+                      "NZEUS apps: the game starts full screen: the emulator, -iso GAME, HOME = its saves folder");
+                hw_fullscreen_run = NULL;
+
+                /* the owner pinned a newer version: Update */
+                file_put("/tmp/fake_apps/newer", "nzeus-thing\n");
+                if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(5);
+                WAIT_FOR(app_appstore_category() == AS_CAT_INSTALLED && strstr(app_appstore_row(1), "update")); frames(2);
+                printf("      Installed: %d rows: [%s] [%s]\n", app_appstore_rows(), app_appstore_row(0), app_appstore_row(1));
+                check(app_appstore_category() == AS_CAT_INSTALLED && app_appstore_rows() == 2 &&
+                      strstr(app_appstore_row(1), "nzeus-thing") && strstr(app_appstore_row(1), "update"),
+                      "NZEUS apps: status NEWER -> the row says \"update\"");
+                tap(5); tap(3); tap(13); frames(2);           /* RIGHT, DOWN, A: its page */
+                check(strstr(app_appstore_text(), "A newer version was tested. Press A to update.") &&
+                      popup_label(apps_focused()->root, "Update", 8),
+                      "NZEUS apps: its page offers A = Update");
+                tap(13); frames(2);
+                WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+                check(nzui_active() && popup_label(lv_layer_top(), "Update nzeus-thing?", 8),
+                      "NZEUS apps: A asks \"Update nzeus-thing?\" (an install over the old version)");
+                tap(14); frames(2);                           /* no */
+                unlink("/tmp/fake_apps/newer");
+                tap(14); frames(10);                          /* B: the list */
+                tap(14); frames(3);                           /* (the store closes: Home) */
+
+                /* the Games tile (the Games app's Home tile) opens it */
+                hw_fullscreen_run = fake_fullscreen;
+                fullscreen_runs = 0;
+                home_refresh();
+                for (int k = 0; k < 3 && home_page() < 2; k++) tap(11);   /* R1: page 2 */
+                home_key(NZ_KEY_RIGHT);                       /* tile 1 */
+                check(home_tile_name(1) && !strcmp(home_tile_name(1), "nzeus-games") && !home_page_has("nzeus-thing"),
+                      "NZEUS apps: the Games app has a tile on the extra Home pages (an emulator has none)");
+                tap(13); frames(3);                           /* A */
+                check(fullscreen_runs == 1, "NZEUS apps: A on the Games tile starts the Games app");
+                {   /* the games draw their menus in the Deck's colours (NZ_UI, read by the
+                     * emulators' common/gameui.c): without it they fall back to the old green */
+                    char want[120];
+                    const NzTheme *t = theme();
+                    snprintf(want, sizeof want, "|NZ_UI=%06x %06x %06x %06x %06x %06x %06x %06x %d|",
+                             (unsigned)(t->bg & 0xffffff), (unsigned)(t->surface & 0xffffff),
+                             (unsigned)(t->surface_hi & 0xffffff), (unsigned)(t->border & 0xffffff),
+                             (unsigned)(t->accent & 0xffffff), (unsigned)(t->on_accent & 0xffffff),
+                             (unsigned)(t->text & 0xffffff), (unsigned)(t->muted & 0xffffff), t->radius);
+                    check(strstr(fullscreen_last, want) != NULL,
+                          "NZEUS apps: the Games app gets the Deck's theme colours in NZ_UI (not the games' own green)");
+                }
+                for (int k = 0; k < 3 && home_page() > 1; k++) tap(10);   /* L1: back to page 1 */
+                /* the Retro Games tile on page 1 opens the installed Games app too */
+                int games_sel = home_selected();                          /* (put back afterwards) */
+                for (int k = 0; k < 3; k++) { home_key(NZ_KEY_UP); home_key(NZ_KEY_LEFT); }
+                home_key(NZ_KEY_DOWN); home_key(NZ_KEY_DOWN); home_key(NZ_KEY_RIGHT); home_key(NZ_KEY_RIGHT);
+                check(!home_tile_badge(10), "Retro Games: installed -> no download sign any more");
+                home_key(NZ_KEY_A); frames(3);
+                check(home_selected() == 10 && fullscreen_runs == 2 && !(apps_focused() && apps_focused()->id == APP_APPSTORE),
+                      "Retro Games: installed -> its page 1 tile starts the Games app (not the store)");
+                hw_fullscreen_run = NULL;
+                for (int k = 0; k < 3; k++) { home_key(NZ_KEY_UP); home_key(NZ_KEY_LEFT); }
+                for (int k = 0; k < games_sel / 4; k++) home_key(NZ_KEY_DOWN);
+                for (int k = 0; k < games_sel % 4; k++) home_key(NZ_KEY_RIGHT);
+
+                /* remove the Games app: the user's games are kept; tile and Settings page go */
+                if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(5);
+                WAIT_FOR(app_appstore_category() == AS_CAT_INSTALLED && strstr(app_appstore_row(0), "installed")); frames(2);
+                tap(5); frames(2);                            /* RIGHT */
+                /* Y once the store's own "what is installed" check is back (before it, it says "One moment") */
+                for (int k = 0; k < 40 && !nzui_active(); k++) {
+                    ui_toast("");
+                    tap(15); frames(2);                       /* Y */
+                    WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+                    if (!nzui_active()) frames(10);
+                }
+                check(nzui_active() &&
+                      popup_label(lv_layer_top(), "Remove nzeus-games?\nYour games, BIOS files and saves are kept.", 8),
+                      "NZEUS apps: the remove question says the user's games are kept");
+                tap(13); frames(2);
+                WAIT_FOR(app_appstore_state() != S_REMOVING);
+                check(app_appstore_state() == S_DONE && file_contains("/tmp/fake_apps/calls", "remove nzeus-games"),
+                      "NZEUS apps: ... removed through the helper");
+                tap(14); frames(3);
+                tap(14); frames(3);
+                if (system("rm -rf /tmp/fake_nzgames/nzeus-games") != 0) {}   /* (what the real helper deletes) */
+                file_put(home, "");
+                ui_open_app(APP_SETTINGS); frames(3);
+                for (int k = 0; k < 16; k++) tap(3);
+                check(nzapps_games_app(NULL) == 0 && app_settings_section() == 12 &&
+                      access("/tmp/fake_sd/nzeus/games/roms/psx/Game One.cue", F_OK) == 0,
+                      "NZEUS apps: the Games app removed -> no Emulators page in Settings; the user's games are still there");
+                tap(14); frames(3);
+
+                /* "Install all": an installed app with two emulators missing gets an
+                 * "Install all" row (chosen first); one question, then both install one
+                 * after the other; the page then says 2 of 2 */
+                {
+                    const char *app_appstore_part_row(int i); const char *app_appstore_target(void);
+                    const char *nz2 = "/tmp/fake_nzeus_apps2.tsv";
+                    char rows2[1600];
+                    snprintf(rows2, sizeof rows2, "#nzeus-apps 1\n"
+                             "nzeus-hub2\tgames\t1.0\t40\thttps://github.com/dev/g/releases/download/v1/nzeus-hub2-1.tar.gz\t%s\thedge\tGPL-3.0\tHub Two: a test games app\tnzeus-p1 nzeus-p2\n"
+                             "nzeus-p1\tgames\t1.0\t300\thttps://github.com/dev/g/releases/download/v1/nzeus-p1-1.tar.gz\t%s\thedge\tGPL-2.0\tFirst test emulator\n"
+                             "nzeus-p2\tgames\t1.0\t700\thttps://github.com/dev/g/releases/download/v1/nzeus-p2-1.tar.gz\t%s\thedge\tGPL-2.0\tSecond test emulator\n",
+                             sha, sha, sha);
+                    file_put(nz2, rows2);
+                    setenv("NZ_APPSTORE_NZAPPS", nz2, 1);
+                    file_put(inst, "nzeus-hub2\n");
+                    if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+                    app_appstore_open_program("nzeus-hub2"); frames(3);
+                    WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(10);
+                    check(app_appstore_state() == S_DETAILS && strstr(app_appstore_text(), "Emulators: 0 of 2 installed") &&
+                          strstr(app_appstore_part_row(0), "Hub Two") && strstr(app_appstore_part_row(0), "installed") &&
+                          strstr(app_appstore_part_row(1), "Install all") && strstr(app_appstore_part_row(2), "First test emulator") &&
+                          strstr(app_appstore_part_row(3), "Second test emulator") && popup_label(apps_focused()->root, "Install all", 8),
+                          "Install all: the app's row, then \"Install all\" (chosen first), then each emulator");
+                    save("core_appstore_install_all");
+                    /* A: Install all (once the store's own "what is installed" check is back) */
+                    for (int k = 0; k < 40 && !nzui_active(); k++) { ui_toast_hide(); tap(13); frames(5); }
+                    check(nzui_active() && popup_label(lv_layer_top(), "Install all 2 emulators?", 8),
+                          "Install all: one question for all of them");
+                    tap(13); frames(2);                       /* yes */
+                    WAIT_FOR(file_contains("/tmp/fake_apps/calls", "install nzeus-p2"));
+                    WAIT_FOR(app_appstore_state() == S_DONE); frames(5);
+                    check(file_contains("/tmp/fake_apps/calls", "install nzeus-p1") && file_contains("/tmp/fake_apps/calls", "install nzeus-p2") &&
+                          !strcmp(app_appstore_title(), "Installed: 2 emulators") && strstr(app_appstore_text(), "open Hub Two"),
+                          "Install all: both install one after the other, then A opens the app");
+                    tap(14); frames(10);                      /* B: back to the page */
+                    WAIT_FOR(strstr(app_appstore_text(), "Emulators: 2 of 2 installed")); frames(2);
+                    check(app_appstore_state() == S_DETAILS && strstr(app_appstore_text(), "Emulators: 2 of 2 installed") &&
+                          !strstr(app_appstore_part_row(1), "Install all"),
+                          "Install all: the page then says 2 of 2, and \"Install all\" is gone");
+                    tap(14); frames(5); tap(14); frames(3);   /* B, B: the store closes */
+                    setenv("NZ_APPSTORE_NZAPPS", nzl, 1);
+                    file_put(inst, "");
+                }
+                unsetenv("NZ_APPSTORE_NZAPPS");
+                unsetenv("NZ_GAMES_HOME");
+                unsetenv("NZ_SD_GAMES");
+                unsetenv("NZ_NZAPP_DIR");
+                if (system("rm -rf /tmp/fake_nzapps /tmp/fake_nzgames /tmp/fake_sd") != 0) {}
+                file_put(inst, "");
+                file_put(home, "");
+                home_refresh();
+                fullscreen_runs = 0;                          /* (the Web tests count from 0) */
+            }
+
+            /* an interrupted install (status says BROKEN): the repair screen first */
+            file_put("/tmp/fake_apps/broken", "");
+            ui_open_app(APP_APPSTORE); frames(3);
+            WAIT_FOR(app_appstore_state() == S_BROKEN);
+            check(app_appstore_state() == S_BROKEN && strstr(app_appstore_title(), "interrupted"),
+                  "App Store: an interrupted install -> the repair screen before anything else");
+            save("core_appstore_5_repair");
+            tap(13); frames(2);                               /* A: repair */
+            WAIT_FOR(app_appstore_state() == S_LIST);
+            check(app_appstore_state() == S_LIST && file_contains("/tmp/fake_apps/calls", "repair"),
+                  "App Store: A runs nzeus-apps.sh repair, then the list");
+            tap(14); frames(3);
+            /* status is slow and says BROKEN: no install can start before it answers */
+            file_put("/tmp/fake_apps/broken", "");
+            file_put("/tmp/fake_apps/slow_status", "");
+            if (system("rm -f /tmp/fake_apps/calls") != 0) {}
+            ui_open_app(APP_APPSTORE); frames(3);
+            tap(5); tap(13); frames(2);                       /* RIGHT, A: htop's details */
+            tap(13); frames(2);                               /* A: install? not yet */
+            check(app_appstore_state() == S_DETAILS && !nzui_active() && !file_contains("/tmp/fake_apps/calls", "plan") &&
+                  !strcmp(ui_toast_text(), "One moment: checking what is installed"),
+                  "App Store: A = Install waits for the first status answer (an install may be half-done)");
+            WAIT_FOR(app_appstore_state() == S_BROKEN);
+            check(app_appstore_state() == S_BROKEN, "App Store: ... which then shows the repair screen");
+            unlink("/tmp/fake_apps/slow_status");
+            tap(13); frames(2);                               /* A: repair */
+            WAIT_FOR(app_appstore_state() == S_LIST);
+            frames(40);                                       /* (status again after the repair) */
+            /* the install question is open when the store moves on (here: closed, opened
+             * again, now on the repair screen): its "yes" must not start an install */
+            tap(5); tap(13); frames(2); tap(13); frames(2);   /* RIGHT, A: details, A: install */
+            WAIT_FOR(app_appstore_state() != S_CHECKING); frames(2);
+            int asked = nzui_active() && popup_label(lv_layer_top(), "Install htop?", 8) != NULL;
+            apps_close(apps_get(APP_APPSTORE)); frames(2);
+            file_put("/tmp/fake_apps/broken", "");
+            ui_open_app(APP_APPSTORE); frames(3);
+            WAIT_FOR(app_appstore_state() == S_BROKEN);
+            tap(13); frames(5);                               /* A: "yes" to the old question */
+            check(asked && app_appstore_state() == S_BROKEN && !file_contains("/tmp/fake_apps/calls", "install htop"),
+                  "App Store: a question's yes is ignored once the store has moved on (no install under the repair screen)");
+            tap(13); frames(2);                               /* A: repair */
+            WAIT_FOR(app_appstore_state() == S_LIST);
+            tap(14); frames(3);
+            /* BROKEN while another job holds the lock: no Repair, wait for that job
+             * (job.log is still the last job's, at 100 %: no bar for this one) */
+            file_put(NZ_DIR "/appstore/job.log", "STEP install\nPROGRESS 100\nDONE\n");
+            file_put("/tmp/fake_apps/broken", "");
+            mkdir("/tmp/fake_apps/lock", 0755);
+            {
+                char pid[24];
+                snprintf(pid, sizeof pid, "%d\n", (int)getpid());
+                file_put("/tmp/fake_apps/lock/pid", pid);
+            }
+            ui_open_app(APP_APPSTORE); frames(3);
+            for (int i = 0; i < 30; i++) frames(2);
+            check(app_appstore_state() == S_INSTALLING && strstr(app_appstore_text(), "Please wait"),
+                  "App Store: while another install holds the lock, it waits for it (no Repair offered)");
+            check(app_appstore_bar() == -1, "App Store: ... with no progress bar (the old job.log's 100 % is not this job's)");
+            save("core_appstore_5b_waiting");
+            unlink("/tmp/fake_apps/lock/pid");
+            rmdir("/tmp/fake_apps/lock");
+            WAIT_FOR(app_appstore_state() == S_BROKEN);
+            check(app_appstore_state() == S_BROKEN, "App Store: ... and offers Repair when it is done");
+            tap(13); frames(2);
+            WAIT_FOR(app_appstore_state() == S_LIST);
+            tap(14); frames(3);
+
+            /* a big category: 100 rows a page, R1 / L1 = the next / the last page */
+            {
+                FILE *bf = fopen(big, "w");
+                if (bf) {
+                    fputs("#nzeus-appstore 1 built=2026-11-28 debian=12.15\n", bf);
+                    for (int i = 0; i < 1000; i++)
+                        fprintf(bf, "tool%04d\ttools\tprog\tS\t100\t1.0\ttool%04d\t\tTest tool number %d\n", i, i, i);
+                    fclose(bf);
+                }
+            }
+            setenv("NZ_APPSTORE_CATALOG", big, 1);
+            ui_open_app(APP_APPSTORE); frames(3);
+            tap(3); frames(2);                                /* (Games is empty) DOWN: Tools */
+            check(app_appstore_category() == AS_CAT_TOOLS && app_appstore_rows() == 100 &&
+                  strstr(app_appstore_row(0), "tool0000") && strstr(app_appstore_row(99), "tool0099") &&
+                  strstr(app_appstore_text(), "Page 1 of 10"),
+                  "App Store: 1,000 programs -> page 1 shows the first 100");
+            tap(5); tap(11); frames(2);                       /* RIGHT, R1: the next page */
+            check(app_appstore_rows() == 100 && strstr(app_appstore_row(0), "tool0100") && strstr(app_appstore_row(99), "tool0199") &&
+                  strstr(app_appstore_text(), "Page 2 of 10"),
+                  "App Store: R1 shows programs 101 to 200");
+            save("core_appstore_6_page2");
+            tap(10); frames(2);                               /* L1: back */
+            check(app_appstore_rows() == 100 && strstr(app_appstore_row(0), "tool0000") && strstr(app_appstore_text(), "Page 1 of 10"),
+                  "App Store: L1 goes back to the first page");
+            tap(14); frames(3);
+            unlink(big);
+
+            /* no list at all */
+            setenv("NZ_APPSTORE_CATALOG", "/tmp/no_such_appstore_catalog.tsv", 1);
+            ui_open_app(APP_APPSTORE); frames(3);
+            check(app_appstore_state() == S_NO_CATALOG &&
+                  strstr(app_appstore_text(), "The program list is missing. Update NZEUS Deck to get it back."),
+                  "App Store: no program list -> says so, and how to get it back");
+            save("core_appstore_7_no_list");
+            tap(14); frames(3);
+            check(apps_focused() == NULL, "App Store: B leaves the missing-list screen");
+
+            /* it is in the Tools list (home screen, Y), after Update NZEUS Deck */
+            setenv("NZ_APPSTORE_CATALOG", cat, 1);
+            tap(15); frames(2);                               /* Y: Tools */
+            for (int i = 0; i < 11; i++) tap(3);              /* DOWN x11: App Store */
+            tap(13); frames(3);
+            check(apps_focused() && apps_focused()->id == APP_APPSTORE, "App Store: it is in the Tools list (home screen, Y)");
+            tap(14); frames(3);
+            check(apps_focused() == NULL, "App Store: B leaves (back to the home screen)");
+            /* (the list stays set for the open/close checks at the end) */
+            unlink(hw_capacity_file); unlink(hw_charger_file);
+            if (system("rm -rf " NZ_DIR "/appstore") != 0) {}
+
+            /* ---- Program screen (app_runprog.c): a program full screen on a pseudo-terminal
+             *      (the pretend programs above, still in PATH) ---- */
+            {
+                int cols = 0, rows = 0, pid;
+                /* the Deck itself starts with no language set (init has none): the program
+                 * must still get a UTF-8 one, or btop stops with "No UTF-8 locale detected!" */
+                char *lang = getenv("LANG") ? strdup(getenv("LANG")) : NULL;
+                char *lc_all = getenv("LC_ALL") ? strdup(getenv("LC_ALL")) : NULL;
+                char *lc_ctype = getenv("LC_CTYPE") ? strdup(getenv("LC_CTYPE")) : NULL;
+                unsetenv("LANG"); unsetenv("LC_ALL"); unsetenv("LC_CTYPE");
+                check(app_runprog_open("fakeprog", "") == 1, "Program screen: opens a program");
+                WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
+                WAIT_FOR(runprog_shows("LANG=C.UTF-8"));
+                check(runprog_shows("LANG=C.UTF-8"),
+                      "Program screen: a program gets LANG=C.UTF-8 when the Deck has no language set");
+                if (lang) { setenv("LANG", lang, 1); free(lang); }
+                if (lc_all) { setenv("LC_ALL", lc_all, 1); free(lc_all); }
+                if (lc_ctype) { setenv("LC_CTYPE", lc_ctype, 1); free(lc_ctype); }
+                app_runprog_grid(&cols, &rows);
+                check(apps_focused() && apps_focused()->id == APP_RUNPROG && app_runprog_running() &&
+                      runprog_shows("FAKE PROGRAM READY") && !app_runprog_fit(),
+                      "Program screen: the program runs and its screen shows (the alternate screen; not a game: normal size)");
+                {
+                    lv_area_t ta = { 0 };
+                    if (app_runprog_terminal()) lv_obj_get_coords(app_runprog_terminal(), &ta);
+                    check(cols == 80 && rows == 24 && ta.x1 == 0 && ta.y1 == 0 && ta.x2 == 639 && ta.y2 == 479,
+                          "Program screen: the whole screen, 80 x 24 letters (no title bar)");
+                }
+                check(!strcmp(app_runprog_status(), "START: menu, close the program"),
+                      "Program screen: a note at the start says START = menu, close the program");
+                check(vtw_uses_pty(app_runprog_terminal()) == 1, "Program screen: on a pseudo-terminal (the PC has them)");
+                save("core_runprog_1_running");
+                tap(13);                                      /* A */
+                WAIT_FOR(runprog_shows("KEY 0d"));
+                check(runprog_shows("KEY 0d"), "Program screen: A = Enter (0d)");
+                tap(2);                                       /* UP */
+                WAIT_FOR(runprog_shows("KEY 1b5b41"));
+                check(runprog_shows("KEY 1b5b41"), "Program screen: D-pad up = the up arrow (1b 5b 41)");
+                tap(15);                                      /* Y */
+                WAIT_FOR(runprog_shows("KEY 03"));
+                check(runprog_shows("KEY 03"), "Program screen: Y = Ctrl+C (03)");
+                tap(14);                                      /* B: Esc, the screen stays */
+                WAIT_FOR(runprog_row_has("KEY 1b", 1));
+                tap(10);                                      /* L1 */
+                WAIT_FOR(runprog_shows("KEY 1b5b357e"));
+                tap(11);                                      /* R1 */
+                WAIT_FOR(runprog_shows("KEY 1b5b367e"));
+                check(apps_focused() && apps_focused()->id == APP_RUNPROG && app_runprog_running() &&
+                      runprog_row_has("KEY 1b", 1) && runprog_shows("KEY 1b5b357e") && runprog_shows("KEY 1b5b367e"),
+                      "Program screen: B = Esc (the screen stays), L1 / R1 = Page Up / Page Down");
+                tap(12); frames(2);                           /* X: the on-screen keyboard */
+                check(nzui_active(), "Program screen: X opens the on-screen keyboard");
+                type_line("hi"); frames(2);
+                WAIT_FOR(runprog_shows("KEY 6869"));
+                check(runprog_shows("KEY 6869"), "Program screen: what was typed on it goes to the program");
+                {
+                    KbEvent z = { KB_CHAR, 'z' };
+                    ui_kbd(&z);
+                }
+                WAIT_FOR(runprog_shows("KEY 7a"));
+                check(runprog_shows("KEY 7a"), "Program screen: a USB keyboard types straight to the program");
+                WAIT_FOR(!app_runprog_status()[0]);
+                check(!app_runprog_status()[0], "Program screen: the start note goes away by itself (3 s)");
+                save("core_runprog_2_keys");
+                tap(1); frames(2);                            /* START: the menu */
+                check(nzui_active() && popup_label(lv_layer_top(), "Close the program", 8) &&
+                      popup_label(lv_layer_top(), "Send Ctrl+C", 8) && popup_label(lv_layer_top(), "Fit to screen", 8) &&
+                      popup_label(lv_layer_top(), "Keyboard help", 8),
+                      "Program screen: START = a menu (Send Ctrl+C, Close the program, Fit to screen, Keyboard help)");
+                save("core_runprog_3_menu");
+                tap(3); tap(3); tap(3); tap(13); frames(2);   /* DOWN x3, A: Keyboard help */
+                check(nzui_active() && popup_label(lv_layer_top(), "Buttons", 8),
+                      "Program screen: Keyboard help shows what each button does");
+                save("core_runprog_4_help");
+                tap(14); frames(2);                           /* B: close the help */
+                pid = file_number("/tmp/fake_runprog/fakeprog.pid");
+                tap(1); frames(2); tap(3); tap(13);           /* START, DOWN, A: Close the program */
+                double t0 = now_s();
+                WAIT_FOR(!app_runprog_running());
+                frames(2);
+                check(!app_runprog_running() && now_s() - t0 < 4 && process_gone(pid) &&
+                      strstr(app_runprog_status(), "Program ended (press B)"),
+                      "Program screen: Close the program -> gone within 4 s (no zombie), \"Program ended (press B)\"");
+                save("core_runprog_5_ended");
+                tap(13); frames(2);                           /* A: nothing to send to any more */
+                check(apps_focused() && apps_focused()->id == APP_RUNPROG, "Program screen: after the end only B leaves");
+                tap(14); frames(3);
+                check(apps_focused() == NULL, "Program screen: B after the end closes it (back where it was opened)");
+
+                /* button changes from the store's list (tested.txt): A = Space, Y = q (any case) */
+                app_runprog_open("fakeprog", "A=Space y=Q");
+                WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
+                tap(13);
+                WAIT_FOR(runprog_shows("KEY 20"));
+                tap(15);
+                WAIT_FOR(runprog_shows("KEY 71"));
+                tap(2);
+                WAIT_FOR(runprog_shows("KEY 1b5b41"));
+                check(runprog_shows("KEY 20") && runprog_shows("KEY 71") && runprog_shows("KEY 1b5b41") && !runprog_shows("KEY 0d"),
+                      "Program screen: keys \"A=Space y=Q\": A sends a space (20), Y sends q (71), the D-pad stays arrows");
+                save("core_runprog_6_keys_changed");
+                /* closed from outside while it runs (desktop, Task Manager): ended, nothing left */
+                pid = file_number("/tmp/fake_runprog/fakeprog.pid");
+                apps_close(apps_get(APP_RUNPROG)); frames(2);
+                check(apps_focused() == NULL && pid > 0 && process_gone(pid),
+                      "Program screen: closed while the program runs -> the program is ended too (no zombie)");
+
+                /* closed from outside while a program that ignores SIGTERM runs: quick, nothing left */
+                unlink("/tmp/fake_runprog/stubborn.pid");
+                app_runprog_open("stubborn", "");
+                WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
+                pid = file_number("/tmp/fake_runprog/stubborn.pid");
+                double tc = now_s();
+                apps_close(apps_get(APP_RUNPROG));
+                tc = now_s() - tc;
+                printf("      program screen: closed from outside in %.2f s\n", tc);
+                check(pid > 0 && tc < 0.5 && process_gone(pid),
+                      "Program screen: closed from outside, a program that ignores SIGTERM is ended within 0.5 s (no zombie)");
+                frames(2);
+
+                /* a program that ignores SIGTERM: SIGKILL after 3 s */
+                app_runprog_open("stubborn", "");
+                WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
+                pid = file_number("/tmp/fake_runprog/stubborn.pid");
+                tap(1); frames(2); tap(3); tap(13);           /* START, DOWN, A: Close the program */
+                t0 = now_s();
+                while (now_s() - t0 < 1.5) frames(1);
+                int still = app_runprog_running();
+                WAIT_FOR(!app_runprog_running());
+                frames(2);
+                check(pid > 0 && still && !app_runprog_running() && now_s() - t0 < 4.5 && process_gone(pid) &&
+                      strstr(app_runprog_status(), "Program ended"),
+                      "Program screen: a program that ignores SIGTERM is still there after 1.5 s, gone (SIGKILL) by 4.5 s");
+                tap(14); frames(3);
+
+                /* a program that ends by itself; one that isn't there; a bad command */
+                app_runprog_open("true", "");
+                WAIT_FOR(!app_runprog_running() && app_runprog_status()[0]);
+                check(apps_focused() && apps_focused()->id == APP_RUNPROG && strstr(app_runprog_status(), "Program ended (press B)"),
+                      "Program screen: a program that ends by itself -> \"Program ended (press B)\"");
+                tap(14); frames(3);
+                app_runprog_open("no-such-program", "");
+                WAIT_FOR(!app_runprog_running() && app_runprog_status()[0]);
+                check(strstr(app_runprog_status(), "Could not start no-such-program") != NULL,
+                      "Program screen: a program that is not there -> \"Could not start ...\"");
+                save("core_runprog_7_not_found");
+                tap(14); frames(3);
+                check(app_runprog_open("ls /", "") == 0 && app_runprog_open("", "") == 0 && app_runprog_open(NULL, NULL) == 0 &&
+                      apps_focused() == NULL,
+                      "Program screen: only a plain program name is run (no spaces, no paths)");
+
+                /* a game: found in the games folder, which is not on PATH */
+                check(!strstr(getenv("PATH"), "fake_games") && app_runprog_open("ninvaders", "") == 1,
+                      "Program screen: opens a game from the games folder (not on PATH)");
+                WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
+                check(app_runprog_running() && runprog_shows("FAKE PROGRAM READY"),
+                      "Program screen: ... and it runs (the games folder is searched after PATH)");
+                apps_close(apps_get(APP_RUNPROG)); frames(2);
+
+                /* Fit to screen: a game that draws only a corner is shown bigger, in the middle */
+                {
+                    int zx = 0, zy2 = 0, sc = 0, sr = 0;
+                    lv_area_t ta = { 0 };
+                    check(app_runprog_open_fit("smallgame", "", 1) == 1 && app_runprog_fit(),
+                          "Fit to screen: a game opens with Fit to screen on");
+                    WAIT_FOR(runprog_shows("SMALL GAME"));
+                    vtw_get_zoom(app_runprog_terminal(), &zx, &zy2, &sc, &sr);
+                    check(runprog_shows("SMALL GAME") && zx == 1 && zy2 == 2,
+                          "Fit to screen: its first picture is shown at normal size (measured after 0.7 s)");
+                    WAIT_FOR((vtw_get_zoom(app_runprog_terminal(), &zx, &zy2, &sc, &sr), zx > 1));
+                    frames(2);
+                    lv_obj_get_coords(app_runprog_terminal(), &ta);
+                    app_runprog_grid(&cols, &rows);
+                    printf("      fit: zoom %d,%d, %d x %d letters shown, at x %d..%d, y %d..%d\n", zx, zy2, sc, sr, ta.x1, ta.x2, ta.y1, ta.y2);
+                    check(zx == 4 && zy2 == 6 && sc == 20 && sr == 8 && ta.x1 == 0 && ta.y1 == 0 && ta.x2 == 639 && ta.y2 == 479 &&
+                          cols == 80 && rows == 24,
+                          "Fit to screen: the 20 x 8 board fills the screen (4 x wider, 3 x taller); the game still has 80 x 24");
+                    save("core_runprog_9_fit");
+                    tap(13);                                      /* A = Enter: a message further down */
+                    WAIT_FOR(runprog_shows("GAME OVER"));
+                    WAIT_FOR((vtw_get_zoom(app_runprog_terminal(), &zx, &zy2, &sc, &sr), sr == 16));
+                    frames(2);
+                    lv_obj_get_coords(app_runprog_terminal(), &ta);
+                    check(zx == 2 && zy2 == 3 && sc == 20 && sr == 16 && ta.x1 == 160 && ta.x2 == 479 && ta.y1 == 0 && ta.y2 == 479,
+                          "Fit to screen: the game draws on row 16 -> a step smaller (2 x, 1.5 x), still in the middle");
+                    save("core_runprog_10_fit_grown");
+                    tap(1); frames(2);                            /* START */
+                    check(popup_label(lv_layer_top(), "Normal size", 8) && !popup_label(lv_layer_top(), "Fit to screen", 8),
+                          "Fit to screen: the START menu offers Normal size");
+                    tap(3); tap(3); tap(13); frames(3);           /* DOWN x2, A: Normal size */
+                    vtw_get_zoom(app_runprog_terminal(), &zx, &zy2, &sc, &sr);
+                    lv_obj_get_coords(app_runprog_terminal(), &ta);
+                    check(!app_runprog_fit() && zx == 1 && zy2 == 2 && sc == 80 && sr == 24 && ta.x1 == 0 && ta.x2 == 639 &&
+                          ta.y2 == 479 && !strcmp(app_runprog_status(), "Normal size"),
+                          "Fit to screen: START > Normal size -> the whole 80 x 24 screen again");
+                    frames(30);
+                    vtw_get_zoom(app_runprog_terminal(), &zx, &zy2, NULL, NULL);
+                    check(zx == 1 && zy2 == 2, "Fit to screen: ... and it stays normal size");
+                    tap(1); frames(2); tap(3); tap(3); tap(13); frames(3);   /* START > Fit to screen */
+                    vtw_get_zoom(app_runprog_terminal(), &zx, &zy2, &sc, &sr);
+                    check(app_runprog_fit() && zx == 2 && zy2 == 3 && sr == 16 && !strcmp(app_runprog_status(), "Fit to screen"),
+                          "Fit to screen: START > Fit to screen -> bigger again at once");
+                    apps_close(apps_get(APP_RUNPROG)); frames(2);
+
+                    /* a program that uses the whole screen: Fit to screen changes nothing */
+                    app_runprog_open("fakeprog", "");
+                    WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
+                    {
+                        const char *corner = "\033[24;60Hbottom right";   /* as if it used all of it */
+                        vtw_feed(app_runprog_terminal(), corner, strlen(corner));
+                    }
+                    tap(1); frames(2); tap(3); tap(3); tap(13); frames(3);   /* START > Fit to screen */
+                    vtw_get_zoom(app_runprog_terminal(), &zx, &zy2, NULL, NULL);
+                    check(app_runprog_fit() && zx == 1 && zy2 == 2 &&
+                          !strcmp(app_runprog_status(), "Fit to screen: the program already fills the screen"),
+                          "Fit to screen: a program that uses the whole screen stays as it is, and says so");
+                    apps_close(apps_get(APP_RUNPROG)); frames(2);
+                }
+
+                /* no pseudo-terminal (NZ_FORCE_PIPES): it says so */
+                setenv("NZ_FORCE_PIPES", "1", 1);
+                app_runprog_open("fakeprog", "");
+                frames(2);
+                check(vtw_uses_pty(app_runprog_terminal()) == 0 &&
+                      !strcmp(app_runprog_status(), "This Deck can't show full-screen programs (no pseudo-terminal)"),
+                      "Program screen: without a pseudo-terminal it says it can't show full-screen programs");
+                save("core_runprog_8_no_pty");
+                apps_close(apps_get(APP_RUNPROG)); frames(2);
+                unsetenv("NZ_FORCE_PIPES");
+
+                /* a name too long to be a program: refused with a message */
+                ui_toast("");
+                check(app_runprog_open("a-very-long-name-that-is-much-longer-than-any-program-name-can-be-x", "") == 0 &&
+                      !strcmp(ui_toast_text(), "This program can't be opened") && apps_focused() == NULL,
+                      "Program screen: a name that can't be a program -> \"This program can't be opened\"");
+
+                /* desktop mode with every window in use: nothing opens, nothing is left for later */
+                {
+                    static const int six[] = { APP_CALCULATOR, APP_NOTES, APP_CLOCK, APP_TASKMGR, APP_HEALTH, APP_SETTINGS };
+                    ui_set_mode(UI_DESKTOP); frames(2);
+                    for (int i = 0; i < 6; i++) { ui_open_app(six[i]); frames(2); }
+                    unlink("/tmp/fake_runprog/fakeprog.pid");
+                    int r = app_runprog_open("fakeprog", "A=space");
+                    frames(10);
+                    check(desktop_window_count() == 6 && r == 0 && !app_runprog_terminal() &&
+                          access("/tmp/fake_runprog/fakeprog.pid", F_OK) != 0,
+                          "Program screen: no window free -> 0 (not opened, not started)");
+                    for (int i = 0; i < 6; i++) { NzApp *w = apps_get(six[i]); if (w && w->root) apps_close(w); }
+                    frames(2);
+                    ui_open_app(APP_RUNPROG); frames(3);
+                    check(!app_runprog_terminal() && !strcmp(app_runprog_status(), "No program to show (press B)"),
+                          "Program screen: ... and the refused program is not started later");
+                    apps_close(apps_get(APP_RUNPROG));
+                    ui_set_mode(UI_HANDHELD); frames(3);
+                }
+
+                /* opened and closed 10 times while running: no memory lost */
+                long before = 0;
+                for (int i = 0; i < 11; i++) {
+                    if (i == 1) before = heap_used();         /* (the first round warms up) */
+                    unlink("/tmp/fake_runprog/fakeprog.pid");
+                    app_runprog_open("fakeprog", "A=space");
+                    WAIT_FOR(file_number("/tmp/fake_runprog/fakeprog.pid") > 0);
+                    apps_close(apps_get(APP_RUNPROG)); frames(2);
+                }
+                long grew = heap_used() - before;
+                printf("      program screen: 10 x open/close: memory %+ld bytes\n", grew);
+                check(grew < 4096, "Program screen: opened and closed 10 times, no memory lost");
+
+                /* ---- Home pages (home.c): page 1 = the 12 apps as always; page 2 = the App
+                 *      Store tile, then the programs in home.txt (11 fit); then 12 a page.
+                 *      Pages come and go by themselves. (The pretend programs above are
+                 *      still there: ninvaders runs, nethack does not exist.) ---- */
+                {
+                    const char *hinst = NZ_DIR "/appstore/installed.txt", *hhome = NZ_DIR "/appstore/home.txt";
+                    const char *eleven = "ninvaders\nhtop\nw3m\ngit\nipython3\navrdude\nunits\ncmus\n2048\ntmux\nlynx\n";
+                    const char *twelve = "ninvaders\nhtop\nw3m\ngit\nipython3\navrdude\nunits\ncmus\n2048\ntmux\nlynx\nnethack-console\n";
+                    int was = home_selected(), dots = 0, lit = -1;
+                    if (system("rm -rf " NZ_DIR "/appstore && mkdir -p " NZ_DIR "/appstore") != 0) {}
+                    home_refresh();
+                    home_dots(&dots, &lit);
+                    check(home_page_count() == 2 && home_page() == 1 && home_tile_name(0) && !strcmp(home_tile_name(0), "Terminal") &&
+                          !strcmp(home_tile_name(10), "Retro Games") && !strcmp(home_tile_name(11), "Settings") && dots == 2 && lit == 0,
+                          "Home pages: a new Deck has 2 pages; page 1 = the 12 apps as before; 2 dots, the first lit");
+                    tap(11);                                      /* R1 */
+                    home_dots(&dots, &lit);
+                    check(home_page() == 2 && home_selected() == 0 && home_tile_name(0) && !strcmp(home_tile_name(0), "App Store") &&
+                          !home_tile_name(1) && dots == 2 && lit == 1,
+                          "Home pages: R1 -> page 2 with only the App Store tile (selected); the second dot lit");
+                    save("core_home_page2_new");
+                    tap(11);
+                    check(home_page() == 2, "Home pages: R1 on the last page stays there");
+                    tap(10);                                      /* L1 */
+                    check(home_page() == 1 && home_selected() == 0, "Home pages: L1 -> back to page 1");
+                    tap(10);
+                    check(home_page() == 1, "Home pages: L1 on page 1 stays there");
+
+                    /* 11 programs (and a Python library, and gcc which is not installed any more) */
+                    file_put(hinst, "ninvaders\nhtop\nw3m\ngit\nipython3\navrdude\nunits\ncmus\n2048\ntmux\nlynx\nnethack-console\npython3-yaml\natanks\n");
+                    file_put(hhome, "ninvaders\nhtop\nw3m\npython3-yaml\ngit\nipython3\ngcc\navrdude\nunits\ncmus\n2048\ntmux\nlynx\natanks\n");
+                    home_refresh();
+                    tap(11);
+                    check(home_page_count() == 2 && home_page() == 2 && home_tile_name(1) && !strcmp(home_tile_name(1), "ninvaders") &&
+                          home_tile_name(4) && !strcmp(home_tile_name(4), "git") && home_tile_name(11) && !strcmp(home_tile_name(11), "lynx"),
+                          "Home pages: 11 programs fit on page 2, in home.txt's order (still 2 pages)");
+                    check(!home_page_has("python3-yaml"), "Home pages: a Python library in home.txt gets no tile");
+                    check(!home_page_has("gcc"), "Home pages: a program that is no longer installed gets no tile");
+                    check(!home_page_has("atanks"), "Home pages: a program no longer in the store's list gets no tile");
+                    save("core_home_page2");
+
+                    /* the 12th program: page 3 appears; removed again: page 3 goes */
+                    file_put(hhome, twelve);
+                    home_refresh();
+                    home_dots(&dots, &lit);
+                    check(home_page_count() == 3 && home_page() == 2 && dots == 3 && lit == 1,
+                          "Home pages: 12 programs -> page 3 appears (3 dots)");
+                    tap(11);
+                    home_dots(&dots, &lit);
+                    check(home_page() == 3 && home_tile_name(0) && !strcmp(home_tile_name(0), "nethack-console") && !home_tile_name(1) &&
+                          lit == 2, "Home pages: page 3 has the 12th program (the third dot lit)");
+                    save("core_home_page3");
+                    file_put(hhome, eleven);
+                    home_refresh();
+                    home_dots(&dots, &lit);
+                    check(home_page_count() == 2 && home_page() == 2 && dots == 2 && lit == 1,
+                          "Home pages: the 12th removed -> page 3 goes away (Home shows page 2)");
+
+                    /* the D-pad across pages */
+                    tap(10);
+                    for (int i = 0; i < 3; i++) { home_key(NZ_KEY_UP); home_key(NZ_KEY_LEFT); }
+                    for (int i = 0; i < 3; i++) home_key(NZ_KEY_RIGHT);   /* tile 3: the right column, top row */
+                    home_key(NZ_KEY_RIGHT);
+                    check(home_page() == 2 && home_selected() == 0,
+                          "Home pages: RIGHT from page 1's right column -> page 2, the first tile of the same row");
+                    home_key(NZ_KEY_LEFT);
+                    check(home_page() == 1 && home_selected() == 3,
+                          "Home pages: LEFT from page 2's left column -> page 1, the last tile of the same row");
+                    home_key(NZ_KEY_LEFT); home_key(NZ_KEY_LEFT); home_key(NZ_KEY_LEFT);
+                    *keys |= 1u << 5; frames(60); *keys &= ~(1u << 5); frames(2);   /* hold RIGHT ~1 s */
+                    check(home_page() == 1 && home_selected() == 3,
+                          "Home pages: holding RIGHT stops at the end of the row (only a new press turns the page)");
+                    home_key(NZ_KEY_DOWN); home_key(NZ_KEY_DOWN); home_key(NZ_KEY_RIGHT);
+                    check(home_page() == 2 && home_selected() == 8 && !strcmp(home_tile_name(8), "cmus"),
+                          "Home pages: ... the same from the bottom row (lands on the bottom row)");
+                    for (int i = 0; i < 4; i++) home_key(NZ_KEY_RIGHT);
+                    check(home_page() == 2 && home_selected() == 11, "Home pages: RIGHT on the last page's right column stays there");
+                    file_put(hhome, twelve);
+                    home_refresh();
+                    home_key(NZ_KEY_UP);                          /* tile 7: the right column, middle row */
+                    home_key(NZ_KEY_RIGHT);
+                    check(home_page() == 3 && home_selected() == 0,
+                          "Home pages: RIGHT onto a page whose row is empty -> that page's last tile");
+                    home_key(NZ_KEY_DOWN); home_key(NZ_KEY_RIGHT);
+                    check(home_page() == 3 && home_selected() == 0, "Home pages: no tile below or beside -> the selection stays");
+                    home_key(NZ_KEY_LEFT);
+                    check(home_page() == 2 && home_selected() == 3, "Home pages: LEFT from page 3 -> page 2, the last tile of the top row");
+
+                    /* SELECT + L1 is still a screenshot (and doesn't change the page) */
+                    {
+                        const char *shots = "/tmp/fake_sdcard/nzeus/shots";
+                        int pngs = count_pngs(shots);
+                        *keys |= 1u << 0; frames(2);              /* hold SELECT ... */
+                        *keys |= 1u << 10; frames(1);             /* ... and press L1 */
+                        *keys &= ~(1u << 10); frames(2);
+                        *keys &= ~(1u << 0); frames(3);
+                        check(count_pngs(shots) == pngs + 1 && home_page() == 2 && ui_mode() == UI_HANDHELD,
+                              "Home pages: SELECT + L1 still takes a screenshot and stays on the page");
+                    }
+
+                    /* A on a program tile: the program screen runs the tile's command */
+                    tap(11);                                      /* page 3: nethack-console = the command nethack */
+                    tap(13);                                      /* A */
+                    WAIT_FOR(app_runprog_status()[0] && !app_runprog_running());
+                    check(apps_focused() && apps_focused()->id == APP_RUNPROG && strstr(app_runprog_status(), "Could not start nethack"),
+                          "Home pages: A on a program tile -> the program screen with its command from the list (nethack)");
+                    apps_close(apps_get(APP_RUNPROG)); frames(2);
+                    tap(10); home_key(NZ_KEY_RIGHT);              /* page 2 (tile 0), RIGHT: tile 1, ninvaders */
+                    unlink("/tmp/fake_runprog/ninvaders.pid");
+                    tap(13);
+                    WAIT_FOR(runprog_shows("FAKE PROGRAM READY"));
+                    check(home_tile_name(1) && !strcmp(home_tile_name(1), "ninvaders") && apps_focused() &&
+                          apps_focused()->id == APP_RUNPROG && app_runprog_running() && runprog_shows("FAKE PROGRAM READY") &&
+                          app_runprog_fit(),
+                          "Home pages: A on the ninvaders tile -> it runs on the program screen (a game: Fit to screen)");
+                    /* meanwhile the store's helper changes home.txt: Home reads it when it shows again */
+                    file_put(hhome, eleven);
+                    apps_close(apps_get(APP_RUNPROG)); frames(2);
+                    check(apps_focused() == NULL && home_page_count() == 2,
+                          "Home pages: back from an app, Home reads home.txt again (page 3 gone)");
+
+                    /* the App Store tile; START from page 2 */
+                    for (int i = 0; i < 3; i++) home_key(NZ_KEY_UP);
+                    home_key(NZ_KEY_LEFT);                        /* (tile 1 -> tile 0: the App Store) */
+                    tap(13); frames(3);
+                    check(home_page() == 2 && home_selected() == 0 && apps_focused() && apps_focused()->id == APP_APPSTORE,
+                          "Home pages: A on the App Store tile opens the App Store");
+                    WAIT_FOR(app_appstore_state() == S_LIST); frames(3);
+                    tap(14); frames(3);
+                    check(apps_focused() == NULL && home_page() == 2, "Home pages: back from the App Store, still on page 2");
+                    home_key(NZ_KEY_START); frames(3);
+                    check(home_page() == 1 && home_selected() == 11 && apps_focused() && apps_focused()->id == APP_SETTINGS,
+                          "Home pages: START on page 2 -> Settings (page 1, its tile selected)");
+                    apps_close(apps_focused()); frames(3);
+
+                    /* no memory kept by reading home.txt again and again (also when it changes) */
+                    {
+                        long hb = 0;
+                        for (int i = 0; i < 11; i++) {
+                            if (i == 1) hb = heap_used();         /* (the first round warms up) */
+                            file_put(hhome, i % 2 ? twelve : eleven);
+                            home_refresh();
+                            tap(11);
+                        }
+                        long hg = heap_used() - hb;
+                        printf("      home pages: 10 x changed and read again: memory %+ld bytes\n", hg);
+                        check(hg < 2048, "Home pages: home.txt changed and read 10 times, no memory lost");
+                    }
+
+                    /* a restart (Home built again) reads home.txt again */
+                    file_put(hhome, "2048\nhtop\ncmus\nw3m\n");
+                    ui_show_handheld_home();
+                    lv_obj_clean(lv_scr_act());
+                    home_create();
+                    frames(2);
+                    check(home_page() == 1 && home_page_count() == 2 && home_selected() == 0,
+                          "Home pages: a restart starts on page 1");
+                    tap(11);
+                    check(home_tile_name(1) && !strcmp(home_tile_name(1), "2048") && home_tile_name(4) &&
+                          !strcmp(home_tile_name(4), "w3m") && !home_tile_name(5),
+                          "Home pages: a restart (Home built again) reads home.txt again");
+                    for (int i = 0; i < 3; i++) home_key(NZ_KEY_RIGHT);
+                    home_key(NZ_KEY_DOWN);
+                    check(home_selected() == 4, "Home pages: DOWN onto a shorter row -> its last tile");
+
+                    /* back as it was for the tests after this */
+                    if (system("rm -rf " NZ_DIR "/appstore") != 0) {}
+                    home_refresh();
+                    tap(10);
+                    for (int i = 0; i < 3; i++) { home_key(NZ_KEY_UP); home_key(NZ_KEY_LEFT); }
+                    for (int i = 0; i < was / 4; i++) home_key(NZ_KEY_DOWN);
+                    for (int i = 0; i < was % 4; i++) home_key(NZ_KEY_RIGHT);
+                    check(home_page() == 1 && home_page_count() == 2 && home_selected() == was,
+                          "Home pages: (test set-up) back on page 1 where it was");
+                }
+                setenv("PATH", old_path, 1);
+                unsetenv("NZ_GAMES_DIRS");
+            }
+        }
         #undef WAIT_FOR
     }
 
@@ -2497,13 +5333,25 @@ int main(int argc, char **argv)
               "USB: nzeus-usbmode.sh pc ran; the status line says what is going on (no ADB on this system)");
         WAIT_FOR(strstr(app_settings_bt_note(), "PC mode: unplug the OTG adapter") && strstr(app_settings_bt_note(), "ssh nzeus-deck"));
         check(strstr(app_settings_bt_note(), "PC mode: unplug the OTG adapter, then plug the PC in") &&
-              strstr(app_settings_bt_note(), "On the PC: ssh nzeus-deck (USB network) or the serial port"),
+              strstr(app_settings_bt_note(), "On the PC: add games with add-games.bat or a card reader.") &&
+              strstr(app_settings_bt_note(), "ssh nzeus-deck (USB network) or the serial port"),
               "USB: its last line + what to do on the PC (ssh nzeus-deck) are shown");
         if (system("printf 'mode=pc\\npc=connected\\nadb=off\\nip=192.168.77.1\\n' > /tmp/fake_usb/status") != 0) {}
         usbmode_refresh();
         WAIT_FOR(strstr(usbmode_line(), "connected"));
         frames(5);
         check(!strcmp(usbmode_line(), "PC: connected, network 192.168.77.1"), "USB: connected to the PC: the USB network's address");
+        /* the file transfer (MTP, ports/r36s-hichip/usbmtp): the PC shows "NZEUS Deck" */
+        if (system("printf 'mode=pc\\npc=connected\\nadb=off\\nip=192.168.77.1\\nmtp=on\\n' > /tmp/fake_usb/status") != 0) {}
+        usbmode_refresh();
+        WAIT_FOR(strstr(usbmode_line(), "files on"));
+        check(!strcmp(usbmode_line(), "PC: connected, network 192.168.77.1, files on"),
+              "USB: the file transfer is on: the status line says so (This PC > NZEUS Deck)");
+        save("core_usb_3b_file_transfer");
+        if (system("printf 'mode=pc\\npc=connected\\nadb=off\\nip=192.168.77.1\\nmtp=off\\n' > /tmp/fake_usb/status") != 0) {}
+        usbmode_refresh();
+        WAIT_FOR(!strstr(usbmode_line(), "files on"));
+        check(!strcmp(usbmode_line(), "PC: connected, network 192.168.77.1"), "USB: mtp=off: no file transfer in the status line");
         save("core_usb_3_pc_connected");
         theme_set(TH_AMBER_CRT); frames(3); save("core_usb_3b_pc_connected_crt"); theme_set(TH_ORIGINAL); frames(2);
         /* PC -> Devices: the port can't sense the PC, so the owner is asked to unplug it first */
@@ -2519,6 +5367,21 @@ int main(int argc, char **argv)
         frames(5);
         check(usbmode_state() == USBM_HOST && file_contains("/tmp/fake_usb/calls", "host") &&
               strstr(app_settings_bt_note(), "Devices mode on: plug in the OTG adapter"), "USB: switching back to Devices works");
+        /* Devices -> PC with a dongle still in: refused at once in a pop-up (BLACK 2026-11-30: the
+         * refusal was only in the small help text, so the switch looked like it "went back") */
+        if (system("printf 'mode=host\\ndevices=1\\n' > /tmp/fake_usb/status; : > /tmp/fake_usb/calls") != 0) {}
+        usbmode_refresh();
+        WAIT_FOR(usbmode_devices() == 1);
+        tap(5); frames(3);                               /* RIGHT: PC connection */
+        check(nzui_active() && nz_popup_title() && strstr(lv_label_get_text(nz_popup_title()), "Unplug the OTG adapter first") &&
+              usbmode_state() == USBM_HOST && !file_contains("/tmp/fake_usb/calls", "pc"),
+              "USB: Devices -> PC with a device still plugged in: a pop-up says unplug it first, nothing switches");
+        save("core_usb_3d_unplug_first");
+        tap(13); frames(10);                             /* A: OK */
+        check(!nzui_active(), "USB: OK closes the pop-up");
+        if (system("printf 'mode=host\\ndevices=0\\n' > /tmp/fake_usb/status") != 0) {}
+        usbmode_refresh();
+        WAIT_FOR(usbmode_state() == USBM_HOST && usbmode_devices() == 0);
         if (system("touch /tmp/fake_usb/pc_fail") != 0) {}
         tap(5);
         WAIT_FOR(usbmode_state() == USBM_HOST && strstr(usbmode_note(), "Problem"));
@@ -2627,7 +5490,7 @@ int main(int argc, char **argv)
     ui_open_app(APP_MEDIA); frames(3);
     check(apps_focused() && apps_focused()->id == APP_MEDIA && app_media_song_count() == 1 + have_mp3,
           "the Media app lists the songs in the music folder");
-    if (have_mp3) tap(3);                            /* to tone.wav (row 1 = tone.mp3, row 2 = tone.wav) */
+    if (have_mp3) tap(3);                            /* to tone.wav (row 2 = tone.mp3, row 3 = tone.wav) */
     long f0 = sound_frames; sound_peak = 0;
     tap(13); frames(60);                             /* A: play, about 1 second */
     double pos = audio_position();
@@ -2676,6 +5539,166 @@ int main(int argc, char **argv)
         audio_play(0); sound_partial = 0; sound_peak = 0; frames(1);
         check(sound_peak == 0, "audio: pause discards pending sound instead of replaying it");
         audio_close();
+    }
+
+    /* ---- Media: videos (2026-11-30) ----
+     * Media > Videos lists the video files and plays one full screen: it hands
+     * the screen to nzeus/bin/nzeus-video (MPlayer) through hw_fullscreen_run.
+     * Here a FAKE launcher writes the file it was given to a log and exits with
+     * the code the test wants (0 played, 3 MPlayer missing, 4 can't play it);
+     * MPlayer itself is a fake path (there or not = installed or not). The
+     * launcher and the button bridge have their own tests (core/deck-modern/tests/test_video.py). */
+    {
+        #define VID_LOG "/tmp/fake_video_log"
+        #define VID_RC  "/tmp/fake_video_rc"
+        #define VWAIT(cond) for (int w_ = 0; w_ < 300 && !(cond); w_++) frames(1)
+        int app_appstore_state(void);
+        const char *app_appstore_title(void), *app_appstore_text(void);
+        char last[600];
+        const char *old_player = media_player_path, *old_card = media_card_dir;
+        int (*old_usb)(char *, size_t) = media_usb_mount;
+        char *old_cat = getenv("NZ_APPSTORE_CATALOG") ? strdup(getenv("NZ_APPSTORE_CATALOG")) : NULL;
+        if (system("rm -rf /tmp/fake_card /tmp/fake_usb /tmp/fake_elsewhere " NZ_SDCARD "/videos " VID_LOG " " VID_RC
+                   " " NZ_DIR "/appstore && mkdir -p /tmp/fake_card/Videos/trips /tmp/fake_usb/videos /tmp/fake_elsewhere "
+                   NZ_SDCARD "/videos " NZ_DIR "/bin") != 0) {}
+        file_put(NZ_SDCARD "/videos/clip.mp4", "x");
+        file_put(NZ_SDCARD "/videos/notes.txt", "not a video");
+        file_put("/tmp/fake_card/Videos/trips/sea.MKV", "x");          /* (capitals, one folder down) */
+        file_put("/tmp/fake_card/top.webm", "x");
+        file_put("/tmp/fake_usb/videos/film.avi", "x");
+        file_put("/tmp/fake_usb/movie.mov", "x");
+        file_put("/tmp/fake_elsewhere/other.mp4", "x");               /* (outside the video folders) */
+        file_put(NZ_DIR "/bin/nzeus-video",
+                 "#!/bin/sh\n"
+                 "echo \"$*\" >> " VID_LOG "\n"
+                 "rc=$(head -n 1 " VID_RC " 2>/dev/null); sed -i 1d " VID_RC " 2>/dev/null\n"
+                 "exit ${rc:-0}\n");
+        chmod(NZ_DIR "/bin/nzeus-video", 0755);
+        file_put("/tmp/fake_mplayer", "#!/bin/sh\nexit 0\n");
+        chmod("/tmp/fake_mplayer", 0755);
+        file_put("/tmp/fake_video_catalog.tsv", "#nzeus-appstore 1 built=2026-11-30 debian=12.15\n"
+                 "mplayer\tmedia\tdeck\tS\t323160\t2:1.5+svn38408-1\tmplayer\t\tVideo player for Media: plays your videos full screen\n");
+        setenv("NZ_APPSTORE_CATALOG", "/tmp/fake_video_catalog.tsv", 1);
+        media_card_dir = "/tmp/fake_card";
+        media_usb_mount = fake_usb_mount;
+        media_player_path = "/tmp/fake_no_mplayer";                    /* MPlayer not installed yet */
+
+        /* a frontend that can't hand over the screen (the self-test): it says so */
+        hw_fullscreen_run = NULL;
+        ui_open_app(APP_MEDIA); frames(3);
+        check(strstr(app_media_row(1), "Videos |") != NULL && app_media_song_count() >= 1 && app_media_selected() == 2,
+              "Media: row 1 is Videos (Pictures above it, the songs below)");
+        while (app_media_selected() > 1) tap(2);                       /* UP to Videos */
+        tap(13); frames(3);                                            /* A */
+        check(app_media_in_videos() && app_media_video_count() == 5 && strstr(app_media_info(), "can't play videos") &&
+              !strstr(app_media_row(0), "Get the video player"),
+              "Media > Videos: without a frontend that hands over the screen it says it can't play them");
+        tap(14); frames(3);                                            /* B: back to the music */
+        check(apps_focused() && apps_focused()->id == APP_MEDIA && !app_media_in_videos() && app_media_selected() == 1,
+              "Media > Videos: B goes back to the music list (not out of Media)");
+
+        /* MPlayer not installed: the first row gets it from the App Store */
+        hw_fullscreen_run = fake_fullscreen;
+        fullscreen_runs = 0;
+        tap(13); frames(3);
+        check(app_media_in_videos() && app_media_video_count() == 5 && strstr(app_media_row(0), "Get the video player |") &&
+              strstr(app_media_row(1), "sea.MKV | SD card (PC)/Videos/trips") && strstr(app_media_row(2), "top.webm | SD card (PC)") &&
+              strstr(app_media_row(3), "clip.mp4 | /videos") && strstr(app_media_row(4), "movie.mov") &&
+              strstr(app_media_row(5), "film.avi") && !app_media_row(6)[0],
+              "Media > Videos: lists MP4/MKV/AVI/WebM/MOV from the Deck's folder, the card's PC part and a USB stick (A to Z)");
+        check(strstr(app_media_info(), "First get the video player") != NULL,
+              "Media > Videos: without MPlayer it says to get the video player first");
+        save("core_12b_media_videos_get_player");
+        tap(3); tap(3); frames(2);                                     /* DOWN x2: top.webm */
+        tap(13); frames(3);                                            /* A on a video: asks first */
+        check(nzui_active() && fullscreen_runs == 0 && access(VID_LOG, F_OK) != 0,
+              "Media > Videos: A on a video without MPlayer asks to get it (nothing starts)");
+        tap(14); frames(3);                                            /* B: no */
+        while (app_media_selected() > 0) tap(2);
+        tap(13); frames(3);                                            /* A on "Get the video player" */
+        VWAIT(apps_focused() && apps_focused()->id == APP_APPSTORE && app_appstore_state() == 1);
+        check(apps_focused() && apps_focused()->id == APP_APPSTORE && app_appstore_state() == 1 &&
+              !strcmp(app_appstore_title(), "mplayer") && strstr(app_appstore_text(), "Media uses it to play your videos"),
+              "Media > Videos: Get the video player opens the App Store on MPlayer's page");
+        frames(5);
+        save("core_12c_appstore_video_player");
+        tap(14); frames(3); tap(14); frames(3);                        /* B, B: out of the store */
+        check(apps_focused() && apps_focused()->id == APP_MEDIA, "Media > Videos: leaving the App Store comes back to Media");
+
+        /* installed (the store's "open" of an installed Deck part = Media's Videos) */
+        media_player_path = "/tmp/fake_mplayer";
+        if (system("mkdir -p " NZ_DIR "/appstore && echo mplayer > " NZ_DIR "/appstore/installed.txt") != 0) {}
+        app_appstore_open_program("mplayer"); frames(3);
+        VWAIT(strstr(app_appstore_text(), "Installed. Media uses it") != NULL);
+        check(app_appstore_state() == 1 && strstr(app_appstore_text(), "Installed. Media uses it") != NULL,
+              "App Store: MPlayer installed - its page says Media uses it (no Home tile)");
+        tap(13); frames(3);                                            /* A: open it = Media's Videos */
+        check(apps_focused() && apps_focused()->id == APP_MEDIA && app_media_in_videos() &&
+              strstr(app_media_row(0), "sea.MKV") && strstr(app_media_info(), "Pick a video"),
+              "App Store: A on the installed video player opens Media's Videos (no Get row now)");
+        save("core_12d_media_videos");
+        while (app_media_selected() < 2) tap(3);                       /* to clip.mp4 */
+        {                                                              /* a song playing: it stops for the video */
+            char aerr[96];
+            check(audio_open("/tmp/fake_sdcard/music/tone.wav", aerr, sizeof aerr) == 0, "Media > Videos: a song is playing");
+            audio_play(1);
+        }
+        tap(13); frames(1);                                            /* A: play */
+        check(app_media_video_starting() && fullscreen_runs == 0 && strstr(app_media_title(), "Starting clip.mp4"),
+              "Media > Videos: A first shows Starting ... (the player not started yet)");
+        save("core_12e_media_video_starting");
+        VWAIT(!app_media_video_starting());
+        frames(3);
+        check(fullscreen_runs == 1 && file_lines(VID_LOG, 0, last, sizeof last) == 1 &&
+              !strcmp(last, NZ_SDCARD "/videos/clip.mp4") && !strcmp(app_media_video_result(), "ok"),
+              "Media > Videos: then the screen goes to nzeus-video with the video's path");
+        check(!audio_loaded(), "Media > Videos: the music stopped for the video (one speaker)");
+        check(apps_focused() && apps_focused()->id == APP_MEDIA && app_media_in_videos() && app_media_selected() == 2,
+              "Media > Videos: after the video, back in the list on the same video");
+
+        /* the player's answers */
+        file_put(VID_RC, "4\n");
+        tap(13); VWAIT(!app_media_video_starting()); frames(3);
+        check(fullscreen_runs == 2 && !strcmp(app_media_video_result(), "error: Could not play this video (a format MPlayer can't read?)") &&
+              strstr(ui_toast_text(), "Could not play this video"),
+              "Media > Videos: a file MPlayer can't read (exit 4) - it says so");
+        file_put(VID_RC, "3\n");
+        tap(13); VWAIT(!app_media_video_starting()); frames(3);
+        check(!strcmp(app_media_video_result(), "error: The video player is not installed"),
+              "Media > Videos: MPlayer gone (exit 3) - it says it is not installed");
+        file_put(VID_RC, "127\n");
+        tap(13); VWAIT(!app_media_video_starting()); frames(3);
+        check(!strcmp(app_media_video_result(), "error: The video player could not start"),
+              "Media > Videos: the launcher could not run - it says so");
+        ui_toast_hide();
+
+        /* Files: a video opens in Media and plays (also outside the video folders) */
+        unlink(VID_LOG);
+        check(files_open_video_fn != NULL, "Files: videos open in Media");
+        if (files_open_video_fn) files_open_video_fn("/tmp/fake_elsewhere/other.mp4");
+        frames(1);
+        VWAIT(!app_media_video_starting());
+        frames(3);
+        check(fullscreen_runs == 5 && file_lines(VID_LOG, 0, last, sizeof last) == 1 && !strcmp(last, "/tmp/fake_elsewhere/other.mp4") &&
+              app_media_in_videos() && strstr(app_media_row(app_media_selected()), "other.mp4"),
+              "Files: a video chosen in Files plays full screen (Media, Videos list)");
+        tap(14); frames(3); tap(14); frames(3);                        /* B: music, B: out */
+        check(apps_get(APP_MEDIA)->root == NULL, "Media: B, B leaves");
+        if (apps_get(APP_APPSTORE)->root) apps_close(apps_get(APP_APPSTORE));   /* (still open under Media) */
+        frames(3);
+
+        hw_fullscreen_run = NULL;                                      /* (the other tests: no full-screen programs) */
+        fullscreen_runs = 0;
+        media_player_path = old_player;
+        media_card_dir = old_card;
+        media_usb_mount = old_usb;
+        if (old_cat) { setenv("NZ_APPSTORE_CATALOG", old_cat, 1); free(old_cat); }
+        else unsetenv("NZ_APPSTORE_CATALOG");
+        if (system("rm -rf /tmp/fake_card /tmp/fake_usb /tmp/fake_elsewhere " NZ_SDCARD "/videos " NZ_DIR "/appstore "
+                   VID_LOG " " VID_RC " /tmp/fake_video_catalog.tsv /tmp/fake_mplayer") != 0) {}
+        #undef VWAIT
+        #undef VID_LOG
+        #undef VID_RC
     }
 
     /* ---- Arduino: serial monitor on a fake board (a pseudo-terminal) ---- */
@@ -3620,8 +6643,20 @@ int main(int argc, char **argv)
         char wall_before[16];
         snprintf(wall_before, sizeof wall_before, "%s", settings_get("desk_wall", "glow"));
         theme_set(TH_RETRO_BLUE); frames(3);
-        check(TH_COUNT == 6 && theme()->retro && !strcmp(theme()->name, "Retro Blue") && !strcmp(settings_get("theme", ""), "retro_blue"),
-              "Retro Blue: theme 6 exists, is chosen and saved");
+        check(TH_COUNT == 6 && theme()->retro && !strcmp(theme()->name, "Retro Blue") && !strcmp(settings_get("desk_theme", ""), "retro_blue"),
+              "Retro Blue: theme 6 exists, is chosen and saved (as the desktop's theme: desk_theme)");
+        {   /* each mode keeps its own theme: Home has its own, the desktop Retro Blue */
+            const char *home_theme = settings_get("theme", "original");
+            char keep[24];
+            snprintf(keep, sizeof keep, "%s", home_theme);
+            settings_set("theme", "midnight");
+            ui_set_mode(UI_HANDHELD); frames(3);
+            int home_is_midnight = theme_index() == TH_MIDNIGHT;
+            ui_set_mode(UI_DESKTOP); frames(3);
+            check(home_is_midnight && theme_index() == TH_RETRO_BLUE && !strcmp(settings_get("desk_theme", ""), "retro_blue"),
+                  "Themes: Home and the desktop each keep their own (Midnight on Home, Retro Blue on the desktop)");
+            settings_set("theme", keep);
+        }
         check(!strcmp(desktop_wallpaper_shown(), "hills") && desktop_wallpaper_has_image(),
               "Retro Blue (no wallpaper.jpg): the desktop gets the Hills wallpaper");
         uint16_t sky = frame[20 * NZ_W + 600], hill = frame[420 * NZ_W + 630], bar = frame[470 * NZ_W + 320], go = frame[452 * NZ_W + 8];
@@ -3631,15 +6666,17 @@ int main(int argc, char **argv)
         check(B5(sky) > R5(sky) + 8 && G6(hill) / 2 > R5(hill) + 4 && G6(hill) / 2 > B5(hill) + 4 &&
               B5(bar) > R5(bar) + 8 && G6(go) / 2 > R5(go) + 4,
               "Retro Blue desktop: blue sky, a green hill, the blue taskbar, the green start button");
+        ui_toast_hide(); frames(2);                   /* (the screenshots without the "Desktop mode" note) */
         save("core_retro_1_desktop");
         ui_open_app(APP_FILES); frames(6);
+        ui_toast_hide(); frames(2);
         save("core_retro_2_window");
         lv_obj_t *rw = apps_get(APP_FILES)->host;
         lv_area_t ra;
         lv_obj_get_coords(rw, &ra);
         uint16_t tbar = frame[(ra.y1 + 6) * NZ_W + ra.x1 + 100];
         check(B5(tbar) > R5(tbar) + 8, "Retro Blue window: a blue title bar");
-        KEY(KB_SUPER); save("core_retro_3_start_menu"); KEY(KB_ESC);
+        KEY(KB_SUPER); ui_toast_hide(); frames(2); save("core_retro_3_start_menu"); KEY(KB_ESC);
         apps_close(apps_get(APP_FILES)); frames(3);
         ui_set_mode(UI_HANDHELD); frames(3);
         save("core_retro_4_home");
@@ -3853,6 +6890,11 @@ int main(int argc, char **argv)
         tap(3); tap(13); type_line("2468"); frames(5);    /* Connect, right PIN, but no PC set yet */
         check(!app_claude_terminal() && strstr(ui_toast_text(), "Set the brain's address and user first"),
               "Claude: a fresh console (no PC set) says to set the address first, connects nowhere");
+        settings_set_int("claude_brain", 1);
+        tap(13); type_line("2468"); frames(5);
+        check(!app_claude_terminal() && strstr(ui_toast_text(), "Set the brain's address and user first"),
+              "Claude: the phone profile also needs an explicit address and user");
+        settings_set_int("claude_brain", 0);
         settings_set("claude_pc_host", "192.168.1.10");     /* now a PC (what A on the Address row saves) */
         settings_set("claude_pc_user", "user");
         tap(13); type_line("1111"); frames(5);            /* Connect, wrong PIN */
@@ -5074,6 +8116,14 @@ int main(int argc, char **argv)
     check(wifi_scan_start() == -1, "Wi-Fi: a scan is refused while wlan0 is switched off");
     if (system("echo 0x1003 > /tmp/fake_sys/sys/class/net/wlan0/flags") != 0) {}
 
+    /* the README's App Store pictures, from the REAL lists (only when asked for) */
+    readme_shots();
+
+    /* the menus in Arabic (Settings > Appearance > Language), and back to English.
+     * (Here, while the core still reads the buttons: the Restart NZEUS Deck test
+     *  further down makes it quit, and then taps no longer reach the screens.) */
+    test_arabic(pics);
+
     /* ---- the built-in Settings app ---- */
     tap(3); tap(3); tap(5); tap(5);                  /* Files -> DOWN, DOWN, RIGHT, RIGHT: Settings */
     tap(13); frames(3);
@@ -5192,7 +8242,8 @@ int main(int argc, char **argv)
     {
         static const int ids[] = { APP_TERMINAL, APP_FILES, APP_EDITOR, APP_PYTHON, APP_CAR, APP_WEB, APP_ELECTRONICS,
                                    APP_ARDUINO, APP_CLAUDE, APP_MEDIA, APP_WIFI, APP_SETTINGS, APP_TASKMGR,
-                                   APP_CALCULATOR, APP_NOTES, APP_CLOCK, APP_IMAGES, APP_WHATSAPP, APP_PROBE, APP_DEVTOOLS, APP_HEALTH, APP_BTSCAN, APP_UPDATE };
+                                   APP_CALCULATOR, APP_NOTES, APP_CLOCK, APP_IMAGES, APP_WHATSAPP, APP_PROBE, APP_DEVTOOLS, APP_HEALTH, APP_BTSCAN, APP_UPDATE,
+                                   APP_APPSTORE, APP_RUNPROG };
         static const int presses[] = { NZ_KEY_DOWN, NZ_KEY_UP, NZ_KEY_RIGHT, NZ_KEY_LEFT, NZ_KEY_L, NZ_KEY_R, NZ_KEY_DOWN };
         ui_set_mode(UI_HANDHELD);
         frame_hook = NULL;

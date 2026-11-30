@@ -82,7 +82,7 @@ provide serial access, depending on its model. Modern boot is still unconfirmed.
   The small `upstream/` reference snapshot includes board source, required headers,
   baseline config and README. `upstream-manifest.json` records their SHA-256 hashes.
   The full pinned kernel checkout lives in WSL at
-  `/home/nzeus/r36s-linux-port-20261007`; upstream licenses remain in their files.
+  `the checkout selected by NZEUS_KERNEL_TREE`; upstream licenses remain in their files.
 - `r36s-e3100-bringup.dts`: a conservative, serial-first experimental board description.
 - Linux **7.2.0-rc5** compiled for little-endian MIPS32r2, with native IPv4,
   UNIX98 terminals and a built-in rescue filesystem. `bringup.config` was merged
@@ -103,11 +103,11 @@ PC-only commands from the project folder (the build uses the pinned WSL checkout
 
 ```powershell
 wsl -d Ubuntu -- bash ports/r36s-hichip/validate-board.sh
-wsl -d Ubuntu -- bash ports/r36s-hichip/build-experimental.sh
+NZEUS_KERNEL_TREE=/path/to/linux-hichip bash ports/r36s-hichip/build-experimental.sh
 wsl -d Ubuntu -- python3 ports/r36s-hichip/verify-artifacts.py
 ```
 
-Build work files are in `/home/nzeus/r36s-linux-port-work-20261007`. The build script
+Build work files are in `~/nzeus-port-work`. The build script
 contains no upload, flashing or reboot command. `--export-only` exports an existing
 build and reruns its artifact checks.
 

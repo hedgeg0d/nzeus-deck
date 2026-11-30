@@ -1,4 +1,5 @@
 """Run in WSL. Compile existing SDK headers; never opens a device."""
+import argparse
 import hashlib
 import json
 import struct
@@ -6,8 +7,12 @@ import subprocess
 from pathlib import Path
 
 root = Path(__file__).resolve().parent
-sdk = Path('/home/nzeus/r36s/kernel/linux-4.4.186')
-prefix = '/home/nzeus/r36s/mipsel-buildroot-linux-gnu_sdk-buildroot/opt/ext-toolchain/bin/mips-mti-linux-gnu-'
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--sdk', type=Path, required=True, help='Linux SDK source directory')
+parser.add_argument('--toolchain-prefix', required=True, help='Compiler prefix ending in a dash')
+args = parser.parse_args()
+sdk = args.sdk
+prefix = args.toolchain_prefix
 output = root / 'build'
 output.mkdir(exist_ok=True)
 subprocess.run([prefix + 'gcc', '-EL', '-mips32r2', '-c', '-I' + str(sdk / 'include/uapi'),

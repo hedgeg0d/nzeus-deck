@@ -106,3 +106,8 @@ void nzeus_display_init(void)
     disp_drv.draw_ctx_size = sizeof(lv_draw_sw_ctx_t);
     lv_disp_drv_register(&disp_drv);
 }
+
+void nzeus_display_refresh_now(void)
+{
+    if (lv_is_initialized()) lv_refr_now(NULL);      /* (NULL = every display: we have one) */
+}

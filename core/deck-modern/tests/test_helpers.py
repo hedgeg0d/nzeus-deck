@@ -23,6 +23,9 @@ publisher = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publisher)
 KEY = bytes(range(32))                         # public test fixture, never a console key
 ELF = b"\x7fELF\x01\x01" + b"\x00" * 12 + b"\x08\x00"
+# a tiny App Store list (the header + one row, tab-separated)
+CATALOG_ROW = (b"#nzeus-appstore 1 built=2026-11-28 debian=12.15\n"
+               b"2048\tgames\tprog\tT\t180\t0.20\t2048\t\tSlide tiles\n")
 
 
 class Helpers(unittest.TestCase):
@@ -50,6 +53,8 @@ class Helpers(unittest.TestCase):
                         NZ_UPD_DECKBIN=str(self.deckbin), NZ_UPD_FETCH=str(self.fetch),
                         NZ_UPD_PYEX=str(self.pyex), NZ_UPD_EMOJI=str(self.emoji),
                         NZ_UPD_LOCK=str(self.root / "update.lock"),
+                        NZ_UPD_APPSTORE=str(self.root / "appstore"),
+                        NZ_UPD_APPS_LOCK=str(self.root / "apps.lock"),
                         FIXTURE_SERVER=str(self.server))
 
     def tearDown(self):
@@ -158,6 +163,66 @@ class Helpers(unittest.TestCase):
                 result = self.run_update("install")
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 (self.update / "pending").unlink()
+
+    def test_update_installs_catalog(self):
+        # the App Store's list of programs: installed as data (644), rollback restores it
+        target = self.root / "appstore/catalog.tsv"
+        target.parent.mkdir()
+        old = b"#nzeus-appstore 1 built=2026-11-01 debian=12.15\nold list\n"
+        target.write_bytes(old)
+        new = CATALOG_ROW
+        self.manifest({"nzeus-modern": ELF + b"new", "appstore/catalog.tsv": new})
+        result = self.run_update("install")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(target.read_bytes(), new)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o644)
+        result = self.run_update("rollback")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(target.read_bytes(), old)
+        self.assertEqual(self.binary.read_bytes(), ELF + b"old")
+
+    def test_update_installs_the_nzeus_apps_list(self):
+        # the App Store's NZEUS apps (pinned community releases): data (644), like the catalog
+        target = self.root / "appstore/nzeus-apps.tsv"
+        new = b"#nzeus-apps 1\nnzeus-ps1\tgames\t1.0\t10\turl\tsha\tdev\tGPL-3.0\tx\n"
+        self.manifest({"nzeus-modern": ELF + b"new", "appstore/nzeus-apps.tsv": new})
+        result = self.run_update("install")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(target.read_bytes(), new)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o644)
+
+    def test_update_refuses_other_appstore_paths(self):
+        for path in ("appstore/../x", "appstore/other", "appstore/sub/catalog.tsv",
+                     "appstore/catalog.tsv/x", "appstore/installed.txt", "appstore/",
+                     "appstore/nzeus-apps.tsv/x", "appstore/sub/nzeus-apps.tsv"):
+            with self.subTest(path=path):
+                self.manifest({"nzeus-modern": ELF + b"new", path: b"bad"})
+                result = self.run_update("install")
+                self.assertNotEqual(result.returncode, 0, path)
+                self.assertEqual(self.binary.read_bytes(), ELF + b"old")
+                self.assertFalse((self.update / "pending").exists())
+                self.assertFalse((self.root / "appstore").exists())
+                self.assertFalse((self.root / "x").exists())
+
+    def test_update_waits_for_app_store(self):
+        # the App Store's helper holds /run/nzeus-apps.lock while it installs or removes
+        (self.root / "apps.lock").mkdir()
+        (self.root / "apps.lock/pid").write_text("1\n")
+        self.manifest({"nzeus-modern": ELF + b"new", "deck-bin/python": b"helper"})
+        result = self.run_update("install")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(result.stdout.startswith("error "), result.stdout)
+        self.assertIn("App Store", result.stdout)
+        self.assertEqual(self.binary.read_bytes(), ELF + b"old")
+        self.assertFalse((self.deckbin / "python").exists())
+        self.assertFalse((self.update / "pending").exists())
+        self.assertFalse(Path(self.env["NZ_UPD_LOCK"]).exists())
+        # when the App Store is done, the same update installs
+        (self.root / "apps.lock/pid").unlink()
+        (self.root / "apps.lock").rmdir()
+        result = self.run_update("install")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.binary.read_bytes(), ELF + b"new")
 
     def test_damaged_download_changes_nothing(self):
         data = ELF + b"new"
@@ -270,14 +335,14 @@ class Helpers(unittest.TestCase):
         finally:
             publisher.MODERN_BIN, publisher.DECK_MODERN = saved
 
-    def publish(self, emoji=False, emoji_dir=None, helpers=HELPERS):
+    def publish(self, emoji=False, emoji_dir=None, helpers=HELPERS, appstore=False):
         """Run the real publisher (fixture binary + key) into the fixture server."""
         saved = publisher.MODERN_BIN, publisher.DECK_MODERN, publisher.EMOJI_DIR
         publisher.MODERN_BIN, publisher.DECK_MODERN = str(self.binary), str(helpers)
         publisher.EMOJI_DIR = str(emoji_dir) if emoji_dir else None
         try:
-            shutil.rmtree(self.server)
-            publisher.build_modern(str(self.server), "fixture", KEY, emoji)
+            shutil.rmtree(self.server, ignore_errors=True)   # (gone after a refused publish)
+            publisher.build_modern(str(self.server), "fixture", KEY, emoji, appstore)
         finally:
             publisher.MODERN_BIN, publisher.DECK_MODERN, publisher.EMOJI_DIR = saved
         lines = (self.server / "manifest.txt").read_text().splitlines()
@@ -305,7 +370,46 @@ class Helpers(unittest.TestCase):
         self.assertGreaterEqual(len(examples), 7)
         self.assertEqual(sorted(p[len("python-examples/"):] for p in listed if p.startswith("python-examples/")), examples)
         self.assertFalse([p for p in listed if p.startswith("emoji/")])
+        # the App Store's list only with --appstore: an older updater on the console
+        # does not know it and would refuse the whole update
+        self.assertNotIn("appstore/catalog.tsv", listed)
         self.assertEqual(len(listed), 1 + len(names) + 1 + len(examples))
+
+    def test_publisher_adds_the_app_store_catalog(self):
+        helper_copy = self.root / "helpers"
+        shutil.copytree(HELPERS, helper_copy, ignore=shutil.ignore_patterns("build"))
+        (helper_copy / "appstore").mkdir(exist_ok=True)
+        (helper_copy / "appstore/catalog.tsv").write_bytes(CATALOG_ROW)
+        self.assertNotIn("appstore/catalog.tsv", self.publish(helpers=helper_copy))
+        listed = self.publish(helpers=helper_copy, appstore=True)
+        self.assertEqual(listed["appstore/catalog.tsv"], hashlib.sha256(CATALOG_ROW).hexdigest())
+        # its NZEUS apps list goes with it (the repository's own copy)
+        nzapps = (helper_copy / "appstore/nzeus-apps.tsv").read_bytes()
+        self.assertTrue(nzapps.startswith(b"#nzeus-apps 1"))
+        self.assertEqual(listed["appstore/nzeus-apps.tsv"], hashlib.sha256(nzapps).hexdigest())
+        result = self.run_update("install")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "appstore/catalog.tsv").read_bytes(), CATALOG_ROW)
+        # a list the console could not read is refused on the PC already
+        header, row = CATALOG_ROW.split(b"\n")[:2]
+        bad_lists = {
+            "not a list": b"name\tcategory\n",
+            "CR LF": CATALOG_ROW.replace(b"\n", b"\r\n"),
+            "8 fields": header + b"\n" + row.rsplit(b"\t", 1)[0] + b"\n",
+            "10 fields": header + b"\n" + row + b"\textra\n",
+            "no name": header + b"\n" + row[len(b"2048"):] + b"\n",
+            "zero byte": CATALOG_ROW + b"\0",
+            "no last line end": CATALOG_ROW[:-1],
+        }
+        for case, data in bad_lists.items():
+            with self.subTest(case=case):
+                (helper_copy / "appstore/catalog.tsv").write_bytes(data)
+                with self.assertRaises(SystemExit):
+                    self.publish(helpers=helper_copy, appstore=True)
+        # --appstore with no list made yet: refused, not a silent update without it
+        (helper_copy / "appstore/catalog.tsv").unlink()
+        with self.assertRaises(SystemExit):
+            self.publish(helpers=helper_copy, appstore=True)
 
     def test_publisher_emoji_only_when_asked_and_only_when_made(self):
         pack = self.fake_emoji_pack()

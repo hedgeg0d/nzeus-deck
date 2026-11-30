@@ -1,0 +1,22 @@
+#!/bin/sh
+# nzeus-games - the PLACEHOLDER Games app (docs/GAMES-APPS.md). It only proves
+# that the App Store's hook works: the Deck hands it the screen, it shows it has
+# it (blue and white stripes; with --settings, green and white) for 3 seconds,
+# writes down how it was started, and ends. The real Games app replaces it.
+case "$1" in
+--settings) a='\340\007'; b='\377\377' ;;      # (RGB565, little-endian: green, white)
+*) a='\037\000'; b='\377\377' ;;               # (blue, white)
+esac
+log=${NZ_GAMES_SAVES:-/tmp}/placeholder-started.txt
+echo "HOME=$HOME ROMS=$NZ_GAMES_ROMS BIOS=$NZ_GAMES_BIOS ARGS=$*" > "$log" 2>/dev/null
+# one screen row (640 pixels) of each colour, then 480 rows in stripes of 40
+t=/tmp/nzeus-games-$$
+i=0; : > "$t.a"; : > "$t.b"
+while [ $i -lt 640 ]; do printf "$a" >> "$t.a"; printf "$b" >> "$t.b"; i=$((i + 1)); done
+y=0
+while [ $y -lt 480 ]; do
+    if [ $(( (y / 40) % 2 )) = 0 ]; then cat "$t.a"; else cat "$t.b"; fi
+    y=$((y + 1))
+done > /dev/fb0 2>/dev/null
+rm -f "$t.a" "$t.b"
+sleep 3

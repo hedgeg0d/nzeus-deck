@@ -86,6 +86,19 @@ int artext_starts_arabic(const char *s)
     return 0;
 }
 
+/* like artext_starts_arabic, for the first n bytes of s only (one paragraph) */
+static int starts_arabic_n(const char *s, size_t n)
+{
+    const char *end = s + n;
+    while (s < end) {
+        uint32_t c = rp_utf8_next(&s);
+        if (c == 0) break;
+        if ((c >= 0x0621 && c <= 0x064A) || (c >= 0xFE70 && c <= 0xFEFC)) return 1;
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= 0xC0 && c < 0x600)) return 0;
+    }
+    return 0;
+}
+
 char *artext_layout(const char *text, const lv_font_t *font, lv_coord_t space, int width, int rtl)
 {
     int n_in = (int)strlen(text);
@@ -98,7 +111,10 @@ char *artext_layout(const char *text, const lv_font_t *font, lv_coord_t space, i
     char *out = malloc((size_t)out_n);
     if (!out) { free(joined); return NULL; }
     int o = 0;
+    int para = rtl < 0;                                    /* rtl -1: each paragraph its own direction */
     for (const char *p = joined; *p;) {
+        /* a new paragraph (the start, or after a line break): its direction from its first letter */
+        if (para && (p == joined || p[-1] == '\n')) rtl = starts_arabic_n(p, strcspn(p, "\n"));
         /* where this line ends: LVGL's own word wrapping, or the next line break */
         size_t nl = strcspn(p, "\n");
         uint32_t k = width > 0 ? _lv_txt_get_next_line(p, font, space, (lv_coord_t)width, NULL, LV_TEXT_FLAG_NONE)
@@ -131,6 +147,20 @@ void artext_set(lv_obj_t *l, const char *text, int width)
     lv_obj_set_style_text_font(l, f, 0);
     if (rtl) lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);   /* Arabic starts at the right */
     char *t = artext_layout(text, f, lv_obj_get_style_text_letter_space(l, 0), width, rtl);
+    lv_label_set_text(l, t ? t : text);
+    free(t);
+}
+
+void artext_set_paras(lv_obj_t *l, const char *text, int width)
+{
+    if (!l) return;
+    lv_obj_remove_local_style_prop(l, LV_STYLE_TEXT_FONT, 0);
+    lv_obj_remove_local_style_prop(l, LV_STYLE_TEXT_ALIGN, 0);
+    const lv_font_t *f = artext_font_for(lv_obj_get_style_text_font(l, 0), text);
+    if (f != lv_obj_get_style_text_font(l, 0)) lv_obj_set_style_text_font(l, f, 0);
+    if (!rp_has_arabic(text)) { lv_label_set_text(l, text); return; }
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);           /* an Arabic screen: from the right */
+    char *t = artext_layout(text, f, lv_obj_get_style_text_letter_space(l, 0), width, -1);
     lv_label_set_text(l, t ? t : text);
     free(t);
 }

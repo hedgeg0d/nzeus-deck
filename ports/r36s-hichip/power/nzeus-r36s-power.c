@@ -24,8 +24,9 @@
  *     Own delayed work, NOT the input poller: the input poller only runs
  *     while a program has the event device open, and hold-to-off must work
  *     with no program running;
- *   - released before 3 s: enter suspend-to-idle when sleep_on_short_press
- *     is enabled. A falling-edge GPIO IRQ wakes it on the next press;
+ *   - released before 3 s: enter suspend-to-idle after a short double-press
+ *     window when sleep_on_short_press is enabled. A second press cancels
+ *     sleep; a falling-edge GPIO IRQ wakes the system after suspend;
  *   - held for 3 s: orderly power-off (forced if no /sbin/poweroff exists).
  *
  * Optional poweroff-gpios (GPIO L01, active low) = the stock device tree's
@@ -76,6 +77,7 @@
 #define LEVEL_LOW	127	/* bootloader's low-battery threshold */
 #define CHARGER_ON	64	/* NZEUS stock-side threshold */
 #define BUTTON_POLL_MS	50
+#define DOUBLE_PRESS_MS	600
 #define HOLD_TO_OFF_MS	3000
 #define POWER_OFF_LOW_MS	2000	/* L01 low switched off at once on hardware */
 
@@ -91,12 +93,13 @@ struct r36s_power {
 	int power_irq;
 	struct input_dev *button;
 	struct delayed_work poll;
-	struct work_struct sleep;
+	struct delayed_work sleep;
 	struct workqueue_struct *sleep_queue;
 	atomic_t sleep_in_progress;
 	unsigned int held_ms;
 	bool off_requested;
 	bool wake_press;
+	bool suppress_short;
 	struct gpio_desc *voldown;		/* L12 Vol-, only while taken from uart0 */
 	void __iomem *wdt;			/* watchdog count + conf, NULL = no restart */
 	struct mutex voldown_lock;		/* voldown vs. the poll work */
@@ -220,9 +223,10 @@ static irqreturn_t r36s_power_irq(int irq, void *data)
 
 static void r36s_sleep(struct work_struct *work)
 {
-	struct r36s_power *p = container_of(work, struct r36s_power, sleep);
+	struct r36s_power *p = container_of(to_delayed_work(work), struct r36s_power, sleep);
 	int ret;
 
+	atomic_set(&p->sleep_in_progress, 1);
 	if (p->power_irq > 0 && !gpiod_get_value(p->power)) {
 		ret = pm_suspend(PM_SUSPEND_TO_IDLE);
 		if (ret && ret != -EBUSY)
@@ -254,12 +258,18 @@ static void r36s_button_poll(struct work_struct *work)
 	input_sync(input);
 	if (!pressed) {
 		if (p->held_ms && !p->off_requested && !READ_ONCE(p->wake_press) &&
-		    READ_ONCE(sleep_on_short_press) &&
-		    !atomic_cmpxchg(&p->sleep_in_progress, 0, 1))
-			queue_work(p->sleep_queue, &p->sleep);
+		    !p->suppress_short && READ_ONCE(sleep_on_short_press))
+			queue_delayed_work(p->sleep_queue, &p->sleep,
+					   msecs_to_jiffies(DOUBLE_PRESS_MS));
 		p->held_ms = 0;
+		p->suppress_short = false;
 		WRITE_ONCE(p->wake_press, false);
 		return;
+	}
+
+	/* A second press cancels the pending single-press sleep. */
+	if (!p->held_ms && cancel_delayed_work(&p->sleep)) {
+		p->suppress_short = true;
 	}
 
 	/* Suppress another suspend when the wake press is released. */
@@ -369,7 +379,7 @@ static int r36s_power_button_init(struct device *dev, struct r36s_power *p)
 	ret = devm_add_action_or_reset(dev, r36s_destroy_sleep_queue, p->sleep_queue);
 	if (ret)
 		return ret;
-	ret = devm_work_autocancel(dev, &p->sleep, r36s_sleep);
+	ret = devm_delayed_work_autocancel(dev, &p->sleep, r36s_sleep);
 	if (ret)
 		return ret;
 	/* Cancelled (and waited for) on unbind, before the input device goes. */

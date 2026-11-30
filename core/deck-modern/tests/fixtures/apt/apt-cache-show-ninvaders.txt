@@ -1,0 +1,40 @@
+Package: libncurses6
+Source: ncurses
+Version: 6.4-4
+Installed-Size: 459
+Maintainer: Craig Small <csmall@debian.org>
+Architecture: mipsel
+Depends: libtinfo6 (= 6.4-4), libc6 (>= 2.34)
+Recommends: libgpm2
+Breaks: cowdancer (<< 0.89~)
+Description: shared libraries for terminal handling
+Multi-Arch: same
+Homepage: https://invisible-island.net/ncurses/
+Description-md5: 599cbbcff16d09b3b4643d84f37643fd
+Tag: role::shared-lib
+Section: libs
+Priority: optional
+Filename: pool/main/n/ncurses/libncurses6_6.4-4_mipsel.deb
+Size: 88356
+MD5sum: 1b3aac7ce707c5377c17703cbeededcc
+SHA256: 60f2cd20b13a2757e1e40fa398f9bcbd940bb63ee3075a8af64d920dc1c3a092
+
+Package: ninvaders
+Version: 0.1.1-4.1
+Installed-Size: 57
+Maintainer: Matthew Palmer <mpalmer@debian.org>
+Architecture: mipsel
+Depends: libc6 (>= 2.34), libncurses6 (>= 6), libtinfo6 (>= 6)
+Description: A space invaders-like game using ncurses
+Description-md5: 6dd08467a3790f099d610fc545a11801
+Tag: game::arcade, hardware::input:keyboard, implemented-in::c,
+ interface::graphical, interface::text-mode, interface::x11,
+ role::program, scope::application, uitoolkit::ncurses,
+ use::gameplaying, x11::application
+Section: games
+Priority: optional
+Filename: pool/main/n/ninvaders/ninvaders_0.1.1-4.1_mipsel.deb
+Size: 19592
+MD5sum: 84349e3b71ac5451f289cf6598f153aa
+SHA256: c25ee9465e80e55c99e313fbc796f4e6957495931d8c200e136610752f7be43e
+

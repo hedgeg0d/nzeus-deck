@@ -2,15 +2,31 @@
  *
  * Layout on the 640x480 screen:
  *   top:    status bar  - "NZEUS", Wi-Fi, battery, clock
- *   middle: 4 x 3 grid of app tiles; the selected one has an accent frame
+ *   middle: 4 x 3 grid of tiles; the selected one has an accent frame
  *           (Wi-Fi is in Settings; its tile is now "Tools": the extra tools)
+ *   then:   the page dots (the lit one = the page shown)
  *   bottom: hint bar    - which buttons do what
- * The D-pad moves the selection, A opens the app.
- * Colours and fonts come from the theme (theme.h), icons from icons.c. */
+ *
+ * Pages: page 1 = the 12 apps (always the same). Page 2 = the App Store tile,
+ * then the programs installed from the store (home.txt, read by appstore.c),
+ * 11 of them; pages 3, 4 ... = 12 programs each. Pages appear and go away by
+ * themselves as programs are installed and removed.
+ * The D-pad moves the selection (past the right edge: the next page, past
+ * the left edge: the page before), L1 / R1 = a page back / on, A opens.
+ * Colours and fonts come from the theme (theme.h), icons from icons.c.
+ * The names and hints are in the language in use (i18n.h): Settings >
+ * Appearance > Language redraws them at once. */
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "lvgl.h"
 #include "home.h"
+#include "i18n.h"
+#include "appstore.h"
+#include "app_runprog.h"
+#include "nzapps.h"
 #include "icons.h"
+#include "iconpack.h"
 #include "nzui.h"
 #include "theme.h"
 #include "ui.h"
@@ -20,42 +36,99 @@
 #define COLS    4
 #define ROWS    3
 #define GAP     10
+#define DOT     7       /* a page dot's size (px) */
+#define DOTS_H  18      /* the band under the grid for the page dots (the dot + 5-6 px above and below) */
 
 static const char *const names[APP_ALL_COUNT] = {
     "Terminal", "Files", "Editor", "Python", "Car", "Web",
     "Electronics", "Arduino", "Claude", "Media", "Wi-Fi", "Settings",
     "Task Manager", "Calculator", "Notes", "Clock", "Images", "WhatsApp",
-    "Probe", "Dev toolbox", "Health", "Bluetooth scanner", "Update NZEUS Deck",
+    "Probe", "Dev toolbox", "Health", "Bluetooth scanner", "Update NZEUS Deck", "App Store",
 };
 
-/* What the 12 tiles open, in screen order. TILE_TOOLS = the Tools list (the
- * same as the Y button). Wi-Fi is not here: it lives in Settings > Wi-Fi. */
-#define TILE_TOOLS (-1)
+/* What the 12 tiles of page 1 open, in screen order. Wi-Fi is not here: it
+ * lives in Settings > Wi-Fi. The Tools list has no tile: the Y button opens it
+ * on every screen.
+ * TILE_RETRO = Retro Games (hedgeg0d's emulators app, from the App Store). The
+ * tile is always there: before Retro Games is installed it opens its page in
+ * the App Store (one A installs it), after that it opens the app. */
+#define TILE_RETRO (-2)
+#define RETRO_NAME "Retro Games"
+#define RETRO_APP  "nzeus-emulators"     /* its name in the App Store's list */
 #define TILE_COUNT 12
 static const int grid[TILE_COUNT] = {
     APP_TERMINAL, APP_FILES, APP_EDITOR, APP_PYTHON,
     APP_CAR, APP_WEB, APP_ELECTRONICS, APP_ARDUINO,
-    APP_CLAUDE, APP_MEDIA, TILE_TOOLS, APP_SETTINGS,
+    APP_CLAUDE, APP_MEDIA, TILE_RETRO, APP_SETTINGS,
 };
+#define PAGE2_PROGS 11  /* page 2 = the App Store tile + 11 programs */
 
-static lv_obj_t *tiles[TILE_COUNT];
-static lv_obj_t *status_right;     /* Wi-Fi, battery, clock */
-static lv_obj_t *badge;            /* e.g. "CLAUDE" while Claude can reach the console */
-static int selected;               /* index of the selected tile */
+static lv_obj_t *home_scr;          /* the screen Home is on */
+static lv_obj_t *tiles[TILE_COUNT]; /* the tiles of the page shown (NULL = no tile there) */
+static lv_obj_t *dots;              /* the row of page dots */
+static lv_obj_t *hint_bar;          /* the bar at the bottom (button hints) */
+static lv_obj_t *bar_name;          /* "NZEUS Deck" on the status bar */
+static lv_obj_t *status_right;      /* Wi-Fi, battery, clock */
+static lv_obj_t *badge;             /* e.g. "CLAUDE" while Claude can reach the console */
+static int page;                    /* the page shown: 0 = page 1 */
+static int selected;                /* index of the selected tile on that page */
+static int drawn_pack = -1;         /* the icon pack the tiles were drawn with */
+static int drawn_retro = -1;        /* 1 = Retro Games was installed when page 1 was drawn */
 
-const char *home_app_name(int app) { return (app >= 0 && app < APP_ALL_COUNT) ? names[app] : "?"; }
+/* ---- the program tiles (pages 2, 3 ...) ----
+ * home.txt only has the programs' names. A tile also needs the category (for
+ * its icon), and the command and button changes to open the program: those
+ * are in the store's big list (catalog.tsv, about 1 MB). So the list is read
+ * only when home.txt names a program Home hasn't looked up yet (after an
+ * install), what the tiles need is copied here, and the list's memory goes
+ * back at once. (When the App Store is open it has the list loaded already:
+ * then Home just uses it and leaves it as it is.) */
+typedef struct {
+    char name[96];       /* the program's name (also the tile's text) */
+    char command[96];    /* what the program screen runs */
+    char keys[128];      /* its button changes, "" = none */
+    int category;        /* AS_CAT_... (picks the icon) */
+    int looked_up;       /* 1 = looked up in the list (found or not) */
+    int tile;            /* 1 = gets a tile: a program in the list, not a library */
+    int nzapp;           /* 1 = an NZEUS app (nzapps.c opens it, not the program screen) */
+    char label[64];      /* an NZEUS app's title from its description ("Games"); "" = the name */
+} Prog;
 
-/* Move the selection frame to tile i. */
-static void select_tile(int i)
+static Prog *progs;      /* every name in home.txt, in order */
+static int prog_n;       /* how many */
+static int tile_n;       /* how many of them get a tile */
+
+/* each app's picture in the icon packs (iconpack.h); NULL = none (the line icon) */
+static const char *const pack_keys[APP_ALL_COUNT] = {
+    "terminal", "files", "editor", "python", "car", "web",
+    "electronics", "arduino", "claude", "media", "wifi", "settings",
+    "taskmanager", "calculator", "notes", "clock", "images", "whatsapp",
+    "probe", "devtools", "health", "bluetooth", "update", "appstore",
+};
+const char *home_app_pack_key(int app)
 {
-    lv_obj_clear_state(tiles[selected], LV_STATE_CHECKED);
-    selected = i;
-    lv_obj_add_state(tiles[selected], LV_STATE_CHECKED);
+    return app >= 0 && app < APP_ALL_COUNT ? pack_keys[app] : NULL;
+}
+
+/* a store category's picture: "cat-games", ... (also the App Store's) */
+const char *home_category_key(int category)
+{
+    static const char *const k[AS_CAT_COUNT] = {
+        "cat-installed", "cat-tested", "cat-nzeus", "cat-games", "cat-tools", "cat-internet",
+        "cat-programming", "cat-python", "cat-electronics", "cat-science", "cat-sound" };
+    return category >= 0 && category < AS_CAT_COUNT ? k[category] : "cat-tools";
+}
+
+const char *home_app_name(int app)
+{
+    if (app == APP_RUNPROG) return "Program";               /* (the program screen: in no list) */
+    return (app >= 0 && app < APP_ALL_COUNT) ? names[app] : "?";
 }
 
 int home_selected(void) { return selected; }
+int home_page(void) { return page + 1; }
 
-/* the tile that opens `app` (-1: no tile) */
+/* the tile that opens `app` on page 1 (-1: no tile) */
 static int tile_of(int app)
 {
     for (int i = 0; i < TILE_COUNT; i++) if (grid[i] == app) return i;
@@ -64,11 +137,298 @@ static int tile_of(int app)
 
 int home_app_icon(int app)
 {
-    static const int extra[] = { ICON_TASKMGR, ICON_CALCULATOR, ICON_NOTES, ICON_CLOCK, ICON_IMAGE, ICON_CHAT, ICON_GAUGE, ICON_FILE_CODE, ICON_SYSTEM, ICON_KEYBOARD, ICON_POWER };
+    static const int extra[] = { ICON_TASKMGR, ICON_CALCULATOR, ICON_NOTES, ICON_CLOCK, ICON_IMAGE, ICON_CHAT, ICON_GAUGE, ICON_FILE_CODE, ICON_SYSTEM, ICON_KEYBOARD, ICON_POWER, ICON_STORE };
     if (app >= 0 && app < APP_COUNT) return app;          /* the 12 apps: same order as the icons */
     if (app >= APP_COUNT && app < APP_ALL_COUNT) return extra[app - APP_COUNT];
     return ICON_FILE;
 }
+
+/* the icon for a program from the store: one per category */
+static int category_icon(int category)
+{
+    switch (category) {
+    case AS_CAT_GAMES:       return ICON_GAME;
+    case AS_CAT_INTERNET:    return ICON_WEB;
+    case AS_CAT_PROGRAMMING: return ICON_FILE_CODE;
+    case AS_CAT_PYTHON:      return ICON_PYTHON;
+    case AS_CAT_ELECTRONICS: return ICON_ELECTRONICS;
+    case AS_CAT_SCIENCE:     return ICON_GAUGE;
+    case AS_CAT_SOUND:       return ICON_MUSIC;
+    default:                 return ICON_SYSTEM;           /* Tools (and anything else) */
+    }
+}
+
+/* ---------------------------------------------------------------- the pages */
+
+int home_page_count(void)
+{
+    int more = tile_n - PAGE2_PROGS;                       /* programs after page 2 */
+    return 2 + (more > 0 ? (more + TILE_COUNT - 1) / TILE_COUNT : 0);
+}
+
+/* how many tiles page pg has */
+static int tiles_on(int pg)
+{
+    if (pg == 0) return TILE_COUNT;
+    if (pg == 1) return 1 + (tile_n < PAGE2_PROGS ? tile_n : PAGE2_PROGS);
+    int left = tile_n - PAGE2_PROGS - (pg - 2) * TILE_COUNT;
+    return left < 0 ? 0 : left > TILE_COUNT ? TILE_COUNT : left;
+}
+
+/* the k-th program with a tile (0 = the first); NULL = none */
+static const Prog *tile_prog(int k)
+{
+    for (int i = 0; i < prog_n; i++)
+        if (progs[i].tile && k-- == 0) return &progs[i];
+    return NULL;
+}
+
+/* the program on page pg, tile i; NULL = none (page 1, or the App Store tile) */
+static const Prog *prog_at(int pg, int i)
+{
+    if (pg == 0 || (pg == 1 && i == 0)) return NULL;
+    return tile_prog(pg == 1 ? i - 1 : PAGE2_PROGS + (pg - 2) * TILE_COUNT + i);
+}
+
+/* page 1, tile i: its name and its icon */
+static const char *grid_name(int i) { return grid[i] == TILE_RETRO ? RETRO_NAME : names[grid[i]]; }
+static int grid_icon(int i) { return grid[i] == TILE_RETRO ? ICON_GAME : home_app_icon(grid[i]); }
+static const char *grid_key(int i) { return grid[i] == TILE_RETRO ? "retro-games" : home_app_pack_key(grid[i]); }
+
+/* tile i's icon picture on the page shown (tests): the image's source, NULL = none */
+const void *home_tile_icon_src(int i)
+{
+    if (i < 0 || i >= TILE_COUNT || !tiles[i]) return NULL;
+    return lv_img_get_src(lv_obj_get_child(tiles[i], 0));
+}
+
+/* (page 1's names and the App Store tile in the language in use; a program's name stays as it is) */
+const char *home_tile_name(int i)
+{
+    if (i < 0 || i >= tiles_on(page)) return NULL;
+    if (page == 0) return tr(grid_name(i));
+    if (page == 1 && i == 0) return tr(names[APP_APPSTORE]);
+    const Prog *p = prog_at(page, i);
+    return p ? p->name : NULL;
+}
+
+static void tile_clicked(lv_event_t *e);
+
+/* one tile at place i of the grid: an icon with a name under it. The icon is the
+ * pack's picture for key (then bigger: 72 px), or else the line icon icon_id. With
+ * the Glossy pack the tile has no box of its own (the pictures are boxes already):
+ * only the selected one is drawn. */
+static lv_obj_t *make_tile(int i, int icon_id, const char *key, const char *fallback_key, const char *text)
+{
+    int top = BAR_H + GAP, bottom = 480 - HINT_H - DOTS_H;
+    int tw = (640 - GAP * (COLS + 1)) / COLS;
+    int th = (bottom - top - GAP * (ROWS - 1)) / ROWS;
+    int col = i % COLS, row = i / COLS;
+    if (i18n_rtl()) col = COLS - 1 - col;  /* Arabic: mirrored, the first tile at the top right */
+    const lv_img_dsc_t *pic = iconpack_get2(key, fallback_key, 72);
+    lv_obj_t *t = th_box(home_scr, TS_TILE);
+    th_add_to(t, TS_TILE_SEL, LV_STATE_CHECKED);
+    if (pic && iconpack_current() == ICONPACK_GLOSSY) {
+        lv_obj_set_style_bg_opa(t, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_opa(t, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_bg_opa(t, LV_OPA_COVER, LV_STATE_CHECKED);
+        lv_obj_set_style_border_opa(t, LV_OPA_COVER, LV_STATE_CHECKED);
+    }
+    lv_obj_set_pos(t, GAP + col * (tw + GAP), top + row * (th + GAP));
+    lv_obj_set_size(t, tw, th);
+    lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(t, tile_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    lv_obj_t *icon = lv_img_create(t);
+    iconpack_show(icon, pic, icon_id, 48);
+    lv_obj_align(icon, LV_ALIGN_CENTER, 0, pic ? -12 : -14);
+    lv_obj_t *nm = th_label(t, "", TS_TEXT);
+    if (page > 0) {                       /* a program's name can be long: one line, "..." at the end */
+        lv_label_set_long_mode(nm, LV_LABEL_LONG_DOT);
+        lv_obj_set_size(nm, tw - 8, lv_font_get_line_height(lv_obj_get_style_text_font(nm, 0)));
+        lv_obj_set_style_text_align(nm, LV_TEXT_ALIGN_CENTER, 0);
+    }
+    i18n_label(nm, text);                 /* (an Arabic name: joined, right to left) */
+    lv_obj_align(nm, LV_ALIGN_CENTER, 0, pic ? 40 : 30);
+    /* Retro Games not installed yet: a small download sign on its icon, so A
+     * opening the App Store (to install it) is no surprise */
+    if (page == 0 && grid[i] == TILE_RETRO && !nzapps_games_app(NULL)) {
+        lv_obj_t *b = th_box(t, TS_BTN_ACCENT);
+        lv_obj_set_size(b, 26, 26);
+        lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_border_width(b, 2, 0);
+        lv_obj_set_style_border_color(b, lv_obj_get_style_bg_color(t, 0), 0);   /* (a ring in the tile's colour) */
+        lv_obj_t *s = lv_label_create(b);
+        lv_label_set_text(s, LV_SYMBOL_DOWNLOAD);
+        lv_obj_set_style_text_font(s, &lv_font_montserrat_12, 0);
+        lv_obj_center(s);
+        lv_obj_align_to(b, icon, LV_ALIGN_TOP_RIGHT, 9, -7);
+    }
+    return t;
+}
+
+/* 1 = tile i on the page shown has the "not installed yet" sign (tests) */
+int home_tile_badge(int i)
+{
+    return i >= 0 && i < TILE_COUNT && tiles[i] && lv_obj_get_child_cnt(tiles[i]) > 2;
+}
+
+/* the dots: one per page in the accent colour; the page shown is lit, the
+ * others are faint (the same colour, mostly see-through: right in every theme) */
+static void show_dots(void)
+{
+    lv_obj_clean(dots);
+    /* Arabic: mirrored like the tiles, page 1's dot on the right */
+    lv_obj_set_flex_flow(dots, i18n_rtl() ? LV_FLEX_FLOW_ROW_REVERSE : LV_FLEX_FLOW_ROW);
+    for (int p = 0; p < home_page_count(); p++) {
+        lv_obj_t *d = th_box(dots, TS_BTN_ACCENT);
+        lv_obj_set_size(d, DOT, DOT);
+        lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(d, LV_OPA_30, 0);
+        lv_obj_set_style_bg_opa(d, LV_OPA_COVER, LV_STATE_CHECKED);
+        if (p == page) lv_obj_add_state(d, LV_STATE_CHECKED);
+    }
+}
+
+void home_dots(int *count, int *lit)
+{
+    *count = dots ? (int)lv_obj_get_child_cnt(dots) : 0;
+    *lit = -1;
+    for (int i = 0; i < *count; i++)
+        if (lv_obj_has_state(lv_obj_get_child(dots, i), LV_STATE_CHECKED)) *lit = i;
+}
+
+/* Show page pg with tile sel selected (or its last tile, if sel is past it). */
+static void show_page(int pg, int sel)
+{
+    for (int i = 0; i < TILE_COUNT; i++)                   /* the old page's tiles go */
+        if (tiles[i]) { lv_obj_del(tiles[i]); tiles[i] = NULL; }
+    page = pg;
+    int n = tiles_on(pg);
+    for (int i = 0; i < n; i++) {
+        if (pg == 0)
+            tiles[i] = make_tile(i, grid_icon(i), grid_key(i), NULL, tr(grid_name(i)));
+        else if (pg == 1 && i == 0)
+            tiles[i] = make_tile(i, ICON_STORE, "appstore", NULL, tr(names[APP_APPSTORE]));
+        else {
+            const Prog *p = prog_at(pg, i);
+            char key[112];
+            snprintf(key, sizeof key, "prog-%s", p ? p->name : "");
+            tiles[i] = make_tile(i, p ? category_icon(p->category) : ICON_FILE, p ? key : NULL,
+                                 p ? home_category_key(p->category) : NULL, !p ? "?" : p->label[0] ? p->label : p->name);
+        }
+    }
+    selected = sel < 0 ? 0 : sel >= n ? n - 1 : sel;
+    lv_obj_add_state(tiles[selected], LV_STATE_CHECKED);
+    drawn_pack = iconpack_current();
+    if (pg == 0) drawn_retro = nzapps_games_app(NULL);
+    show_dots();
+}
+
+/* Move the selection frame to tile i (on the page shown). */
+static void select_tile(int i)
+{
+    if (tiles[selected]) lv_obj_clear_state(tiles[selected], LV_STATE_CHECKED);
+    selected = i;
+    lv_obj_add_state(tiles[selected], LV_STATE_CHECKED);
+}
+
+/* ------------------------------------------------------- reading home.txt */
+
+/* the program called `name` in what was read last time; NULL = new */
+static const Prog *find_prog(const char *name)
+{
+    for (int i = 0; i < prog_n; i++) if (!strcmp(progs[i].name, name)) return &progs[i];
+    return NULL;
+}
+
+/* Look up the n programs in p that weren't looked up yet in the store's list. */
+static void look_up(Prog *p, int n)
+{
+    int borrowed = as_count() > 0;             /* the App Store has the list open: use it, leave it */
+    if (!borrowed && as_load() < 0) return;    /* no list (or a damaged one): no tiles for them yet */
+    for (int i = 0; i < n; i++) {
+        if (p[i].looked_up) continue;
+        p[i].looked_up = 1;
+        const AsEntry *e = as_get(as_find(p[i].name));
+        /* no tile for a name the list doesn't know (or no longer has), a library,
+         * a part of a Deck app (MPlayer), or a command too long to keep */
+        if (!e || e->old || e->is_lib || e->deck_part || strlen(e->command) >= sizeof p[i].command) continue;
+        if (!strcmp(e->name, RETRO_APP)) continue;   /* Retro Games: its tile is on page 1 */
+        snprintf(p[i].command, sizeof p[i].command, "%s", e->command);
+        snprintf(p[i].keys, sizeof p[i].keys, "%s", e->keys);
+        p[i].category = e->category;
+        p[i].nzapp = e->nzapp;
+        NzAppInfo info;
+        if (e->nzapp && nzapps_read(e->name, &info) == 0 && info.title[0])   /* (the Games tile says "Games") */
+            snprintf(p[i].label, sizeof p[i].label, "%s", info.title);
+        p[i].tile = 1;
+    }
+    if (!borrowed) as_free();                  /* the list's memory goes back */
+}
+
+/* Read home.txt again (appstore.c drops programs no longer installed).
+ * Returns 1 if the tiles changed. */
+static int read_tiles(void)
+{
+    int n = as_home_load();
+    Prog *fresh = calloc(n > 0 ? n : 1, sizeof *fresh);
+    if (!fresh) return 0;                      /* no memory: keep what is shown */
+    int missing = 0;
+    for (int i = 0; i < n; i++) {
+        const char *name = as_home_name(i);
+        const Prog *old = find_prog(name);
+        if (old) fresh[i] = *old;              /* seen before: its details are here already */
+        else snprintf(fresh[i].name, sizeof fresh[i].name, "%s", name);
+        if (!fresh[i].looked_up) missing = 1;
+    }
+    if (missing) look_up(fresh, n);
+    /* the same as before? then nothing changes */
+    int same = n == prog_n;
+    for (int i = 0; same && i < n; i++)
+        same = !strcmp(fresh[i].name, progs[i].name) && fresh[i].tile == progs[i].tile &&
+               fresh[i].looked_up == progs[i].looked_up;
+    if (same) { free(fresh); return 0; }
+    free(progs);
+    progs = fresh;
+    prog_n = n;
+    tile_n = 0;
+    for (int i = 0; i < n; i++) tile_n += progs[i].tile;
+    return 1;
+}
+
+/* draw the page shown again after the tiles changed (a page that has gone
+ * takes Home to the last page) */
+static void redraw(void)
+{
+    int last = home_page_count() - 1;
+    if (page == 0) show_dots();                /* page 1 never changes: only the dots */
+    else show_page(page > last ? last : page, selected);
+}
+
+/* The App Store installed, removed, hid or showed a program: read home.txt
+ * again and redraw if the tiles changed. */
+void home_refresh(void)
+{
+    if (home_scr && read_tiles()) redraw();    /* (the same tiles: nothing to redraw) */
+}
+
+/* Home is on screen again (back from an app, or from desktop mode). A program
+ * page is drawn again even if its tiles are the same: the theme may have
+ * changed meanwhile (Settings), and a program's name is cut to one line of
+ * the theme's font. */
+static void home_shown(lv_event_t *e)
+{
+    (void)e;
+    if (!home_scr) return;
+    int changed = read_tiles();
+    if (drawn_pack != iconpack_current() ||                /* another icon pack: page 1 too */
+        (page == 0 && drawn_retro != nzapps_games_app(NULL))) {   /* (Retro Games installed / removed) */
+        int last = home_page_count() - 1;
+        show_page(page > last ? last : page, selected);
+    } else if (changed || page > 0) redraw();
+}
+
+/* ------------------------------------------------------------- status bar */
 
 static int charging;                /* the charger is plugged in */
 void home_set_charging(int on) { charging = on; }
@@ -110,13 +470,66 @@ const char *home_badge_text(void)                    /* the badge's text, "" whe
     return badge && !lv_obj_has_flag(badge, LV_OBJ_FLAG_HIDDEN) ? lv_label_get_text(badge) : "";
 }
 
+/* the hint bar's row: which buttons do what (in the language in use) */
+static void show_hints(void)
+{
+    static const char *const hints[] = { "D-pad", "Move", "A", "Open", "Y", "Tools", "START", "Settings", "SELECT", "Desktop" };
+    lv_obj_clean(hint_bar);
+    lv_obj_t *h = nz_hints(hint_bar, hints, 5);
+    lv_obj_center(h);
+}
+lv_obj_t *home_hint_row(void) { return hint_bar ? lv_obj_get_child(hint_bar, 0) : NULL; }   /* (tests) */
+lv_obj_t *home_tile_obj(int i) { return i >= 0 && i < TILE_COUNT ? tiles[i] : NULL; }      /* (tests) */
+
+/* the status bar's three parts: "NZEUS Deck" on the left, Wi-Fi, battery and
+ * clock on the right. Arabic: mirrored (the name on the right) */
+static void place_status_bar(void)
+{
+    int rtl = i18n_rtl();
+    lv_obj_align(bar_name, rtl ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, rtl ? -12 : 12, 0);
+    lv_obj_align(status_right, rtl ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, rtl ? 12 : -12, 0);
+    lv_obj_align(badge, rtl ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, rtl ? -80 : 80, 0);
+}
+
+/* The language changed (or, in Arabic, the theme): the tiles' names and the hints
+ * again, and the tiles and the status bar on their sides (mirrored in Arabic) */
+static void words_changed(void)
+{
+    if (!home_scr) return;
+    place_status_bar();
+    show_page(page, selected);
+    show_hints();
+}
+
+/* ------------------------------------------------------------ opening tiles */
+
 static void open_tools(void);
 
-/* open what tile i stands for */
+/* the Retro Games tile: the app once it is installed, else its App Store page */
+static void open_retro(void)
+{
+    NzAppInfo info;
+    if (nzapps_games_app(&info)) nzapps_open(info.name);
+    else app_appstore_open_program(RETRO_APP);
+}
+
+/* open what tile i of the page shown stands for */
 static void open_tile(int i)
 {
-    if (grid[i] == TILE_TOOLS) open_tools();
-    else ui_open_app(grid[i]);
+    if (page == 0) {
+        if (grid[i] == TILE_RETRO) open_retro();
+        else ui_open_app(grid[i]);
+        return;
+    }
+    if (page == 1 && i == 0) { ui_open_app(APP_APPSTORE); return; }
+    const Prog *p = prog_at(page, i);
+    if (!p) return;
+    /* (copies: opening may close another program, and Home may read home.txt again meanwhile) */
+    char command[sizeof p->command], keys[sizeof p->keys];
+    snprintf(command, sizeof command, "%s", p->command);
+    snprintf(keys, sizeof keys, "%s", p->keys);
+    if (p->nzapp) nzapps_open(command);                                  /* its games list, then full screen */
+    else app_runprog_open_fit(command, keys, p->category == AS_CAT_GAMES);   /* games fit the screen */
 }
 
 static void tile_clicked(lv_event_t *e)
@@ -129,52 +542,48 @@ static void tile_clicked(lv_event_t *e)
 void home_create(void)
 {
     lv_obj_t *scr = lv_scr_act();
+    home_scr = scr;
     th_add(scr, TS_SCREEN);
     lv_obj_clear_flag(scr, LV_OBJ_FLAG_SCROLLABLE);
 
     /* status bar */
     lv_obj_t *bar = th_box(scr, TS_BAR);
     lv_obj_set_size(bar, 640, BAR_H);
-    lv_obj_t *name = th_label(bar, "NZEUS Deck", TS_TITLE);
-    lv_obj_align(name, LV_ALIGN_LEFT_MID, 12, 0);
+    bar_name = th_label(bar, "NZEUS Deck", TS_TITLE);
     status_right = th_label(bar, "", TS_TEXT);
-    lv_obj_align(status_right, LV_ALIGN_RIGHT_MID, -12, 0);
     home_set_status("--:--", -1, 0);
     badge = th_label(bar, "", TS_KEYCAP);
     th_add(badge, TS_BTN_ACCENT);
-    lv_obj_align(badge, LV_ALIGN_LEFT_MID, 80, 0);
     lv_obj_add_flag(badge, LV_OBJ_FLAG_HIDDEN);
+    place_status_bar();                       /* (Arabic: mirrored) */
 
-    /* 4 x 3 grid between the two bars */
-    int top = BAR_H + GAP, bottom = 480 - HINT_H - GAP;
-    int tw = (640 - GAP * (COLS + 1)) / COLS;
-    int th = (bottom - top - GAP * (ROWS - 1)) / ROWS;
-    for (int i = 0; i < TILE_COUNT; i++) {
-        int col = i % COLS, row = i / COLS;
-        lv_obj_t *t = th_box(scr, TS_TILE);
-        th_add_to(t, TS_TILE_SEL, LV_STATE_CHECKED);
-        lv_obj_set_pos(t, GAP + col * (tw + GAP), top + row * (th + GAP));
-        lv_obj_set_size(t, tw, th);
-        lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_event_cb(t, tile_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-        lv_obj_t *icon = lv_img_create(t);
-        lv_img_set_src(icon, icon_get((NzIcon)(grid[i] == TILE_TOOLS ? ICON_SYSTEM : home_app_icon(grid[i])), 48));
-        th_add(icon, TS_ICON);
-        lv_obj_align(icon, LV_ALIGN_CENTER, 0, -14);
-        lv_obj_t *nm = th_label(t, grid[i] == TILE_TOOLS ? "Tools" : names[grid[i]], TS_TEXT);
-        lv_obj_align(nm, LV_ALIGN_CENTER, 0, 30);
-        tiles[i] = t;
-    }
-    selected = 0;
-    lv_obj_add_state(tiles[0], LV_STATE_CHECKED);
+    /* the page dots, in the gap between the grid and the hint bar */
+    dots = lv_obj_create(scr);
+    lv_obj_remove_style_all(dots);
+    lv_obj_set_size(dots, LV_SIZE_CONTENT, DOT);
+    lv_obj_set_flex_flow(dots, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(dots, 8, 0);
+    lv_obj_align(dots, LV_ALIGN_BOTTOM_MID, 0, -(HINT_H + (DOTS_H - DOT) / 2));   /* (in the middle of its band) */
+
+    /* the tiles: page 1 first; the program tiles from home.txt (a fresh start
+     * reads it again, so nothing from before is kept) */
+    for (int i = 0; i < TILE_COUNT; i++) tiles[i] = NULL;
+    free(progs);
+    progs = NULL;
+    prog_n = tile_n = 0;
+    read_tiles();
+    show_page(0, 0);
 
     /* hint bar */
-    lv_obj_t *hint = th_box(scr, TS_BAR);
-    lv_obj_set_size(hint, 640, HINT_H);
-    lv_obj_set_pos(hint, 0, 480 - HINT_H);
-    static const char *const hints[] = { "D-pad", "Move", "A", "Open", "Y", "Tools", "START", "Settings", "SELECT", "Desktop" };
-    lv_obj_t *h = nz_hints(hint, hints, 5);
-    lv_obj_center(h);
+    hint_bar = th_box(scr, TS_BAR);
+    lv_obj_set_size(hint_bar, 640, HINT_H);
+    lv_obj_set_pos(hint_bar, 0, 480 - HINT_H);
+    show_hints();
+    i18n_on_change(words_changed);
+
+    /* each time Home is on screen again, home.txt is read again */
+    lv_obj_remove_event_cb(scr, home_shown);
+    lv_obj_add_event_cb(scr, home_shown, LV_EVENT_SCREEN_LOADED, NULL);
 }
 
 static void tools_chosen(int c, void *ctx)
@@ -184,23 +593,59 @@ static void tools_chosen(int c, void *ctx)
     else if (c == APP_ALL_COUNT - APP_COUNT) ui_screenshot();
 }
 
-/* the extra tools (the Tools tile and the Y button) */
+/* the extra tools (the Y button) */
 static void open_tools(void)
 {
-    static const char *const items[] = { "Task Manager", "Calculator", "Notes", "Clock", "Images", "WhatsApp", "Probe", "Dev toolbox", "Health", "Bluetooth scanner", "Update NZEUS Deck", "Screenshot" };
-    nz_menu("Tools", items, 12, tools_chosen, NULL);
+    static const char *const names_en[] = { "Task Manager", "Calculator", "Notes", "Clock", "Images", "WhatsApp", "Probe", "Dev toolbox", "Health", "Bluetooth scanner", "Update NZEUS Deck", "App Store", "Screenshot" };
+    static const char *const keys[] = { "taskmanager", "calculator", "notes", "clock", "images", "whatsapp", "probe", "devtools", "health", "bluetooth", "update", "appstore", "screenshot" };
+    const char *items[13];
+    for (int i = 0; i < 13; i++) items[i] = tr(names_en[i]);    /* (in the language in use) */
+    nz_menu_pics(tr("Tools"), items, keys, 13, tools_chosen, NULL);
 }
+
+/* The buttons held in the last frame (core.c -> ui_buttons, every frame).
+ * A D-pad press while that direction was held already is a repeat (the button
+ * kept down): repeats stop at the edge of the page, only a new press turns it. */
+static unsigned held_keys;
+void home_buttons(unsigned held) { held_keys = held; }
 
 void home_key(int key)
 {
-    int col = selected % COLS, row = selected / COLS;
+    int col = selected % COLS, row = selected / COLS, n = tiles_on(page);
+    int pages = home_page_count();
+    int repeat = (held_keys >> key) & 1;           /* (only used for LEFT / RIGHT) */
+    /* Arabic: the tiles and the pages are mirrored, so the directions swap
+     * (LEFT goes to the next tile, the left shoulder L1 to the next page).
+     * Not decided yet: to keep the English directions in Arabic too, delete
+     * this one block (and the Home D-pad check in tests/fake_frontend.c). */
+    if (i18n_rtl()) {
+        if (key == NZ_KEY_LEFT) key = NZ_KEY_RIGHT;
+        else if (key == NZ_KEY_RIGHT) key = NZ_KEY_LEFT;
+        else if (key == NZ_KEY_L) key = NZ_KEY_R;
+        else if (key == NZ_KEY_R) key = NZ_KEY_L;
+    }
     switch (key) {
-    case NZ_KEY_LEFT:  if (col > 0) select_tile(selected - 1); break;
-    case NZ_KEY_RIGHT: if (col < COLS - 1) select_tile(selected + 1); break;
+    case NZ_KEY_LEFT:
+        if (col > 0) select_tile(selected - 1);
+        else if (page > 0 && !repeat) show_page(page - 1, row * COLS + COLS - 1);   /* the page before: the row's last tile */
+        break;
+    case NZ_KEY_RIGHT:
+        if (col < COLS - 1) { if (selected + 1 < n) select_tile(selected + 1); }
+        else if (page + 1 < pages && !repeat) show_page(page + 1, row * COLS);     /* the next page: the row's first tile */
+        break;                                                           /* (an empty row there: its last tile) */
     case NZ_KEY_UP:    if (row > 0) select_tile(selected - COLS); break;
-    case NZ_KEY_DOWN:  if (row < ROWS - 1) select_tile(selected + COLS); break;
+    case NZ_KEY_DOWN:
+        if (selected + COLS < n) select_tile(selected + COLS);
+        else if ((row + 1) * COLS < n) select_tile(n - 1);              /* a shorter row below: its last tile */
+        break;
+    case NZ_KEY_L: if (page > 0) show_page(page - 1, selected); break;            /* a page back */
+    case NZ_KEY_R: if (page + 1 < pages) show_page(page + 1, selected); break;    /* a page on */
     case NZ_KEY_A: open_tile(selected); break;
-    case NZ_KEY_START: select_tile(tile_of(APP_SETTINGS)); ui_open_app(APP_SETTINGS); break;
+    case NZ_KEY_START:                                 /* Settings (its tile on page 1 selected) */
+        if (page != 0) show_page(0, tile_of(APP_SETTINGS));
+        else select_tile(tile_of(APP_SETTINGS));
+        ui_open_app(APP_SETTINGS);
+        break;
     case NZ_KEY_Y: open_tools(); break;                /* the extra tools (also the Tools tile) */
     default: break;
     }

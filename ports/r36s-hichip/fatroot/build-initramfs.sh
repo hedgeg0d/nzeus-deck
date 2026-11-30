@@ -10,7 +10,7 @@ H=$(cd "$(dirname "$0")" && pwd)
 P=$(cd "$H/.." && pwd)
 S=${1:?usage: build-initramfs.sh WORK_DIR}
 E2VER=1.47.1
-E2TAR=/home/nzeus/r36s/downloads/e2fsprogs-$E2VER.tar.xz
+E2TAR=${NZ_DOWNLOADS_DIR:-$HOME/r36s/downloads}/e2fsprogs-$E2VER.tar.xz
 E2URL=https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v$E2VER/e2fsprogs-$E2VER.tar.xz
 mkdir -p "$S"
 S=$(cd "$S" && pwd)

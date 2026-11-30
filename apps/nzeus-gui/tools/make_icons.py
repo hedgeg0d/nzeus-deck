@@ -568,6 +568,17 @@ def i_power(p):
     p.line((12, 2.5), (12, 11.5))
 
 
+def i_restart(p):
+    p.arc(12, 12, 8, -135, 180)
+    p.line((4, 3), (4, 8), (9, 8))
+    p.line((4, 8), (6.34, 6.34), snap=False)
+
+
+def i_sleep(p):
+    p.arc(12, 12, 8.5, 55, 305)
+    p.arc(18.5, 12, 7.14, 103, 257)
+
+
 def i_keyboard(p):
     p.rect(2.5, 5, 21.5, 19, r=2.5)
     cols = (7, 12, 17) if p.small else (6.5, 10.17, 13.83, 17.5)
@@ -609,6 +620,24 @@ def i_lock(p):
     p.dot(12, 15.75, 1.0)                                 # keyhole
 
 
+def i_game(p):
+    # a game pad: a body with two handles, a cross (D-pad) on the left, two buttons on the right
+    p.line((7, 6.5), (17, 6.5), (20.5, 9), (21.75, 16), (19.5, 19), (16.5, 15.5), (7.5, 15.5),
+           (4.5, 19), (2.25, 16), (3.5, 9), closed=True, r=[2.5, 2.5, 2, 2.5, 1.5, 1, 1, 1.5, 2.5, 2], snap=False)
+    p.line((6, 11.25), (10, 11.25))                       # the cross
+    p.line((8, 9.25), (8, 13.25))
+    p.dot(15.25, 12.25, 0.85)                             # two buttons
+    p.dot(17.75, 10, 0.85)
+
+
+def i_store(p):
+    # a shopping bag (the App Store): the bag, and a handle that goes into it
+    p.line((5, 8.5), (19, 8.5), (20, 21.5), (4, 21.5), closed=True, r=[0.8, 0.8, 2, 2], snap=False)
+    p.line((8.5, 12), (8.5, 6.5))
+    p.line((15.5, 12), (15.5, 6.5))
+    p.arc(12, 6.5, 3.5, 180, 360)
+
+
 # Order matters: it is the NzIcon enum order in icons.h.
 ICONS = [
     ("TERMINAL", i_terminal), ("FILES", i_files), ("EDITOR", i_editor), ("PYTHON", i_python),
@@ -621,6 +650,7 @@ ICONS = [
     ("FILE_IMAGE", i_file_image), ("FILE_AUDIO", i_file_audio), ("USB", i_usb), ("IMAGE", i_image),
     ("MUSIC", i_music), ("THEME", i_theme), ("POWER", i_power), ("KEYBOARD", i_keyboard),
     ("SERIAL", i_serial), ("GAUGE", i_gauge), ("LOCK", i_lock), ("CHAT", i_chat),
+    ("GAME", i_game), ("STORE", i_store), ("RESTART", i_restart), ("SLEEP", i_sleep),
 ]
 
 

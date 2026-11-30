@@ -14,7 +14,7 @@ set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
 P=$(cd "$H/.." && pwd)
 W=${1:?usage: build.sh WORK_DIR}
-K=${NZ_KERNEL_TREE:-/home/nzeus/r36s-linux-port-20261007}
+K=${NZ_KERNEL_TREE:?set NZ_KERNEL_TREE to the pinned kernel checkout}
 PIN=da5f1a22ef2ff5c46aa3f750fa10825813970b09
 JOBS=${NZEUS_BUILD_JOBS:-16}
 git -C "$K" cat-file -e "$PIN^{commit}" || { echo "STOP: $K does not hold linux-hichip $PIN"; exit 1; }

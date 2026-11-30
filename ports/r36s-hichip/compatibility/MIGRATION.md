@@ -32,7 +32,7 @@ No console files, running programs, settings or flash were changed in this step.
 
 ## Why rebuilding the SDK is not a compatibility guarantee
 
-In `/home/nzeus/r36s/kernel/linux-4.4.186/drivers/hcdrivers/avp-proxy/avp-proxy.c`:
+In `~/r36s/kernel/linux-4.4.186/drivers/hcdrivers/avp-proxy/avp-proxy.c`:
 
 - `avp_ioctl_preproc`, lines 328-343, matches the exact AUDDEC_INIT number.
 - `avp_ioctl_postproc`, lines 363-385, also matches it before acquiring the audio
@@ -112,15 +112,15 @@ if Linux starts, so USB enumeration and a modern-version shell are the pass sign
 ## Sources and reproducibility
 
 - Modern source pinned at `da5f1a22ef2ff5c46aa3f750fa10825813970b09` in
-  `/home/nzeus/r36s-linux-port-20261007`.
+  `~/r36s-linux-port-20261007`.
 - [Upstream driver status](https://github.com/SiarheiVolkau/linux-hichip/blob/da5f1a22ef2ff5c46aa3f750fa10825813970b09/Readme.md),
   rechecked online 2026-10-07: display/audio unfinished, USB host not supported as
   a working feature. Some host-mode code exists; that alone is not a passing driver.
 - Factory instruction evidence: `../boot-analysis/bootloader-disasm.txt` and its
   pinned binary/hash report. SDK `bootm_os.c:75-90` independently matches the call.
-- `wsl -d Ubuntu -- python3 ports/r36s-hichip/compatibility/audit-audio-abi.py`
+- `wsl -d Ubuntu -- python3 ports/r36s-hichip/compatibility/audit-audio-abi.py --sdk /path/to/linux-sdk --toolchain-prefix /path/to/mips-gcc-prefix-`
 - `wsl -d Ubuntu -- bash ports/r36s-hichip/validate-board.sh`
-- `wsl -d Ubuntu -- bash ports/r36s-hichip/build-experimental.sh`
+- `NZEUS_KERNEL_TREE=/path/to/linux-hichip bash ports/r36s-hichip/build-experimental.sh`
 - `python ports/r36s-hichip/package-modern-sd.py`
 
 The public release and GPL source archive were not regenerated or published.

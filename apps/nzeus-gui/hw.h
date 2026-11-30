@@ -10,6 +10,11 @@
  * (for example a kernel without that driver, or the PC). */
 
 int hw_set_brightness(int percent);   /* screen backlight, 0..100 (sysfs backlight) */
+/* 1 = brightness can be set now without a wait. At power-on the kernel checks
+ * for ~20 s whether the factory AVP chip runs; until then the only backlight
+ * is r36s-avp, and writing it waits 2 s for an AVP that is not there (the
+ * black gap before Home, 2026-11-29). Then r36s-pwm appears (AVP off). */
+int hw_brightness_ready(void);
 int hw_set_volume(int percent);       /* volume, 0..100 (the ALSA card's "Master Playback Volume") */
 int hw_get_volume(void);              /* 0..100, or -1 = no sound card */
 /* The built-in speaker on (1) or off (0) - off while listening on headphones.
@@ -20,6 +25,10 @@ int hw_set_speaker(int on);
 int hw_get_speaker(void);
 size_t hw_pcm_write(const int16_t *frames, size_t count);   /* stereo frames to the ALSA card */
 void hw_pcm_set_rate(unsigned rate);                        /* 44100 (default) or 48000: reopens the card if it changes */
+/* Let go of the sound card now (it is opened again at the next sound). Before
+ * another program runs full screen: the card has one user at a time, and a
+ * video player needs it. */
+void hw_pcm_release(void);
 int hw_battery_percent(void);         /* 0..100, or -1 if unknown */
 int hw_battery_charging(void);        /* 1 = the charger is plugged in */
 int hw_backlight_value(int percent);  /* 0..100 % -> the backlight level 23..255 */
@@ -31,6 +40,7 @@ int hw_modern_online(void);           /* 1 = a network with a default route is u
 /* Where hw_modern.c finds things (the PC tests point these at fake files). */
 extern const char *hw_backlight_file;   /* /sys/class/backlight/r36s-avp/brightness (0..255) */
 extern const char *hw_backlight_glob;   /* /sys/class/backlight/ * : any other one, scaled to its max_brightness */
+extern const char *hw_avp_check_glob;   /* the kernel's AVP check (nzeus-ram): none = r36s-avp is the only way */
 extern const char *hw_capacity_file;    /* /sys/class/power_supply/battery/capacity (0..100) */
 extern const char *hw_charger_file;     /* /sys/class/power_supply/charger/online (1 = plugged in) */
 extern const char *hw_levels_file;      /* .../188184d0.power/stock_levels ("ref=.. battery=.. charger=..") */
@@ -55,6 +65,7 @@ extern int (*hw_fullscreen_run)(const char *const argv[]);
 /* Things that leave NZEUS. They write nothing on the PC (tests). */
 void hw_sync(void);
 int  hw_reboot(void);
+int  hw_sleep(void);
 int  hw_power_off(void);
 
 /* Time: the time zone is kept as hours from UTC (e.g. +3 = UTC+3). */

@@ -25712,7 +25712,7 @@
  ],
  "unmapped": [],
  "root_folder_check": {
-  "root": "/home/nzeus/nzeus-rootfs-debian/rootfs",
+  "root": "<build-home>/nzeus-rootfs-debian/rootfs",
   "differences": []
  },
  "counts": {

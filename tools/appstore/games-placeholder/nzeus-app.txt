@@ -1,0 +1,7 @@
+name=nzeus-games
+version=0.1
+title=Games (placeholder)
+type=hub
+run=nzeus-games
+settings=--settings
+license=LICENSE.txt

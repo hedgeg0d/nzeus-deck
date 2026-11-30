@@ -14,5 +14,6 @@ int  usbmode_state(void);             /* USBM_* */
 int  usbmode_switch(int to_pc);       /* starts the switch in the background; 0 = started */
 const char *usbmode_line(void);       /* what is going on, in plain words */
 const char *usbmode_note(void);       /* the last message of a switch (or its error), "" = none */
+int  usbmode_devices(void);           /* Devices mode: USB devices plugged in (0 in PC mode) */
 
 #endif

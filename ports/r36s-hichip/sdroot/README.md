@@ -61,14 +61,13 @@ Needs `build-pure.sh` and then `build-net.sh` done first (sdroot sits on net).
 
 ```
 wsl -d Ubuntu -- bash ports/r36s-hichip/display/build-sdroot.sh
-wsl -d Ubuntu -- bash ports/r36s-hichip/sdroot/test-all.sh
+wsl -d Ubuntu -- bash ports/r36s-hichip/sdroot/test-all.sh /path/to/sdroot-work
 wsl -d Ubuntu -- python3 ports/r36s-hichip/diagnostics/package-uart-boot.py --display-sdroot
 wsl -d Ubuntu -- python3 ports/r36s-hichip/diagnostics/emulate-entry.py --display-sdroot --through-fdt
 ```
 
 `build-sdroot.sh` ends with `GMA_NATIVE_SDROOT_PC_BUILD_COMPLETE`. It only makes
-files (`display/build-sdroot/`, work folder
-`/home/nzeus/r36s-linux-port-work-20261007/sdroot`); it never touches a card,
+files (`display/build-sdroot/`, the SD-root work folder); it never touches a card,
 the console or USB. `test-all.sh` must end with `SDROOT_PC_TESTS_PASSED`.
 
 Putting the kernel on the card is a normal card job (lab rule 2) and is

@@ -1,4 +1,4 @@
-# Getting Linux 7.2 onto a $40 handheld: what I found
+# Getting Linux 7.2 onto a cheap handheld: what I found
 
 *NZEUS LAB, October 2026. Device: R36S V2.7 clone (green), board HC16E3100V20.*
 
@@ -48,7 +48,7 @@ system:
 4. I found **no signature check**. Any kernel wrapped the right way will start.
 
 From a security point of view this means there's no secure boot. Anyone with
-the SD card can run their own kernel. On a $40 game console that's what lets
+the SD card can run their own kernel. On a cheap game console that's what lets
 an owner run their own software, so I don't count it as a vulnerability. But it
 does mean the encryption only hides the kernel; it doesn't protect it.
 

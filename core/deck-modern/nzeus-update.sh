@@ -14,7 +14,11 @@
 #                               (the Python app's examples)
 #   emoji/NAME               -> NZ_DIR/emoji/NAME (emoji pictures for text;
 #                               only when the PC publishes with --emoji)
-# Programs and helpers get mode 755, examples and pictures 644.
+#   appstore/catalog.tsv     -> /usr/local/lib/nzeus/appstore/catalog.tsv
+#                               (the App Store's list of programs; only that name)
+#   appstore/nzeus-apps.tsv  -> /usr/local/lib/nzeus/appstore/nzeus-apps.tsv
+#                               (its NZEUS apps: pinned community releases; only that name)
+# Programs and helpers get mode 755, examples, pictures and the list 644.
 # Anything else, a list that is not signed with this console's key, or a
 # file whose SHA-256 differs = nothing is installed.
 #
@@ -29,6 +33,8 @@
 #             if it does, the update is kept (commit)
 #   commit    the update is kept;   rollback  the old files go back
 #   status    one line: the installed version and whether one is pending
+# install refuses to start while the App Store installs or removes a program
+# (its helper, nzeus-apps.sh, holds /run/nzeus-apps.lock then).
 # If the console loses power during those 60 s the update stays "pending":
 # then the Update app refuses new installs and "nzeus-update.sh rollback"
 # (or "commit") over SSH settles it. /usr/local/bin/nzeus-modern.prev is
@@ -47,11 +53,13 @@ BIN=${NZ_UPD_BIN:-/usr/local/bin/nzeus-modern}
 DECKBIN=${NZ_UPD_DECKBIN:-/usr/local/lib/nzeus/deck-bin}
 PYEX=${NZ_UPD_PYEX:-/usr/local/lib/nzeus/python-examples}
 EMOJI=${NZ_UPD_EMOJI:-$D/emoji}                   # where the Deck reads them (NZ_DIR/emoji)
+APPSTORE=${NZ_UPD_APPSTORE:-/usr/local/lib/nzeus/appstore}   # the App Store's list
 DECK=${NZ_UPD_DECK:-/usr/local/bin/nzeus-deck}    # start | stop | status
 FETCH=${NZ_UPD_FETCH:-$HERE/nzeus-fetch}          # FETCH URL OUTFILE
 PY=${NZ_UPD_PYTHON:-python3}
 WATCH=${NZ_UPD_WATCH:-60}                         # seconds the new Deck must keep running
 LOCK=${NZ_UPD_LOCK:-/run/nzeus-update.lock}        # volatile: cleared by a full reboot
+APPS_LOCK=${NZ_UPD_APPS_LOCK:-/run/nzeus-apps.lock} # the App Store's helper is working
 
 say() { echo "$*"; }
 fail() { echo "error $*"; exit 1; }
@@ -105,6 +113,8 @@ target() {
         deck-bin/*) if plain_name "$n"; then echo "$DECKBIN/$n"; else echo ""; fi ;;
         python-examples/*.py) if plain_name "$n"; then echo "$PYEX/$n"; else echo ""; fi ;;
         emoji/*) if plain_name "$n"; then echo "$EMOJI/$n"; else echo ""; fi ;;
+        appstore/catalog.tsv) echo "$APPSTORE/catalog.tsv" ;;      # (exactly this name)
+        appstore/nzeus-apps.tsv) echo "$APPSTORE/nzeus-apps.tsv" ;; # (exactly this name)
         *) echo "" ;;
     esac
 }
@@ -224,6 +234,9 @@ check)
     say "BYTES $bytes"
     ;;
 install)
+    # never while the App Store installs or removes a program (and its helper
+    # refuses to start while our own lock is held)
+    test -e "$APPS_LOCK" && fail "the App Store is installing or removing a program - try again when it is done"
     test -f "$PENDING" && fail "the last update is not proven yet - restart NZEUS Deck first"
     get_list
     test "$files" = 0 && { say "DONE nothing to update"; exit 0; }

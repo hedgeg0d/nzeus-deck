@@ -4,11 +4,11 @@
 #   2. /init with the MIPS boot BusyBox, every failure path -> RAM rescue
 #   3. /usb-rescue name guard admits gma-native-sdroot
 # Usage (WSL, after build-sdroot.sh or build-initramfs.sh):
-#   bash ports/r36s-hichip/sdroot/test-all.sh [WORK_DIR]
-# WORK_DIR defaults to the PC build folder; it must hold busybox and nz-sdboot.
+#   bash ports/r36s-hichip/sdroot/test-all.sh WORK_DIR
+# WORK_DIR must hold busybox and nz-sdboot.
 set -u
 H=$(cd "$(dirname "$0")" && pwd)
-S=${1:-/home/nzeus/r36s-linux-port-work-20261007/sdroot}
+S=${1:?usage: test-all.sh WORK_DIR}
 T=$(mktemp -d /tmp/nzeus-sdroot-test.XXXXXX)
 OUT=${NZ_TEST_REPORTS:-$T}
 # The CURRENT boot BusyBox (no switch_root), from the gma-native-usbfix initramfs.

@@ -41,8 +41,8 @@ else
 fi
 OUT=${NZBT_OUT:-$HERE/$PROG}
 WARN="-Wall -Wextra -Wno-unused-parameter -Wno-format-truncation"   # (long device names are cut on purpose)
-SRC="main.c util.c eir.c store.c mgmt.c sdp.c hid.c hogp.c io.c"
-LIBSRC="util.c eir.c store.c sdp.c"
+SRC="main.c util.c eir.c store.c mgmt.c sdp.c hid.c hogp.c io.c sbc.c a2dp.c"
+LIBSRC="util.c eir.c store.c sdp.c sbc.c"
 mkdir -p "$B"
 
 # copy sources to the Linux disk first (paths with spaces + faster); the

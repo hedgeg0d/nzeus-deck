@@ -408,6 +408,354 @@ check(not fk.unbound_connects, "every data channel was bound to our controller")
 check(not [e for e in fk.log if e[0] == "EXCEPTION"], "fake kernel: no internal errors")
 fk.stop()
 
+# ================= 12. headphones: pairing + the audio service (A2DP) =================
+print("-- headphones (A2DP sound)")
+import ctypes  # noqa: E402
+import math  # noqa: E402
+import socket  # noqa: E402
+import struct  # noqa: E402
+from fake_kernel import A2dpSink, a2dp_sdp_answer  # noqa: E402
+
+HP, SPK = "00:1B:66:00:00:10", "00:1B:66:00:00:11"
+hp_sink = A2dpSink()
+spk_sink = A2dpSink(refuse_config=True)
+SPEAKER = os.path.join(TMP, "speaker")              # the sound driver's "headphones" file (fake)
+ENV["NZBT_SPEAKER_FILE"] = SPEAKER
+
+
+def speaker_set(in_=0):
+    with open(SPEAKER, "w") as f:
+        f.write("level=1 plugged_level=0 in=%d amp=%d\n" % (in_, 1 - in_))
+
+
+SPEAKER_WRITES = []
+FAKE_DRIVER_STOP = [False]
+
+
+def fake_driver():
+    """acts like the sound driver's sysfs file: what is written is a command,
+    what is read is the state line ("1" = headphones in = speaker off)"""
+    import threading
+
+    def loop():
+        while not FAKE_DRIVER_STOP[0]:
+            try:
+                t = open(SPEAKER).read()
+            except OSError:
+                t = ""
+            if t in ("off\n", "1\n", "0\n"):
+                SPEAKER_WRITES.append(t)
+                speaker_set(0 if t == "off\n" else 1)
+            time.sleep(0.01)
+    threading.Thread(target=loop, daemon=True).start()
+
+
+def speaker_is(text):
+    """the last thing written to the speaker switch was `text` (waits a moment for the fake driver)"""
+    return wait_for(lambda: bool(SPEAKER_WRITES) and SPEAKER_WRITES[-1] == text, 1)
+
+
+def audio_state():
+    try:
+        return dict(l.split("=", 1) for l in open(os.path.join(FAKE, "run-audio.state")).read().splitlines() if "=" in l)
+    except OSError:
+        return {}
+
+
+def send_pcm(frames, freq=1000.0, amp=0.5, start=0):
+    """sends `frames` stereo samples of a sine (44.1 kHz) to the audio service, like the Deck does"""
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    n = 0
+    while n < frames:
+        k = min(735, frames - n)
+        buf = b"".join(struct.pack("<hh", int(amp * 32767 * math.sin(2 * math.pi * freq * (start + n + i) / 44100)),
+                                   int(amp * 32767 * math.sin(2 * math.pi * freq * (start + n + i) / 44100)))
+                       for i in range(k))
+        try:
+            s.sendto(buf, os.path.join(FAKE, "run-audio.sock"))
+        except OSError:
+            pass
+        n += k
+        time.sleep(0.008)
+    s.close()
+
+
+def sbc_of(packets):
+    """the SBC frames inside RTP media packets (+ checks of the packet headers)"""
+    out, ok, seqs, tss = b"", True, [], []
+    for p in packets:
+        if len(p) < 13 or p[0] != 0x80 or p[1] & 0x7F != 0x60:
+            ok = False
+            continue
+        seqs.append(struct.unpack(">H", p[2:4])[0])
+        tss.append(struct.unpack(">I", p[4:8])[0])
+        n = p[12] & 0x0F
+        if n == 0 or (len(p) - 13) % n:
+            ok = False
+        out += p[13:]
+    steps_ok = all((b - a) & 0xFFFF == 1 for a, b in zip(seqs, seqs[1:]))
+    return out, ok and steps_ok, seqs, tss
+
+
+LIBSBC = None
+try:
+    LIBSBC = ctypes.CDLL("libsbc.so.1")
+except OSError:
+    print("     (libsbc not installed: the sound is not decoded here - apt install libsbc1 to check it)")
+
+
+class SbcT(ctypes.Structure):
+    _fields_ = [("flags", ctypes.c_ulong), ("frequency", ctypes.c_uint8), ("blocks", ctypes.c_uint8),
+                ("subbands", ctypes.c_uint8), ("mode", ctypes.c_uint8), ("allocation", ctypes.c_uint8),
+                ("bitpool", ctypes.c_uint8), ("endian", ctypes.c_uint8), ("priv", ctypes.c_void_p),
+                ("priv_alloc_base", ctypes.c_void_p), ("spare", ctypes.c_uint8 * 64)]
+
+
+def decode(sbc):
+    """decodes with Debian's libsbc (not our code): -> list of left samples, or None"""
+    if LIBSBC is None:
+        return None
+    st = SbcT()
+    LIBSBC.sbc_init(ctypes.byref(st), 0)
+    LIBSBC.sbc_decode.restype = ctypes.c_ssize_t
+    out, pos = [], 0
+    buf = ctypes.create_string_buffer(8192)
+    written = ctypes.c_size_t()
+    while pos < len(sbc):
+        chunk = sbc[pos:pos + 1024]
+        n = LIBSBC.sbc_decode(ctypes.byref(st), chunk, len(chunk), buf, 8192, ctypes.byref(written))
+        if n <= 0:
+            LIBSBC.sbc_finish(ctypes.byref(st))
+            return out if out else []
+        out += list(struct.unpack("<%dh" % (written.value // 2), buf.raw[:written.value]))[0::2]
+        pos += n
+    LIBSBC.sbc_finish(ctypes.byref(st))
+    return out
+
+
+def tone_quality(left, freq=1000.0):
+    """fits a sine of `freq` to the middle of the decoded sound: (amplitude, SNR in dB)"""
+    mid = left[len(left) // 4: len(left) * 3 // 4]
+    n = len(mid)
+    if n < 2000:
+        return 0.0, 0.0
+    c = [math.cos(2 * math.pi * freq * i / 44100) for i in range(n)]
+    s = [math.sin(2 * math.pi * freq * i / 44100) for i in range(n)]
+    a = 2 * sum(x * y for x, y in zip(mid, c)) / n
+    b = 2 * sum(x * y for x, y in zip(mid, s)) / n
+    err = sum((x - a * cc - b * ss) ** 2 for x, cc, ss in zip(mid, c, s))
+    sig = sum((a * cc + b * ss) ** 2 for cc, ss in zip(c, s))
+    return math.hypot(a, b) / 32767, 10 * math.log10(sig / max(err, 1e-9))
+
+
+fk = FakeKernel(FAKE, [
+    Device(HP, "audio", name="WH-1000XM4", cod=0x240418, rssi=-45, pairing="justworks",
+           sdp={0x110B: a2dp_sdp_answer()}, a2dp=hp_sink),
+    Device(SPK, "audio", name="Boombox", cod=0x240414, rssi=-60, pairing="justworks",
+           sdp={0x110B: a2dp_sdp_answer()}, a2dp=spk_sink),
+    Device("00:1B:66:00:00:12", "audio", name="Mic", cod=0x240410, rssi=-70, pairing="justworks"),
+])
+rc, out = run("on")
+rc, out = run("scan", "2")
+by = {l.split("\t")[0]: l.split("\t") for l in out.strip().splitlines()}
+check(by.get(HP, [0] * 6)[2:] == ["audio", "classic", "-45", "yes"] and by.get(SPK, [0] * 6)[5] == "yes",
+      "scan: headphones and a speaker are usable (kind audio)")
+check(by.get("00:1B:66:00:00:12", [0] * 6)[5] == "no", "scan: a microphone is not (it plays no sound)")
+rc, out = run("pair", HP)
+check(rc == 0 and out.strip().splitlines()[-1].startswith("audio - ready for sound"),
+      "pair headphones: ends with 'audio - ready for sound' (no keyboard connect)")
+check(store_fields(HP) and store_fields(HP).get("kind") == "audio" and HP in fk.link_keys,
+      "pair headphones: kept as kind=audio with the key")
+check(not [c for c in fk.l2cap_connects if c[0] == HP and c[1] in (17, 19)], "pair headphones: no HID channels opened")
+check([c for c in fk.l2cap_connects if c[0] == HP and c[1] == 1], "pair headphones: asked SDP for the music player")
+rc, out = run("connect", HP)
+check(rc == 1 and "Settings > Sound > Output" in out, "connect on headphones: points to Settings > Sound > Output")
+rc, out = run("pair", SPK)
+check(rc == 0, "pair the speaker too")
+
+# --- the service calls the headphones (we are the initiator) ---
+speaker_set(0)
+fake_driver()
+with open(os.path.join(FAKE, "run-audio.volume"), "w") as f:
+    f.write("100\n")
+svc = subprocess.Popen(PREFIX + [PROG, "audio", HP], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                       text=True, env=ENV)
+CHILDREN.append(svc)
+check(wait_for(lambda: audio_state().get("state") == "streaming", 10),
+      "audio: the service connects and starts (state=streaming)")
+cfg = hp_sink.config or b""
+check(cfg[:2] == bytes([1 << 2, 1 << 2]) and b"\x07\x06\x00\x00\x21\x15\x02\x35" in cfg,
+      "audio: configured SBC 44.1 kHz joint stereo, 16 blocks, 8 subbands, loudness, bitpool 2..53")
+check(hp_sink.commands[:5] == [1, 2, 3, 6, 7] and hp_sink.opened and hp_sink.started and hp_sink.media is not None,
+      "audio: DISCOVER, GET_CAPABILITIES, SET_CONFIGURATION, OPEN + media channel, START")
+check(speaker_is("1\n"), "audio: the console's speaker is switched off while the headphones play")
+rc, out = run("audio-status")
+check("state=streaming" in out and "name=WH-1000XM4" in out and "addr=" + HP in out, "audio-status: streaming, name, address")
+send_pcm(44100)
+check(wait_for(lambda: len(hp_sink.packets) >= 60, 10), "audio: sound arrives as media packets (%d)" % len(hp_sink.packets))
+sbc, hdr_ok, seqs, tss = sbc_of(list(hp_sink.packets))
+check(hdr_ok and tss and all(b - a == (len(hp_sink.packets[0]) - 13) // 119 * 128 for a, b in zip(tss, tss[1:])),
+      "audio: RTP headers right (version 2, type 96, counter +1, clock + samples)")
+check(len(hp_sink.packets[0]) - 13 == 5 * 119, "audio: 5 frames of 119 bytes per packet (fits the 672-byte MTU)")
+left = decode(sbc)
+if left is not None:
+    amp, snr = tone_quality(left)
+    check(len(left) > 30000 and abs(amp - 0.5) < 0.02 and snr > 40,
+          "audio: Debian's own SBC decoder plays it back: 1 kHz at 0.5 (got %.3f), SNR %.1f dB" % (amp, snr))
+# the Deck's volume
+with open(os.path.join(FAKE, "run-audio.volume"), "w") as f:
+    f.write("50\n")
+time.sleep(1.5 * SLOW)
+del hp_sink.packets[:]
+send_pcm(22050)
+wait_for(lambda: len(hp_sink.packets) >= 30, 10)
+left = decode(sbc_of(list(hp_sink.packets))[0])
+if left is not None:
+    amp, snr = tone_quality(left)
+    check(abs(amp - 0.125) < 0.01, "audio: volume 50 %% = a quarter as loud (0.125, got %.3f)" % amp)
+# the headphones pause (SUSPEND): the speaker comes back; new sound starts them again
+hp_sink.command(0x09, bytes([1 << 2]))
+check(wait_for(lambda: audio_state().get("state") == "paused" and speaker_is("off\n"), 5),
+      "audio: the headphones say SUSPEND -> state paused, the speaker plays again")
+check(wait_for(lambda: any(a[1] == 0x09 and a[0] & 3 == 2 for a in hp_sink.answers), 3), "audio: SUSPEND accepted")
+send_pcm(8820)
+check(wait_for(lambda: hp_sink.started and audio_state().get("state") == "streaming", 8) and speaker_is("1\n"),
+      "audio: sound arrives while paused -> nzeus-bt says START again, speaker off")
+# the headphones go away: the speaker is the fallback, the service waits
+fk.devices[HP].reachable = False
+fk.hang_up(HP)
+check(wait_for(lambda: audio_state().get("state") == "waiting" and speaker_is("off\n"), 8),
+      "audio: headphones gone -> state waiting, the speaker plays again")
+check(wait_for(lambda: "not reachable" in audio_state().get("why", ""), 10),
+      "audio: then it keeps calling them ('not reachable ... switched on?')")
+# they come back and call us themselves (we are the acceptor; our own calls
+# still fail meanwhile, so only their call can connect)
+sig = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+sig.connect(os.path.join(FAKE, "listen-25"))
+sig.send(("FROM " + HP).encode())
+sig.settimeout(5 * SLOW)
+time.sleep(0.3 * SLOW)
+
+
+def ask(sock, label, sigid, payload=b""):
+    sock.send(bytes([label << 4, sigid]) + payload)
+    while True:
+        r = sock.recv(512)
+        if r[0] & 3 != 0:
+            return r
+        sock.send(bytes([r[0] & 0xF0 | 2, r[1]]))      # (a command from nzeus-bt: accept it)
+
+
+try:
+    r = ask(sig, 1, 0x01)
+    check(r[:2] == bytes([1 << 4 | 2, 1]) and r[2:4] == bytes([1 << 2, 0x00]),
+          "acceptor: DISCOVER -> one free audio SOURCE endpoint (number 1)")
+    r = ask(sig, 2, 0x02, bytes([1 << 2]))
+    check(r[0] & 3 == 2 and b"\x07\x06\x00\x00\x23\x15\x02\x35" in r, "acceptor: GET_CAPABILITIES -> SBC 44.1 kHz, stereo/joint, bitpool 2..53")
+    r = ask(sig, 3, 0x0B, bytes([1 << 2]))
+    check(r[0] & 3 == 1, "acceptor: an unknown command gets a general reject")
+    r = ask(sig, 4, 0x03, bytes([1 << 2, 3 << 2]) + b"\x01\x00\x07\x06\x00\x00\x11\x15\x02\x35")
+    check(r[0] & 3 == 3 and r[-1] == 0x29, "acceptor: 48 kHz is refused (unsupported configuration)")
+    r = ask(sig, 5, 0x03, bytes([1 << 2, 3 << 2]) + b"\x01\x00\x07\x06\x00\x00\x21\x15\x02\x23")
+    check(r[0] & 3 == 2, "acceptor: SET_CONFIGURATION 44.1 kHz joint, bitpool 35 accepted")
+    r = ask(sig, 6, 0x04, bytes([1 << 2]))
+    check(r[0] & 3 == 2 and r.endswith(b"\x21\x15\x02\x23"), "acceptor: GET_CONFIGURATION gives it back")
+    r = ask(sig, 7, 0x06, bytes([1 << 2]))
+    check(r[0] & 3 == 2, "acceptor: OPEN accepted")
+    media = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    media.connect(os.path.join(FAKE, "listen-25"))
+    media.send(("FROM " + HP).encode())
+    media.settimeout(5 * SLOW)
+    time.sleep(0.5 * SLOW)
+    send_pcm(4410)
+    # nzeus-bt (the source) now says START itself: accept it
+    sig.settimeout(8 * SLOW)
+    cmd = sig.recv(512)
+    check(cmd[0] & 3 == 0 and cmd[1] == 0x07 and cmd[2] == 3 << 2, "acceptor: sound arrives -> nzeus-bt says START (to endpoint 3)")
+    sig.send(bytes([cmd[0] & 0xF0 | 2, 0x07]))
+    send_pcm(44100)
+    pk = []
+    try:
+        while len(pk) < 30:
+            pk.append(media.recv(2048))
+    except OSError:
+        pass
+    check(len(pk) >= 30 and all(len(p) - 13 == 7 * 83 for p in pk[:5]),
+          "acceptor: media packets with 7 frames of 83 bytes (bitpool 35)")
+    left = decode(sbc_of(pk)[0])
+    if left is not None:
+        amp, snr = tone_quality(left)
+        check(abs(amp - 0.125) < 0.01 and snr > 30, "acceptor: the sound decodes (0.125 at volume 50, SNR %.1f dB)" % snr)
+    check(wait_for(lambda: audio_state().get("state") == "streaming" and speaker_is("1\n"), 3), "acceptor: streaming, speaker off")
+    media.close()
+    sig.close()
+except OSError as e:
+    check(False, "acceptor: talking to nzeus-bt failed: %r" % e)
+check(wait_for(lambda: audio_state().get("state") in ("waiting", "connecting") and speaker_is("off\n"), 8),
+      "acceptor: they hang up -> waiting, speaker on")
+# a second service (other device) stops the first one
+svc2 = subprocess.Popen(PREFIX + [PROG, "audio", SPK], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        text=True, env=ENV)
+CHILDREN.append(svc2)
+try:
+    log, _ = svc.communicate(timeout=10 * SLOW)
+except subprocess.TimeoutExpired:
+    svc.kill()
+    log, _ = svc.communicate()
+check(svc.returncode == 0 and "audio service stopped" in log, "audio: starting it for another device stops the first service")
+check("ERROR: AddressSanitizer" not in log and "runtime error" not in log, "audio: no memory errors (first service)")
+print("     audio log:\n       " + log.strip().replace("\n", "\n       ")[:3000])
+check(wait_for(lambda: "refused the sound settings" in audio_state().get("why", ""), 10),
+      "audio: a speaker that refuses the settings -> the reason is shown")
+rc, out = run("audio-stop")
+check(rc == 0 and out.strip() == "stopped", "audio-stop: stopped")
+try:
+    log2, _ = svc2.communicate(timeout=10 * SLOW)
+except subprocess.TimeoutExpired:
+    svc2.kill()
+    log2, _ = svc2.communicate()
+check("ERROR: AddressSanitizer" not in log2 and "runtime error" not in log2, "audio: no memory errors (second service)")
+rc, out = run("audio-status")
+check(out.strip() == "state=stopped" and not os.path.exists(os.path.join(FAKE, "run-audio.sock")),
+      "audio-status after stop: stopped, socket gone")
+check(speaker_is("off\n") and len(SPEAKER_WRITES) >= 6, "audio: after stop the speaker plays")
+rc, out = run("audio-stop")
+check(rc == 0 and out.strip() == "not running", "audio-stop twice: harmless")
+# Bluetooth off: the service waits instead of giving up
+run("off")
+svc3 = subprocess.Popen(PREFIX + [PROG, "audio", HP], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        text=True, env=ENV)
+CHILDREN.append(svc3)
+check(wait_for(lambda: audio_state().get("why") == "Bluetooth is off", 8), "audio: Bluetooth off -> waits ('Bluetooth is off')")
+fk.devices[HP].reachable = True
+run("on")
+check(wait_for(lambda: audio_state().get("state") == "streaming", 15), "audio: Bluetooth on again -> it connects by itself")
+run("audio-stop")
+svc3.communicate(timeout=10 * SLOW)
+
+# feed: a program's sound (stdin) -> the service's socket, whole samples only
+rx = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+rx.bind(os.path.join(FAKE, "run-audio.sock"))
+rx.settimeout(3)
+data = bytes(range(256)) * 39 + b"\x01"              # 9985 bytes: the last single byte is not a whole sample
+rc = subprocess.run(PREFIX + [PROG, "feed"], input=data, env=ENV, timeout=30 * SLOW).returncode
+got = b""
+try:
+    while len(got) < 9984:
+        got += rx.recv(65536)
+except OSError:
+    pass
+rx.close()
+os.unlink(os.path.join(FAKE, "run-audio.sock"))
+check(rc == 0 and got == data[:9984], "feed: passes whole samples on (%d of 9985 bytes)" % len(got))
+t0 = time.time()
+rc = subprocess.run(PREFIX + [PROG, "feed"], input=b"x" * 40000, env=ENV, timeout=30 * SLOW).returncode
+check(rc == 0 and time.time() - t0 < 10 * SLOW, "feed: with no service listening it just drops the sound (never blocks)")
+check(not fk.unbound_connects, "audio: every data channel was bound to our controller")
+check(not [e for e in fk.log if e[0] == "EXCEPTION"], "audio: fake kernel: no internal errors")
+FAKE_DRIVER_STOP[0] = True
+fk.stop()
+
 shutil.rmtree(TMP, ignore_errors=True)
 print("flow tests: %d checks, %d failed" % (CHECKS[0], len(FAILS)))
 sys.exit(1 if FAILS else 0)

@@ -1,0 +1,15 @@
+# NZEUS App Store: programs tried on a real console (hand-kept).
+# One line per program, columns separated by a TAB:
+#   name  command  keys  description  date
+# keys is empty or button overrides like: A=space Y=q
+# description is optional (empty = use the Debian summary). date = YYYY-MM-DD.
+2048	2048			2026-11-29
+bastet	bastet			2026-11-29
+ninvaders	ninvaders	A=space		2026-11-29
+nsnake	nsnake			2026-11-29
+moon-buggy	moon-buggy	A=space X=a Y=y		2026-11-29
+greed	greed			2026-11-29
+btop	btop			2026-11-29
+mc	mc			2026-11-29
+tmux	tmux			2026-11-29
+cmatrix	cmatrix			2026-11-29

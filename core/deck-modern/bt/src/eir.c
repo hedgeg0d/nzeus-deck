@@ -133,6 +133,16 @@ int class_is_hid(uint32_t cod)
     return ((cod >> 8) & 0x1f) == 5;
 }
 
+/* Major class 4 = audio/video. The minor classes that PLAY sound:
+ * 1 headset, 2 hands-free, 5 loudspeaker, 6 headphones, 7 portable audio,
+ * 8 car audio, 10 hi-fi (not microphones, cameras, screens...). */
+int class_is_audio(uint32_t cod)
+{
+    unsigned minor = (cod >> 2) & 0x3f;
+    if (((cod >> 8) & 0x1f) != 4) return 0;
+    return minor == 1 || minor == 2 || minor == 5 || minor == 6 || minor == 7 || minor == 8 || minor == 10;
+}
+
 /* Low Energy "appearance": 16 bits = category (top 10 bits) + subcategory (low 6).
  * Category 15 = human interface device; its subcategories are below. */
 const char *kind_from_appearance(uint16_t ap)
