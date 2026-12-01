@@ -27,23 +27,24 @@ if awk -v d="$dir" -v s="$NZ_DATA_DEV" '$2 == d || $1 == s { f = 1 } END { exit 
 fi
 test -b "$NZ_DATA_DEV" || { log "no $NZ_DATA_DEV: /data stays a plain folder on the root"; exit 0; }
 label=$(e2label "$NZ_DATA_DEV" 2>/dev/null)
-# A card made by the installer (installer-rk3326) has a SMALL data area labelled
-# "nzgrow" in a partition that fills the rest of the card: grow it once to the
-# whole partition (offline, after a full check), then label it nzdata. Only
-# that label grows: a test card's nzdata (1 GiB at the start of the stock games
-# partition, with the stock games still behind it) is never touched.
+# A card made by the installer (installer-rk3326) has a SMALL, EMPTY data area
+# labelled "nzgrow" in a partition that fills the rest of the card. On the first
+# start it is replaced by a NEW file system over the whole partition, labelled
+# nzdata. (It used to be grown with resize2fs, but growing 16 MiB to a whole
+# card - about 5000 times - fails half way: "Illegal doubly indirect block",
+# and leaves a broken data area. Seen on the XRE3326W, 2026-12-01.)
+# Only that label is made new: nothing of the user's can be on it yet, so it is
+# made new even if it is damaged. A test card's nzdata (1 GiB at the start of
+# the stock games partition, with the stock games still behind it) is never touched.
 if test "$label" = nzgrow; then
-    e2fsck -f -p "$NZ_DATA_DEV"
-    rc=$?
-    if test "$rc" -gt 1; then
-        log "new data area: e2fsck rc=$rc, NOT grown and NOT mounted"
-        exit 0
-    fi
-    log "new data area: growing it to the whole partition (first start, may take a minute)"
-    if ${NZ_RESIZE2FS:-resize2fs} "$NZ_DATA_DEV" && e2label "$NZ_DATA_DEV" "$NZ_DATA_LABEL"; then
-        log "new data area: grown, now $NZ_DATA_LABEL"
+    log "new data area: making it over the whole partition (first start)"
+    # lazy_itable_init + lazy_journal_init: seconds instead of minutes (the kernel
+    # zeroes the rest in the background); nodiscard: no slow card-wide erase
+    if ${NZ_MKE2FS:-mke2fs} -F -q -t ext4 -L "$NZ_DATA_LABEL" \
+            -E lazy_itable_init=1,lazy_journal_init=1,nodiscard "$NZ_DATA_DEV"; then
+        log "new data area: made, now $NZ_DATA_LABEL"
     else
-        log "new data area: resize2fs FAILED, NOT mounted"
+        log "new data area: mke2fs FAILED, NOT mounted"
         exit 0
     fi
     label=$(e2label "$NZ_DATA_DEV" 2>/dev/null)

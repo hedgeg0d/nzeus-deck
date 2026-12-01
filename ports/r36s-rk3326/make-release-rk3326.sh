@@ -56,7 +56,7 @@ sed -e 's#^  LINUX /Image$#  LINUX /nzeus/Image#' -e 's#^  FDT /rk3326-r36s-v12.
 grep -qx '  LINUX /nzeus/Image' "$OUT/card/boot/extlinux/extlinux.conf"
 grep -qx '  FDT /nzeus/rk3326-r36s-v12.dtb' "$OUT/card/boot/extlinux/extlinux.conf"
 grep -q 'root=/dev/mmcblk0p2 ro ' "$OUT/card/boot/extlinux/extlinux.conf"
-# the system and a small data area the console grows on its first start (nzeus-datamount)
+# the system and a small data area the console makes new over the whole partition on its first start (nzeus-datamount)
 TMPI=$(mktemp -d /tmp/rk-release.XXXXXX)
 sudo -n cp --sparse=always "$WORK/out/rootfs.ext4" "$TMPI/system.img"; sudo -n chown "$(id -u)" "$TMPI/system.img"
 sudo -n e2fsck -fn "$TMPI/system.img" > /dev/null

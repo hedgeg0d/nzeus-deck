@@ -1,8 +1,8 @@
 #!/bin/bash
 # check-newcard-linux.sh OUT_DIR - Linux's view of the card image that
 # test-installer-rk3326-fullsize.ps1 wrote (OUT_DIR/newcard.img), then the console's
-# first start simulated: nzeus-datamount grows the data area to its partition.
-# Read-only on the card image except the data area copy it grows. Needs sudo (loop).
+# first start simulated: nzeus-datamount makes the data area new over its partition.
+# Read-only on the card image except the data area copy it makes new. Needs sudo (loop).
 set -u
 OUT=${1:?usage: check-newcard-linux.sh OUT_DIR}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -31,7 +31,7 @@ ok "p2: the release's system, byte for byte" "test \"\$(sudo -n head -c $n $P2 |
 ok "p2: clean ext4 labelled nzroot" "sudo -n e2fsck -fn $P2 && test \"\$(sudo -n e2label $P2)\" = nzroot"
 ok "p2: no SSH key in the public system" "! sudo -n debugfs -R 'stat /root/.ssh/authorized_keys' $P2 2>/dev/null | grep -q Type:"
 ok "p2: console.conf points About at the boot partition's VERSION" "sudo -n debugfs -R 'cat /etc/nzeus/console.conf' $P2 2>/dev/null | grep -qx 'version_file = /mnt/stock/nzeus/VERSION'"
-ok "p2: the data area grows on first start (nzeus-datamount knows nzgrow)" "sudo -n debugfs -R 'cat /usr/local/sbin/nzeus-datamount' $P2 2>/dev/null | grep -q 'nzgrow'"
+ok "p2: the data area is made new on first start (nzeus-datamount knows nzgrow)" "sudo -n debugfs -R 'cat /usr/local/sbin/nzeus-datamount' $P2 2>/dev/null | grep -q 'nzgrow'"
 # p3 = small nzgrow; simulate the first start on a COPY of the partition (sparse)
 SIZE=$(( ($(stat -c %s "$I") / 512 - 34 - 17833984 + 1) * 512 ))
 T=$(mktemp -d /tmp/nc-p3.XXXXXX)
@@ -43,7 +43,7 @@ printf 'NZ_DATA_DEV=%s\nNZ_DATA_LABEL=nzdata\nNZ_DATA_DIR=%s/mnt\n' "$P3" "$T" >
 printf '#!/bin/sh\necho "$*" > %s/mounted\n' "$T" > "$T/fake-mount"; chmod 755 "$T/fake-mount"
 sudo -n env NZ_CONF="$T/conf" NZ_MOUNTS=/dev/null NZ_KMSG="$T/kmsg" NZ_MOUNT="$T/fake-mount" sh "$DM" > "$T/out" 2>&1
 blocks=$(sudo -n dumpe2fs -h "$P3" 2>/dev/null | awk -F: '/^Block count/ { gsub(/ /, "", $2); print $2 }')
-ok "first start: the data area grew to the whole partition ($((SIZE / 1048576)) MiB)" "test '$blocks' = $((SIZE / 4096))"
+ok "first start: the data area fills the whole partition ($((SIZE / 1048576)) MiB)" "test '$blocks' = $((SIZE / 4096))"
 ok "first start: now nzdata, clean, mounted at /data" "test \"\$(sudo -n e2label $P3)\" = nzdata && sudo -n e2fsck -fn $P3 && grep -q '$P3' '$T/mounted'"
 sudo -n losetup -d "$P3"; L=${L/ $P3/}
 # (the simulated start made /data/nzeus in it as root; only ever a mktemp folder in /tmp)

@@ -8,8 +8,8 @@
 #   p1 "boot"  32768 +500 MiB  FAT: the original card's boot partition (logo, battery
 #                           pictures...) + NZEUS's kernel, board file, extlinux.conf, VERSION
 #   p2 "root"  1056768 +8 GiB  the NZEUS system (ext4 image from the release)
-#   p3 "nzdata" 17833984..end  a small ext4 labelled nzgrow: the console grows it to the
-#                           whole partition on its first start (nzeus-datamount)
+#   p3 "nzdata" 17833984..end  a small ext4 labelled nzgrow: the console makes a new one over
+#                           the whole partition on its first start (nzeus-datamount)
 # Nothing of the maker is shipped: Save-RkConsoleFiles copies the loader and the boot
 # partition off the user's own original card (only read) into installer\your-console.
 #
