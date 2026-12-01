@@ -111,7 +111,8 @@ static struct {
     int parts_for;                       /* the program the parts rows were made for (-1 = none yet) */
     int all_row;                         /* the "Install all" row (-1 = none), part_row0: the first part's row */
     int part_row0;
-    int queue[QUEUE_MAX], queue_total, queue_done;   /* "Install all": the parts, how many, how many done */
+    int *queue, queue_total, queue_done; /* installs or updates, in order */
+    int updating;                        /* the queue is Update all */
     /* after install.bat: the programs a new system took away (status LOST) */
     int lost[QUEUE_MAX], nlost;          /* catalog numbers, in the helper's order */
     int lost_offered;                    /* 1 = asked once since the store opened */
@@ -122,6 +123,7 @@ static struct {
 
 static void show(void);
 static int all_row_chosen(void);
+static int updatable_count(void);
 static void reinstall_next(int done);
 static void to_list(void);
 
@@ -487,6 +489,7 @@ static int parts_of(const AsEntry *e, int *out)
 static void set_hint(void)
 {
     static const char *const h_cats[] = { "D-pad", "Choose", "A", "Programs", "X", "Search", "B", "Back" };
+    static const char *const h_installed_upd[] = { "A", "Details", "X", "Search", "Y", "Update all", "L1/R1", "Page", "B", "Back" };
     static const char *const h_progs[] = { "A", "Details", "X", "Search", "Y", "Remove", "L1/R1", "Page", "B", "Back" };
     static const char *const h_get[] = { "A", "Install", "B", "Back" };
     static const char *const h_hide[] = { "A", "Open", "X", "Hide from Home", "Y", "Remove", "B", "Back" };
@@ -508,7 +511,10 @@ static void set_hint(void)
     const AsEntry *e = as_get(S.prog);
     switch (S.state) {
     case ST_LIST:
-        if (S.on_progs) { h = h_progs; n = 5; } else { h = h_cats; n = 4; }
+        if (S.on_progs && S.cat == AS_CAT_INSTALLED && S.status_seen && !S.broken && updatable_count())
+            { h = h_installed_upd; n = 5; }
+        else if (S.on_progs) { h = h_progs; n = 5; }
+        else { h = h_cats; n = 4; }
         break;
     case ST_DETAILS:                                 /* (for the row chosen: the program or one of its parts) */
         if (all_row_chosen()) { h = h_all; n = 2; }
@@ -522,7 +528,7 @@ static void set_hint(void)
     case ST_CHECKING: h = h_check; n = 1; break;
     case ST_INSTALLING: case ST_REMOVING: case ST_REPAIRING: n = 0; break;   /* (no button does anything) */
     case ST_DONE:
-        if (S.kind == JOB_INSTALL && e && !S.reinstall) { h = e->is_lib ? h_python : e->deck_part ? h_media : h_open; n = 2; }
+        if (S.kind == JOB_INSTALL && e && !S.reinstall && !S.updating) { h = e->is_lib ? h_python : e->deck_part ? h_media : h_open; n = 2; }
         break;
     case ST_BROKEN: h = h_repair; n = 2; break;
     case ST_REINSTALL: h = h_again; n = 3; break;
@@ -839,11 +845,16 @@ static void show(void)
             set_words(S.body, "%s", tr("Another install or removal is running. Please wait until it is done."));
             break;
         }
-        if (S.queue_total > 1)
+        if (S.updating)
+            set_words(S.title, tr("Updating %d of %d: %s..."), S.queue_done + 1, S.queue_total, S.name);
+        else if (S.queue_total > 1)
             set_words(S.title, tr("Installing %d of %d: %s..."), S.queue_done + 1, S.queue_total, S.name);
         else set_words(S.title, tr("Installing %s..."), S.name);
         progress_text(p, sizeof p);
-        set_words(S.body, tr("%s\n\nKeep the charger in. Closing the App Store doesn't stop it."), p);
+        if (S.updating)
+            set_words(S.body, tr("%s\n\nKeep the charger in and leave the App Store open until all updates are done."), p);
+        else
+            set_words(S.body, tr("%s\n\nKeep the charger in. Closing the App Store doesn't stop it."), p);
         break;
     case ST_REMOVING:
         set_words(S.title, tr("Removing %s..."), S.name);
@@ -879,6 +890,9 @@ static void show(void)
                          S.failed_names, S.failed_why);
                 nz_button_text(S.body, s);
             }
+        } else if (S.updating) {
+            set_words(S.title, S.queue_total == 1 ? tr("Updated %d program") : tr("Updated %d programs"), S.queue_total);
+            set_words(S.body, "%s", tr("The selected updates are installed."));
         } else if (S.kind == JOB_REMOVE) {
             set_words(S.title, tr("Removed: %s"), S.name);
             set_words(S.body, "%s", e && e->deck_part ? tr("Media can't play videos until it is installed again.")
@@ -950,6 +964,7 @@ static void to_list(void)
     int parts[PARTS_MAX];
     S.queue_total = S.queue_done = 0;
     S.reinstall = 0;
+    S.updating = 0;
     if (S.broken && !job_running()) S.state = ST_BROKEN;   /* repair first */
     else if (S.detail >= 0 && parts_of(as_get(S.detail), parts)) S.state = ST_DETAILS;
     else { S.state = ST_LIST; S.detail = -1; }
@@ -1110,6 +1125,46 @@ static void ask_install(void)
     if (pct >= 0 && pct < LOW_BATTERY && !hw_battery_charging())
         nz_confirm(tr("Battery is low. Plug in the charger before installing.\nInstall anyway?"), battery_answer, (void *)(intptr_t)S.prog);
     else start_check(JOB_INSTALL);
+}
+
+/* Updates include ordinary programs and parts, across all categories. */
+static int updatable_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < as_count(); i++) {
+        const AsEntry *e = as_get(i);
+        if (e && e->installed && e->newer) n++;
+    }
+    return n;
+}
+
+static void update_all_answer(int yes, void *ctx)
+{
+    (void)ctx;
+    if (!yes || !S.timer || S.state != ST_LIST || !S.on_progs || S.cat != AS_CAT_INSTALLED || S.broken || !S.status_seen) return;
+    S.queue_total = S.queue_done = 0;
+    for (int i = 0; i < as_count(); i++) {
+        const AsEntry *e = as_get(i);
+        if (e && e->installed && e->newer) S.queue[S.queue_total++] = i;
+    }
+    if (!S.queue_total) { show(); return; }
+    S.updating = 1;
+    S.detail = -1;
+    start_job(JOB_INSTALL, as_get(S.queue[0])->name);
+}
+
+static void ask_update_all(void)
+{
+    static char q[256];
+    int n = updatable_count();
+    int pct = hw_battery_percent();
+    if (!n || !status_known()) return;
+    if (S.broken) { S.state = ST_BROKEN; show(); return; }
+    if (pct >= 0 && pct < LOW_BATTERY && !hw_battery_charging())
+        snprintf(q, sizeof q, n == 1 ? tr("Battery is low. Plug in the charger before updating %d program.\nUpdate anyway?") : tr("Battery is low. Plug in the charger before updating %d programs.\nUpdate anyway?"), n);
+    else
+        snprintf(q, sizeof q, n == 1 ? tr("Update %d program? Keep the charger in.") : tr("Update %d programs? Keep the charger in."), n);
+    nz_confirm(q, update_all_answer, NULL);
 }
 
 /* "Install all": every part of the page's app that is not installed, one after the other */
@@ -1343,7 +1398,8 @@ static void create(NzApp *a, lv_obj_t *root)
     /* the list of programs (read once, freed on close) */
     if (as_load() < 0) { S.state = ST_NO_CATALOG; show(); return; }
     S.idx = malloc((as_count() > 0 ? as_count() : 1) * sizeof *S.idx);
-    if (!S.idx) { as_free(); S.state = ST_NO_CATALOG; show(); return; }
+    S.queue = malloc((as_count() > QUEUE_MAX ? as_count() : QUEUE_MAX) * sizeof *S.queue);
+    if (!S.idx || !S.queue) { free(S.idx); free(S.queue); S.idx = S.queue = NULL; as_free(); S.state = ST_NO_CATALOG; show(); return; }
     as_home_load();
     load_category(build_categories());
 
@@ -1386,7 +1442,9 @@ static int key_list(int k)
         nz_prompt(tr("Search for a program"), S.search, search_answer, NULL);
         return 1;
     case NZ_KEY_Y:
-        if (S.on_progs) { S.prog = selected_program(); S.detail = -1; ask_remove(); }
+        if (S.on_progs && S.cat == AS_CAT_INSTALLED && S.status_seen && !S.broken && updatable_count())
+            ask_update_all();
+        else if (S.on_progs) { S.prog = selected_program(); S.detail = -1; ask_remove(); }
         return 1;
     case NZ_KEY_UP: case NZ_KEY_DOWN:
         nzlist_key(l, k);
@@ -1439,7 +1497,7 @@ static int key(NzApp *a, int k)
         else if (k == NZ_KEY_B) to_list();           /* Not now (asked again the next time the store opens) */
         return 1;
     case ST_DONE:
-        if (S.reinstall) {                           /* (after "Install again": just back to the list) */
+        if (S.reinstall || S.updating) {             /* a batch: back to the list */
             if (k == NZ_KEY_A || k == NZ_KEY_B) to_list();
             return 1;
         }
@@ -1472,6 +1530,7 @@ static void destroy(NzApp *a)
     nzlist_free(S.right);
     nzlist_free(S.parts);
     free(S.idx);
+    free(S.queue);
     as_free();                                       /* the list's memory goes back */
     memset(&S, 0, sizeof S);
     wanted[0] = 0;                                   /* (not used: the store had no list) */

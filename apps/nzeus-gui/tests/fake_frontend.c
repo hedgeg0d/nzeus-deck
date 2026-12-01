@@ -4578,7 +4578,7 @@ int main(int argc, char **argv)
                 hw_fullscreen_run = NULL;
 
                 /* the owner pinned a newer version: Update */
-                file_put("/tmp/fake_apps/newer", "nzeus-thing\n");
+                file_put("/tmp/fake_apps/newer", "nzeus-games\nnzeus-thing\n");
                 if (system("rm -f /tmp/fake_apps/calls") != 0) {}
                 ui_open_app(APP_APPSTORE); frames(3);
                 WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(5);
@@ -4587,6 +4587,31 @@ int main(int argc, char **argv)
                 check(app_appstore_category() == AS_CAT_INSTALLED && app_appstore_rows() == 2 &&
                       strstr(app_appstore_row(1), "nzeus-thing") && strstr(app_appstore_row(1), "update"),
                       "NZEUS apps: status NEWER -> the row says \"update\"");
+                check(popup_label(apps_focused()->root, "Update all", 8) == NULL,
+                      "App Store: Update all is hidden on the category list");
+                tap(13); frames(2);                           /* A: enter Installed */
+                check(popup_label(apps_focused()->root, "Update all", 8) != NULL,
+                      "App Store: Update all is offered when an update is available");
+                tap(15); frames(2);
+                check(nzui_active() && popup_label(lv_layer_top(), "Update 2 programs?", 8),
+                      "App Store: Update all asks before starting");
+                tap(14); frames(2);
+                check(!file_contains("/tmp/fake_apps/calls", "install nzeus-thing"),
+                      "App Store: cancelling Update all does not install anything");
+                tap(15); frames(2); tap(13); frames(2);       /* Y, yes: update both */
+                WAIT_FOR(app_appstore_state() == S_DONE); frames(3);
+                check(app_appstore_state() == S_DONE && strstr(app_appstore_title(), "Updated 2 programs") &&
+                      file_contains("/tmp/fake_apps/calls", "install nzeus-games") &&
+                      file_contains("/tmp/fake_apps/calls", "install nzeus-thing"),
+                      "App Store: Update all installs both the app and its part");
+                tap(14); frames(2);
+                tap(14); frames(2);
+                file_put(inst, "nzeus-games\nnzeus-thing\n");
+                file_put("/tmp/fake_apps/newer", "nzeus-thing\n");
+                unlink("/tmp/fake_apps/calls");
+                ui_open_app(APP_APPSTORE); frames(3);
+                WAIT_FOR(file_contains("/tmp/fake_apps/calls", "status")); frames(5);
+                WAIT_FOR(app_appstore_category() == AS_CAT_INSTALLED && strstr(app_appstore_row(1), "update"));
                 tap(5); tap(3); tap(13); frames(2);           /* RIGHT, DOWN, A: its page */
                 check(strstr(app_appstore_text(), "A newer version was tested. Press A to update.") &&
                       popup_label(apps_focused()->root, "Update", 8),
