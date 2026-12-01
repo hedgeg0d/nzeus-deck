@@ -45,6 +45,8 @@ extern const char *hw_capacity_file;    /* /sys/class/power_supply/battery/capac
 extern const char *hw_charger_file;     /* /sys/class/power_supply/charger/online (1 = plugged in) */
 extern const char *hw_levels_file;      /* .../188184d0.power/stock_levels ("ref=.. battery=.. charger=..") */
 extern const char *hw_power_driver;     /* the power driver's "driver" link: there = power-off works */
+extern const char *hw_sleep_state_file; /* /sys/power/state: freeze = suspend-to-idle */
+extern const char *hw_wake_irqs_file;   /* /proc/interrupts: r36s-power-wake must be registered */
 extern const char *hw_ctl_dev;          /* /dev/snd/controlC0 (the "Master Playback Volume" control) */
 extern const char *hw_pcm_dev;          /* /dev/snd/pcmC0D0p (NZEUS's sound out) */
 extern const char *hw_headphones_file;  /* the sound driver's sysfs "headphones" (speaker switch) */
@@ -65,6 +67,7 @@ extern int (*hw_fullscreen_run)(const char *const argv[]);
 /* Things that leave NZEUS. They write nothing on the PC (tests). */
 void hw_sync(void);
 int  hw_reboot(void);
+int  hw_can_sleep(void);             /* driver, Power wake IRQ and writable s2idle state present */
 int  hw_sleep(void);
 int  hw_power_off(void);
 

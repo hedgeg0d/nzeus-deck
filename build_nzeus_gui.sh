@@ -23,6 +23,7 @@ mkdir -p $S $B/lvgl
 rsync -a --delete "$WIN/apps/nzeus-gui/" $S/
 
 bash "$WIN/apps/nzeus-gui/tests/test_obd_identity.sh"
+python3 "$WIN/ports/r36s-hichip/power/test_power_button.py"
 CC=gcc
 CFLAGS="-O2 -g -Wall -DNZ_TESTING"           # NZ_TESTING: never reboot/power off the PC
 # LV_KCONFIG_IGNORE: HiChip's copy of LVGL reads its settings from their own

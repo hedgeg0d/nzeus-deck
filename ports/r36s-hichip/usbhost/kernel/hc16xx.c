@@ -365,11 +365,15 @@ static const struct musb_platform_ops hc16xx_musb_ops = {
 	 * stock hc16xx_musb_set_vbus() is not available as source.
 	 */
 #if defined(CONFIG_USB_INVENTRA_DMA) && 0 /* TODO: FIFO only so far */
-	.quirks		= MUSB_DMA_INVENTRA | MUSB_INDEXED_EP,
+	.quirks		= MUSB_DMA_INVENTRA | MUSB_INDEXED_EP |
+			  MUSB_PRESERVE_SESSION,
 	.dma_init	= musbhs_dma_controller_create,
 	.dma_exit	= musbhs_dma_controller_destroy,
 #else
-	.quirks		= MUSB_INDEXED_EP,
+	/* Keep the host connection while the USB core suspends and resumes
+	 * the root hub and its children.
+	 */
+	.quirks		= MUSB_INDEXED_EP | MUSB_PRESERVE_SESSION,
 #endif
 };
 

@@ -40,6 +40,11 @@ void   apps_tick(void);
 void   apps_mode_changed(void);        /* handheld <-> desktop */
 void   apps_init(void);                /* registers all built-in apps */
 
+/* Jobs that must finish before the power menu can offer a power action.
+ * These remain busy even when their app is closed or behind another app. */
+int    app_appstore_busy(void);
+int    app_update_busy(void);
+
 /* the on-screen keyboard's D-pad driver: apps send LVGL keys here */
 void   apps_keypad_send(uint32_t lv_key);
 lv_group_t *apps_keypad_group(void);

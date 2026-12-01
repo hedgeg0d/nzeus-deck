@@ -38,7 +38,7 @@ these.
 | Select / Start | KEY_ESC / KEY_ENTER | Select / Start (Select + L1 = screenshot) |
 | L2 / R2 | KEY_PAGEUP / KEY_PAGEDOWN | passed on (NZEUS doesn't use them) |
 | Vol+ / FN | KEY_VOLUMEUP / KEY_MENU | logged only |
-| Power | KEY_POWER | One short press sleeps; press twice quickly for the power menu in Deck; hold for 3 s for kernel power-off. The sleep and double-press behaviour needs the matching power driver. |
+| Power | KEY_POWER | Press twice quickly for the power menu in Deck; hold for 3 s for kernel power-off. A short press sleeps only with `sleep_on_short_press` enabled. This needs the matching power driver. |
 
 ## Game controllers
 
@@ -198,7 +198,17 @@ that the picture survives the AVP blanks (`check-modern.sh`), the Terminal,
 memory (`MemAvailable`), and that `stop-modern.sh` gives the screen back.
 
 The power menu is available while Deck is running, including its built-in
-apps. Full-screen programs that take over the display handle their own input;
-the kernel still provides single-press sleep and hold-to-power-off there.
-The menu preserves any open dialog beneath it. Its A/B hints follow the
-Controls setting. Shutdown and Reboot use the same hardware paths as Settings.
+apps. Press Power again within 350 ms of releasing it to open the menu;
+the kernel uses the same delay before single-press sleep.
+Full-screen programs that take over the display handle their own input;
+the kernel still provides hold-to-power-off there, and single-press sleep
+when `sleep_on_short_press` is enabled. The wake press is consumed by the
+power driver: two fresh presses are needed to open the menu after waking.
+The menu refuses to open while an App Store install, removal or repair, or
+a Deck update install is running. It also checks again before a power action.
+It preserves an open dialog beneath it when cancelled; a new dialog replaces
+both layers. Its A/B hints follow the Controls setting. Shutdown and Reboot
+use the same hardware paths as Settings. Sleep is offered by default when
+the power driver, its wake IRQ and suspend-to-idle are available. Set
+`power_sleep=off` in `settings.ini` to hide it. This does not enable the
+kernel's separate `sleep_on_short_press` setting.

@@ -37,7 +37,7 @@
   input poller, which only runs while a program has the device open - so
   hold-to-off also works with nothing running); held 3 s -> orderly power-off (forced, there is no
   /sbin/poweroff). L14 always stays an input.
-- With short-press sleep enabled, the driver waits 600 ms after release.
+- With short-press sleep enabled, the driver waits 350 ms after release.
   Another press in that interval cancels sleep so Deck can open its power
   menu; otherwise the driver enters suspend-to-idle. Wake uses the power IRQ.
 - `poweroff-gpios` = L01 active low, requested AS-IS (probe never touches it):
@@ -50,6 +50,13 @@
   `verify-avprpc.py --variant power` checks it (mutation-tested) and that the
   GPIO users are exactly the keys + this node. Cloud-compiled at the pinned
   commit (symbols r36s_power_probe, r36s_power_off, r36s_button_poll).
+
+The wake press is consumed by the power driver, including a tap released
+before the first poll after resume. It does not appear as `KEY_POWER` in
+Deck, and does not queue another sleep. Two fresh presses after waking
+are required for the power menu. Holding the wake press for 3 s still
+powers off. `build_nzeus_gui.sh` runs `test_power_button.py` against the
+driver's IRQ and poll functions with fake GPIO and workqueue APIs.
 
 ## Brightness (in `../avp-rpc/nzeus-avp-rpc.c`, same build)
 Standard backlight device `/sys/class/backlight/r36s-avp` (type firmware,

@@ -15,7 +15,7 @@
 # draw time with the theme colour (style img_recolor), so one icon set works on
 # every theme.
 #
-# Usage:  python make_icons.py          (Windows Python with Pillow is enough)
+# Usage:  python make_icons.py          (Pillow 12.1.1 for byte-identical output)
 import math
 import os
 

@@ -1,5 +1,6 @@
 /* bgjob.c - background shell commands (see bgjob.h). */
 #include <fcntl.h>
+#include <errno.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -40,6 +41,17 @@ int bgjob_poll(BgJob *j)
 }
 
 int bgjob_running(const BgJob *j) { return j->pid != 0; }
+
+/* A closed app may not have polled its completed job yet. Check without
+ * reaping it: the app must still collect the exit status when it reopens. */
+int bgjob_active(const BgJob *j)
+{
+    siginfo_t info = {0};
+    if (!j->pid) return 0;
+    if (waitid(P_PID, (id_t)j->pid, &info, WEXITED | WNOHANG | WNOWAIT) == 0)
+        return info.si_pid == 0;
+    return errno != ECHILD;                         /* on other errors, keep power blocked */
+}
 
 void bgjob_read(const BgJob *j, char *buf, int size)
 {

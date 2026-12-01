@@ -231,6 +231,14 @@ static void open_box(const char *title, int width)
     nz_button_text(t, title);                    /* (after its width: Arabic is cut into lines itself) */
 }
 
+/* Replacing a dialog must delete both layers; cancelling the power menu
+ * instead restores the dialog it covered. Never call the discarded callback. */
+static void discard_saved_dialog(void)
+{
+    if (saved_dialog.active) lv_obj_del_async(saved_dialog.backdrop);
+    memset(&saved_dialog, 0, sizeof saved_dialog);
+}
+
 static void close_box(void)
 {
     /* async: we are often inside an event of one of the pop-up's own buttons */
@@ -277,6 +285,7 @@ static void row_clicked(lv_event_t *e) { finish_menu((int)(intptr_t)lv_event_get
 
 void nz_menu(const char *title, const char *const items[], int count, nz_menu_cb cb, void *ctx)
 {
+    discard_saved_dialog();
     if (kind != NONE) close_box();
     kind = MENU;
     menu_cb = cb;
@@ -353,18 +362,28 @@ lv_obj_t *nz_menu_row_label(int i)
 }
 
 /* ---------- power menu ---------- */
+static int power_blocked(void)
+{
+    if (!app_appstore_busy() && !app_update_busy()) return 0;
+    ui_toast("Please wait until the install or removal is done");
+    return 1;
+}
+
 static void power_choice(int choice, void *ctx)
 {
     (void)ctx;
+    /* A job may have started from a timer after this menu was opened. */
+    if (choice >= 0 && power_blocked()) return;
     if (choice == 0 && hw_power_off() != 0) ui_toast("Shutdown is not possible here");
     else if (choice == 1 && hw_reboot() != 0) ui_toast("Reboot is not possible here");
     else if (choice == 2 && hw_sleep() != 0) ui_toast("Sleep is not available here");
 }
 
-/* Sleep is offered only with settings.ini power_sleep=on: on BLACK (2026-11-29) the
- * USB host did not come back after waking (no Wi-Fi dongle until USB was reset),
- * so it stays hidden until waking brings everything back. */
-static int sleep_offered(void) { return !strcmp(settings_get("power_sleep", "off"), "on"); }
+/* Supported consoles offer Sleep by default; a board can opt out in settings.ini. */
+static int sleep_offered(void)
+{
+    return !strcmp(settings_get("power_sleep", "on"), "on") && hw_can_sleep();
+}
 
 void nz_power_menu(void)
 {
@@ -372,6 +391,7 @@ void nz_power_menu(void)
     static const NzIcon icons[] = { ICON_POWER, ICON_RESTART, ICON_SLEEP };
     static const char *const hints[] = { "A", "Select", "B", "Cancel" };
     if (kind == POWER_MENU) return;
+    if (power_blocked()) return;
     if (kind != NONE) {
         saved_dialog.active = 1; saved_dialog.kind = kind;
         saved_dialog.row_count = row_count; saved_dialog.selected = selected;
@@ -435,6 +455,7 @@ static void prompt_event(lv_event_t *e)
 
 void nz_prompt(const char *title, const char *initial, nz_prompt_cb cb, void *ctx)
 {
+    discard_saved_dialog();
     if (kind != NONE) close_box();
     kind = PROMPT;
     prompt_cb = cb;
@@ -474,6 +495,7 @@ static void no_clicked(lv_event_t *e) { (void)e; finish_confirm(0); }
 
 void nz_confirm(const char *question, nz_confirm_cb cb, void *ctx)
 {
+    discard_saved_dialog();
     if (kind != NONE) close_box();
     kind = CONFIRM;
     confirm_cb = cb;
