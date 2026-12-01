@@ -1,0 +1,21 @@
+# NZEUS App Store: programs tried on a real 64-bit ARM console (hand-kept).
+# One line per program, columns separated by a TAB:
+#   name  command  keys  description  date
+# keys is empty or button overrides like: A=space Y=q
+# description is optional (empty = use the Debian summary). date = YYYY-MM-DD.
+# Tried on the XRetro XRE3326W (RK3326) with NZEUS Deck v1.0-beta.5-26-gc1d55c0,
+# 2026-12-01: each one installed with the App Store's own helper (nzeus-apps.sh,
+# over Wi-Fi from Debian), started, then removed again; bastet was installed and
+# played from the App Store on the console by the owner. The button keys are the
+# ones already tried on the HiChip console (tested.txt): the Deck maps the
+# buttons the same way on both.
+bastet	bastet			2026-12-01
+ninvaders	ninvaders	A=space		2026-12-01
+nsnake	nsnake			2026-12-01
+moon-buggy	moon-buggy	A=space X=a Y=y		2026-12-01
+greed	greed			2026-12-01
+btop	btop			2026-12-01
+mc	mc			2026-12-01
+tmux	tmux			2026-12-01
+cmatrix	cmatrix			2026-12-01
+ncdu	ncdu			2026-12-01
