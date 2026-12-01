@@ -1638,11 +1638,12 @@ class RepoList(unittest.TestCase):
                 with self.subTest(name=name, arch=arch, part=part):
                     self.assertTrue((part, arch) in seen or (part, "all") in seen,
                                     "a part with no row for this processor type")
-        # the HiChip consoles keep exactly what beta 5 shipped (hedgeg0d's v1.0 release)
+        # the HiChip consoles: hedgeg0d's v1.1 release (beta 5's v1.0 set, plus gpSP)
         mipsel = sorted(n for (n, a) in seen if a == "mipsel")
         self.assertEqual(mipsel, sorted(["nzeus-emulators", "nzeus-pcsx", "retro-gambatte", "retro-fceumm",
-                                         "retro-snes9x2005", "retro-genesis-plus-gx", "retro-gwenesis"]))
-        self.assertTrue(all("/hedgeg0d/nzeus-emulators/releases/download/v1.0/" in seen[(n, "mipsel")][5]
+                                         "retro-gpsp", "retro-snes9x2005", "retro-genesis-plus-gx",
+                                         "retro-gwenesis"]))
+        self.assertTrue(all("/hedgeg0d/nzeus-emulators/releases/download/v1.1/" in seen[(n, "mipsel")][5]
                             for n in mipsel))
 
 

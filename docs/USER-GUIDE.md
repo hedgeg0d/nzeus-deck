@@ -63,6 +63,9 @@ You never need to type a Linux command.
   **START** opens a menu where you can close the program.
 - **Each program (not Python libraries) gets a tile** on Home page 2 (and 3, and so on). You can hide a
   tile from the store's details page.
+- **Update all:** when updates are available, open **Installed**, press **Y**
+  and confirm. The store updates installed programs and parts one at a time;
+  it stops if one fails.
 - **Removing:** only programs you installed from the App Store can be removed,
   and only by the App Store (details page, **Y = Remove**). It asks first and names
   anything else that would go with it. NZEUS Deck itself and the programs that come
