@@ -43,6 +43,8 @@ changed) and a **spare microSD card of 16 GB or more** (erased).
 
 1. Download and unzip `NZEUS-Deck-v1.0-beta.5-rk3326-R36S-RK3326.zip`.
 2. Double-click **install-new-card.bat** (Windows asks once for administrator rights).
+   The installer window opens and walks you through it: pick the card from a list.
+   (The same in a text window: `more\installer\new-card.ps1`.)
 3. Put the console's **original** card in the card reader when asked. The installer
    copies the console's own start-up files off it (only reading), then asks you to
    take it out. Keep it safe: it is your way back to the console's own system.
@@ -68,7 +70,8 @@ If the console's original card is gone but you have a card that starts the conso
 with another system made for these clones, such as **ArkOS4Clone**
 (github.com/lcdyk0517/arkos4clone), the installer can borrow that card's start-up
 loader instead. It only reads that card. In step 3 put that card in. The installer says
-it is not the original and asks you to type **YES**. The new card then gets an empty boot
+it is not the original and asks you to tick **I understand** (in the text window: type
+**YES**). The new card then gets an empty boot
 partition and a `boot.ini` that starts NZEUS.
 
 This has been checked on a PC, **not yet on a console**. If the new card doesn't start,

@@ -79,7 +79,7 @@ $mode = Get-RkConsoleMode $console
 Write-Host ""
 Write-Host "Step 2 of 2: put the NEW SD card in the card reader (16 GB or bigger)."
 Read-Host "Press Enter when it's in" | Out-Null
-$disks = @(Get-RkCardDisks | Where-Object { $_.SizeBytes -ge 15GB })
+$disks = @(Get-RkCardDisks | Where-Object { Test-RkCardSize $_.SizeBytes })
 if ($disks.Count -eq 0) { Show-Disks; Finish "No SD card of 16 GB or bigger found. Put the new card in the card reader (or take it out and put it back) and run me again." }
 $disk = Pick $disks "card"
 Write-Host ""

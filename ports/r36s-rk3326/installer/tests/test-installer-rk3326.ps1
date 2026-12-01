@@ -43,6 +43,8 @@ try {
     Check "gpt_header_crc" ((Get-Crc32 $h) -eq $hcrc)
     Check "gpt_entries_crc" ((Get-Crc32 ([byte[]]$g.Front[1024..(1024 + 16383)])) -eq [BitConverter]::ToUInt32($g.Front, 512 + 88))
     Check "gpt_backup_at_end" ($g.BackAt -eq $cardSectors - 33)
+    # real "16 GB" cards are 14.4-14.9 GB in Windows' counting: they must be offered
+    Check "card_size_real_16gb_cards_ok" ((Test-RkCardSize 15931539456) -and (Test-RkCardSize 15523119104) -and -not (Test-RkCardSize ([long]8GB)))
     $small = ""; try { New-RkGpt ([long](8GB / 512)) | Out-Null } catch { $small = $_.Exception.Message }
     Check "gpt_8gb_card_refused" ($small -like "*too small*16 GB*") $small
 

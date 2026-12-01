@@ -16,7 +16,8 @@
 #       the installer borrows the start-up loader of a card that starts the console (e.g.
 #       ArkOS4Clone, whose loader runs boot.ini) and uses this empty boot partition
 #   card/SHA256SUMS (of the UNPACKED files: the installer checks the card against them)
-#   more/installer/ (NzeusRk3326.psm1, new-card.ps1, install.ps1)
+#   more/installer/ (NzeusRk3326.psm1, gui-new-card.ps1 = the installer window,
+#       new-card.ps1 = the same in a text window, install.ps1, gui/ = logo + font)
 # Nothing of the console's maker is in it: the installer copies the start-up loader and
 # boot partition off the user's own original card.
 set -euo pipefail
@@ -106,7 +107,13 @@ gzip -9 -c "$TMPI/data.img" > "$OUT/card/data.img.gz"
 gzip -9 -c "$TMPI/boot-empty.img" > "$OUT/card/loader-only/boot-empty.img.gz"
 rm -rf --one-file-system "$TMPI"
 cp "$P/installer/install-new-card.bat" "$P/installer/install.bat" "$OUT/"
-cp "$P/installer/NzeusRk3326.psm1" "$P/installer/new-card.ps1" "$P/installer/install.ps1" "$OUT/more/installer/"
+cp "$P/installer/NzeusRk3326.psm1" "$P/installer/new-card.ps1" "$P/installer/gui-new-card.ps1" "$P/installer/install.ps1" "$OUT/more/installer/"
+# the installer window's look: the approved NZEUS LAB bolt + wordmark, JetBrains Mono (+ its OFL licence)
+mkdir -p "$OUT/more/installer/gui/fonts"
+cp "$P/installer/gui/nzeus-lab-symbol.png" "$P/installer/gui/nzeus-lab-wordmark.png" "$OUT/more/installer/gui/"
+cp "$P/installer/gui/fonts/JetBrainsMono-Regular.ttf" "$P/installer/gui/fonts/JetBrainsMono-Medium.ttf" "$P/installer/gui/fonts/OFL.txt" "$OUT/more/installer/gui/fonts/"
+cmp "$P/installer/gui/nzeus-lab-symbol.png" "$R/apps/bootlogo/nzeus-lab-symbol.png"       # (the approved files, byte for byte)
+cmp "$P/installer/gui/nzeus-lab-wordmark.png" "$R/apps/bootlogo/nzeus-lab-wordmark.png"
 cp "$R/LICENSE" "$OUT/" 2>/dev/null || true
 
 echo "5/5 zip ($(date +%T))"

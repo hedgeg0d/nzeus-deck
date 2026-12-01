@@ -124,6 +124,11 @@ function Get-RkCardKind([string]$Path) {
     return "original"
 }
 
+# Big enough for the new card? A card sold as "16 GB" holds about 14.4-14.9 GB the way
+# Windows counts (1 GB = 1024 x 1024 x 1024 bytes), so the line is at 14 GB, not 15 or 16
+# (at 15 every real 16 GB card was left out). NZEUS itself needs about 10.2 GB (New-RkGpt).
+function Test-RkCardSize([long]$Bytes) { return $Bytes -ge 14GB }
+
 # A complete GPT for a card of $TotalSectors: returns the first 34 sectors (protective
 # MBR + header + entries) and the last 33 (entries + backup header).
 function New-RkGpt([long]$TotalSectors) {
@@ -284,9 +289,17 @@ function Write-Checked($fs, [long]$sector, [byte[]]$data) {
     }
 }
 
+# Progress for a window (the GUI installer): Set-RkProgress { param($what, $fraction) ... }
+# is called as each part is written ("writing the system", 0.0 .. 1.0) and read back.
+# No hook (the text installer, the tests): nothing happens.
+$Script:ProgressHook = $null
+function Set-RkProgress([scriptblock]$Hook) { $Script:ProgressHook = $Hook }
+function Send-RkProgress([string]$What, [double]$Fraction) { if ($Script:ProgressHook) { & $Script:ProgressHook $What $Fraction } }
+
 # Copies a file (or the unpacked .gz) to $sector, 4 MB at a time, and checks the
 # written sectors against $Sha (the release's SHA256SUMS). Returns the byte count.
-function Write-ImageChecked($fs, [long]$sector, [string]$File, [string]$Sha, [long]$MaxBytes) {
+# $Label names the part for the progress hook ("the system"...).
+function Write-ImageChecked($fs, [long]$sector, [string]$File, [string]$Sha, [long]$MaxBytes, [string]$Label = "") {
     $src = [IO.File]::OpenRead($File)
     $in = if ($File -like "*.gz") { New-Object IO.Compression.GZipStream($src, [IO.Compression.CompressionMode]::Decompress) } else { $src }
     $buf = New-Object byte[] 4MB
@@ -301,6 +314,8 @@ function Write-ImageChecked($fs, [long]$sector, [string]$File, [string]$Sha, [lo
             if ($total + $fill -gt $MaxBytes) { throw "$File is bigger than its partition." }
             $fs.Write($buf, 0, $fill)
             $total += $fill
+            # (how far: the packed file's position, so it works for .gz too)
+            if ($Label) { Send-RkProgress "Writing $Label" ([double]$src.Position / [math]::Max([double]1, [double]$src.Length)) }
             if ($fill -lt $buf.Length) { break }
         }
         $fs.Flush()
@@ -315,6 +330,7 @@ function Write-ImageChecked($fs, [long]$sector, [string]$File, [string]$Sha, [lo
         while ($got -lt $want) { $n = $fs.Read($buf, $got, $want - $got); if ($n -le 0) { throw "the card ended early." }; $got += $n }
         [void]$hasher.TransformBlock($buf, 0, $want, $null, 0)
         $left -= $want
+        if ($Label) { Send-RkProgress "Checking $Label" (1 - [double]$left / [math]::Max([double]1, [double]$total)) }
     }
     [void]$hasher.TransformFinalBlock($buf, 0, 0)
     $hex = ($hasher.Hash | ForEach-Object { $_.ToString("x2") }) -join ""
@@ -346,10 +362,12 @@ function Write-RkNewCard([string]$Path, [long]$SizeBytes = -1, [string]$ConsoleD
         # an old partition table must not survive half way: wipe both ends first
         Write-Checked $fs 0 (New-Object byte[] (34 * 512))
         Write-Checked $fs $gpt.BackAt (New-Object byte[] (33 * 512))
+        Send-RkProgress "Writing the start-up loader" 0
         Write-Checked $fs $Script:BootAreaFirst ([IO.File]::ReadAllBytes((Join-Path $ConsoleDir "bootarea.bin")))
-        [void](Write-ImageChecked $fs $Script:P1Start $bootFile $bootSha ([long]$Script:P1Sectors * 512))
-        [void](Write-ImageChecked $fs $Script:P2Start (Join-Path $Release "card/system.img.gz") $sums["card/system.img"] ([long]$Script:P2Sectors * 512))
-        [void](Write-ImageChecked $fs $Script:P3Start (Join-Path $Release "card/data.img.gz") $sums["card/data.img"] ([long]$Script:MinDataSectors * 512))
+        [void](Write-ImageChecked $fs $Script:P1Start $bootFile $bootSha ([long]$Script:P1Sectors * 512) "the boot partition")
+        [void](Write-ImageChecked $fs $Script:P2Start (Join-Path $Release "card/system.img.gz") $sums["card/system.img"] ([long]$Script:P2Sectors * 512) "the system")
+        [void](Write-ImageChecked $fs $Script:P3Start (Join-Path $Release "card/data.img.gz") $sums["card/data.img"] ([long]$Script:MinDataSectors * 512) "the data area")
+        Send-RkProgress "Writing the partition table" 1
         Write-Checked $fs $gpt.BackAt $gpt.Back
         Write-Checked $fs 0 $gpt.Front
     } finally { $fs.Close() }
@@ -398,7 +416,7 @@ function Write-RkSystem([string]$Path, [string]$Release) {
     if ((Get-RkCardKind $Path) -ne "nzeus") { throw "this is not a card made by install-new-card.bat. Nothing was changed." }
     $sums = Get-ReleaseSums $Release
     $fs = Open-Disk $Path $true
-    try { [void](Write-ImageChecked $fs $Script:P2Start (Join-Path $Release "card/system.img.gz") $sums["card/system.img"] ([long]$Script:P2Sectors * 512)) }
+    try { [void](Write-ImageChecked $fs $Script:P2Start (Join-Path $Release "card/system.img.gz") $sums["card/system.img"] ([long]$Script:P2Sectors * 512) "the system") }
     finally { $fs.Close() }
 }
 
@@ -414,11 +432,34 @@ $Script:PcDiskBuses = @("NVMe", "SATA", "ATA", "SAS", "RAID", "ATAPI", "SSA", "i
 function Test-RkCardBus([string]$BusType) { return -not ($BusType -in $Script:PcDiskBuses) }
 
 # Disks that could be SD cards (never the PC's own disks).
+# (Tests only: NZ_RK_FAKE_DISKS = a JSON file listing card IMAGE files as disks:
+#  [{"Number":7,"FriendlyName":"..","BusType":"SD","Size":..,"Path":"C:\\x.img","BootRoot":"C:\\folder"}])
 function Get-RkCardDisks {
+    if ($env:NZ_RK_FAKE_DISKS) {
+        # (PowerShell 5.1 hands a JSON list on as ONE object: unpack it with @() first)
+        $list = Get-Content -Raw -LiteralPath $env:NZ_RK_FAKE_DISKS | ConvertFrom-Json
+        return @(foreach ($x in @($list)) {
+            [pscustomobject]@{ Number = $x.Number; FriendlyName = $x.FriendlyName; SizeBytes = [long]$x.Size; BusType = $x.BusType
+                Path = $x.Path; BootRoot = $x.BootRoot; Kind = (Get-RkCardKind $x.Path) } })
+    }
     return @(Get-Disk | Where-Object { (Test-RkCardBus ([string]$_.BusType)) -and -not $_.IsSystem -and -not $_.IsBoot -and $_.Size -gt 0 } |
         ForEach-Object { [pscustomobject]@{ Number = $_.Number; FriendlyName = $_.FriendlyName; SizeBytes = [long]$_.Size
             BusType = [string]$_.BusType
             Path = "\\.\PhysicalDrive$($_.Number)"; Kind = (Get-RkCardKind "\\.\PhysicalDrive$($_.Number)") } })
+}
+
+# What a card is, for the lists: Role = "original" (the console's own card), "loader"
+# (another system that starts the console, e.g. ArkOS4Clone), "nzeus", or "none"; Text
+# says it in words. Only reads.
+function Get-RkCardRole([string]$Path) {
+    try {
+        $k = Get-RkCardKind $Path
+        if ($k -eq "original") { return [pscustomobject]@{ Role = "original"; Text = "the console's ORIGINAL card" } }
+        if ($k -eq "nzeus") { return [pscustomobject]@{ Role = "nzeus"; Text = "a card with NZEUS on it" } }
+        $why = Test-RkLoaderCard $Path
+        if ($why) { return [pscustomobject]@{ Role = "none"; Text = "not a console card: $why" } }
+        return [pscustomobject]@{ Role = "loader"; Text = "a card that starts the console (ArkOS or similar)" }
+    } catch { return [pscustomobject]@{ Role = "none"; Text = "could not be read: $($_.Exception.Message)" } }
 }
 
 # One line per disk Windows shows, and what the installer makes of it: printed when no
@@ -432,14 +473,7 @@ function Get-RkDiskReport($Disks = $null) {
         $what = if ($d.IsSystem -or $d.IsBoot) { "the PC's own Windows disk: never used" }
             elseif (-not (Test-RkCardBus $bus)) { "the PC's own disk: never used" }
             elseif (-not ([long]$d.Size -gt 0)) { "empty (no card in it)" }
-            else {
-                try {
-                    $k = Get-RkCardKind $path
-                    if ($k -eq "original") { "the console's ORIGINAL card" }
-                    elseif ($k -eq "nzeus") { "a card with NZEUS on it" }
-                    else { $why = Test-RkLoaderCard $path; if ($why) { "not a console card: $why" } else { "a card that starts the console (ArkOS or similar)" } }
-                } catch { "could not be read: $($_.Exception.Message)" }
-            }
+            else { (Get-RkCardRole $path).Text }
         "  disk {0}: {1}, {2}, {3:N1} GB: {4}" -f $d.Number, $d.FriendlyName, $(if ($bus) { $bus } else { "?" }), ([long]$d.Size / 1GB), $what
     }
 }
@@ -466,4 +500,4 @@ function Get-RkBootRoot([int]$Number) {
 
 Export-ModuleMember -Function Get-Crc32, Get-RkPartitions, Get-RkCardKind, New-RkGpt, Test-RkBootArea, Save-RkConsoleFiles,
     Test-RkConsoleFiles, Get-RkConsoleMode, Test-RkLoaderCard, Save-RkLoaderOnly, Get-ReleaseSums, Write-RkNewCard,
-    Install-RkBootFiles, Write-RkSystem, Test-RkCardBus, Get-RkCardDisks, Get-RkDiskReport, Get-RkBootRoot
+    Install-RkBootFiles, Write-RkSystem, Test-RkCardBus, Get-RkCardDisks, Get-RkCardRole, Get-RkDiskReport, Get-RkBootRoot, Set-RkProgress, Test-RkCardSize
