@@ -1,16 +1,25 @@
 # NZEUS Deck
 
-Turn an R36S V2.7 clone into a pocket Linux computer. NZEUS Deck runs Linux 7.2 and Debian 12 from an SD card. It gives the console a desktop, a terminal, and tools you can use with its buttons.
+Turn a cheap R36S handheld into a pocket Linux computer. NZEUS Deck runs Linux 7.2 and Debian 12 from an SD card. It gives the console a desktop, a terminal, and tools you can use with its buttons.
 
-**Check your model first.** This beta is for the **HiChip E3100** R36S V2.7 clone, with **HC16E3100V20** printed on the board. The older V2.6 clone is unsupported.
+## Which console do you have?
 
-**New: a second console.** Boards with a **Rockchip RK3326** marked **R36S-V12** (tested on the XRetro Engine XRE3326W) have their own download: [v1.0-beta.5-rk3326](https://github.com/nzeuslab/nzeus-deck/releases/tag/v1.0-beta.5-rk3326). Wi-Fi with an RTL8821CU dongle and the App Store work; Retro Games is not ready for it yet. [What works and how to install it](ports/r36s-rk3326/STATUS.md). Other Rockchip R36S boards have not been tried.
+**Check the marking on the board first.** Each console has its own download:
 
-[**Download the latest release**](https://github.com/nzeuslab/nzeus-deck/releases/latest) · [Full install guide](INSTALL.md) · [Report a bug](https://github.com/nzeuslab/nzeus-deck/issues/new/choose)
+| Printed on the board | Chip | Download | Install guide |
+|---|---|---|---|
+| **HC16E3100V20** (R36S V2.7 clone) | HiChip E3100 (MIPS) | [**Latest release**](https://github.com/nzeuslab/nzeus-deck/releases/latest) | [INSTALL.md](INSTALL.md) |
+| **R36S-V12** (e.g. XRetro Engine XRE3326W) | Rockchip RK3326 (64-bit ARM) | [**v1.0-beta.5-rk3326**](https://github.com/nzeuslab/nzeus-deck/releases/tag/v1.0-beta.5-rk3326) | [RK3326 guide](ports/r36s-rk3326/STATUS.md#install) |
+
+The older V2.6 clone is unsupported, and other Rockchip R36S boards have not been tried. On the RK3326, Wi-Fi (RTL8821CU dongle) and the App Store work; Retro Games is not ready for it yet: [what works there](ports/r36s-rk3326/STATUS.md).
+
+[Report a bug](https://github.com/nzeuslab/nzeus-deck/issues/new/choose)
 
 <p align="center"><img src="docs/images/banner.jpg" alt="NZEUS Deck: a photo of the R36S clone starting NZEUS Deck, next to its home screen with the Flat and Glossy icon packs and the Retro Blue desktop"></p>
 
-## Install in 3 steps (Windows)
+## Install in 3 steps (Windows, HiChip E3100)
+
+For the RK3326, follow the [RK3326 guide](ports/r36s-rk3326/STATUS.md#install) instead (spare card of 16 GB or more).
 
 Use a **spare SD card (8 GB or larger)**. **The installer erases the spare card**, so back it up first if it contains anything you want to keep.
 
@@ -28,7 +37,7 @@ Use a **spare SD card (8 GB or larger)**. **The installer erases the spare card*
 
 ### App Store
 
-The catalog has **9,900+ entries checked on a PC build**. The **Tested** shelf lists the smaller set tried on actual Deck hardware. Other entries say **Should run** and may need work on the console’s screen or buttons. See the [test report](docs/TEST-REPORT-2026-11.md) and the [App Store guide](docs/USER-GUIDE.md#app-store).
+Each console has its own catalog, checked on a PC build: **9,900+ entries** for the HiChip E3100 and **10,273** for the RK3326. The **Tested** shelf lists the smaller set tried on actual Deck hardware. Other entries say **Should run** and may need work on the console’s screen or buttons. See the [test report](docs/TEST-REPORT-2026-11.md) and the [App Store guide](docs/USER-GUIDE.md#app-store).
 
 ## Gallery
 
