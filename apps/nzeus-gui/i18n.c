@@ -128,6 +128,11 @@ static const struct { const char *en, *ar; } words[] = {
     /* the rows */
     { "Theme", "السمة" },
     { "Icons", "الأيقونات" },
+    { "Battery", "البطارية" },
+    { "Percent", "نسبة مئوية" },
+    { "Bars", "أشرطة" },
+    { "Auto (percent)", "تلقائي (نسبة مئوية)" },
+    { "Auto (bars)", "تلقائي (أشرطة)" },
     { "Language", "اللغة" },
     { "Volume", "مستوى الصوت" },
     { "Speaker", "مكبر الصوت" },

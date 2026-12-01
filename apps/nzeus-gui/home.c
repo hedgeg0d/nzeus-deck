@@ -30,6 +30,8 @@
 #include "nzui.h"
 #include "theme.h"
 #include "ui.h"
+#include "settings.h"
+#include "console_conf.h"
 
 #define BAR_H   30
 #define HINT_H  28
@@ -433,17 +435,35 @@ static void home_shown(lv_event_t *e)
 static int charging;                /* the charger is plugged in */
 void home_set_charging(int on) { charging = on; }
 
-/* "<battery sign> 48%" (+ a lightning sign while charging); "" when unknown.
- * Shared with the desktop's tray. */
+/* How the battery is shown: 1 = bars only (the battery sign, like the stock system),
+ * 0 = bars + percent. Settings > Appearance > Battery: "auto" (the default), "percent"
+ * or "bars"; auto follows console.conf battery_display ("bars" on a console without a
+ * fuel gauge, whose percent jumps around), else percent. */
+int home_battery_bars(void)
+{
+    const char *s = settings_get("battery_display", "auto");
+    if (!strcmp(s, "percent")) return 0;
+    if (!strcmp(s, "bars")) return 1;
+    return !strcmp(console_conf_get("battery_display", "percent"), "bars");
+}
+
+/* The battery sign's level: 4 = full, 3, 2, 1, 0 = empty. */
+int home_battery_level(int battery_percent)
+{
+    return battery_percent > 80 ? 4 : battery_percent > 55 ? 3 : battery_percent > 30 ? 2 : battery_percent > 10 ? 1 : 0;
+}
+
+/* "<battery sign> 48%" (+ a lightning sign while charging), or the sign alone when the
+ * battery is shown as bars; "" when unknown. Shared with the desktop's tray. */
 void home_battery_text(char *out, size_t n, int battery_percent, int is_charging)
 {
-    /* battery symbol: full / 3 quarters / half / 1 quarter / empty */
-    const char *bat = battery_percent > 80 ? LV_SYMBOL_BATTERY_FULL :
-                      battery_percent > 55 ? LV_SYMBOL_BATTERY_3 :
-                      battery_percent > 30 ? LV_SYMBOL_BATTERY_2 :
-                      battery_percent > 10 ? LV_SYMBOL_BATTERY_1 : LV_SYMBOL_BATTERY_EMPTY;
+    /* battery symbol: empty / 1 quarter / half / 3 quarters / full */
+    static const char *const signs[] = { LV_SYMBOL_BATTERY_EMPTY, LV_SYMBOL_BATTERY_1, LV_SYMBOL_BATTERY_2,
+                                         LV_SYMBOL_BATTERY_3, LV_SYMBOL_BATTERY_FULL };
     if (battery_percent < 0) { out[0] = 0; return; }
-    snprintf(out, n, "%s%s %d%%", is_charging ? LV_SYMBOL_CHARGE " " : "", bat, battery_percent);
+    const char *bat = signs[home_battery_level(battery_percent)];
+    if (home_battery_bars()) snprintf(out, n, "%s%s", is_charging ? LV_SYMBOL_CHARGE " " : "", bat);
+    else snprintf(out, n, "%s%s %d%%", is_charging ? LV_SYMBOL_CHARGE " " : "", bat, battery_percent);
 }
 
 void home_set_status(const char *clock, int battery_percent, int wifi_on)

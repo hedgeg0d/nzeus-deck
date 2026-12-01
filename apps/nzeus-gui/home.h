@@ -38,6 +38,8 @@ void home_buttons(unsigned held);               /* the buttons held now, 1 bit p
 void home_set_status(const char *clock, int battery_percent, int wifi_on);
 void home_set_charging(int on);
 void home_battery_text(char *out, size_t n, int battery_percent, int is_charging);   /* (also the desktop) */
+int home_battery_bars(void);                  /* 1 = the battery is shown as bars only (Settings > Appearance > Battery) */
+int home_battery_level(int battery_percent);  /* the battery sign: 0 (empty) to 4 (full) */
 const char *home_status_text(void);             /* the status bar's text (for tests) */
 void home_set_badge(const char *text);           /* NULL hides it */
 const char *home_badge_text(void);               /* its text, "" when hidden (tests) */

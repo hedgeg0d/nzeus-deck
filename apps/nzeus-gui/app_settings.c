@@ -114,6 +114,15 @@ static void icons_value(char *b, size_t n) { snprintf(b, n, "%s", iconpack_label
 /* the language of NZEUS's own menus (i18n.h): every screen redraws its words at once */
 static void lang_change(int dir) { i18n_set(wrap(i18n_lang() + dir, LANG_COUNT)); }
 static void lang_value(char *b, size_t n) { snprintf(b, n, "%s", i18n_name(i18n_lang())); }
+/* how the battery is shown (home.c): auto (console.conf battery_display) / percent / bars */
+static const char *const battery_ids[] = { "auto", "percent", "bars" };
+static int battery_index(void) { return find_index(battery_ids, 3, settings_get("battery_display", "auto")); }
+static void battery_change(int dir) { settings_set("battery_display", battery_ids[wrap(battery_index() + dir, 3)]); }
+static void battery_value(char *b, size_t n)
+{
+    int i = battery_index();
+    snprintf(b, n, "%s", i == 1 ? "Percent" : i == 2 ? "Bars" : home_battery_bars() ? "Auto (bars)" : "Auto (percent)");
+}
 
 /* Sound */
 static void volume_change(int dir)
@@ -552,6 +561,7 @@ static const Row rows_appearance[] = {
     { ROW_VALUE, "Theme", theme_change, theme_value, NULL },
     { ROW_VALUE, "Icons", icons_change, icons_value, NULL },
     { ROW_VALUE, "Language", lang_change, lang_value, NULL },
+    { ROW_VALUE, "Battery", battery_change, battery_value, NULL },
 };
 static const Row rows_sound[] = {
     { ROW_VALUE, "Volume", volume_change, volume_value, NULL },

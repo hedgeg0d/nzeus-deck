@@ -10,7 +10,7 @@
 #include "console_conf.h"
 #include "hw.h"
 
-#define MAX_SETTINGS 32
+#define MAX_SETTINGS 64                  /* (each console.conf has about 30 today) */
 static struct { char key[32]; char value[160]; } settings[MAX_SETTINGS];
 static int count;
 
