@@ -202,6 +202,41 @@ else
     echo "apply-overlay: no NZ_AUTHORIZED_KEYS: SSH stays off until /root/.ssh/authorized_keys exists"
 fi
 
+# The App Store, as on the HiChip (its apply-overlay.sh), but with the 64-bit ARM
+# list: core/deck-modern/appstore/catalog-arm64.tsv (made on the PC by
+# tools/appstore/build_catalog.py --arch arm64) -> /usr/local/lib/nzeus/appstore/catalog.tsv,
+# the path the Deck reads (apps/nzeus-gui/appstore.c). The HiChip's mipsel list is
+# refused: its first line must say arch=arm64. A release needs at least 10 programs
+# tried on a console (column 4 = T); NZ_APPSTORE_UNTESTED=1 allows fewer (test images).
+# nzeus-apps.tsv (NZEUS apps, one row per processor type: the helper and the Deck
+# take the arm64 rows). image-packages.txt = the packages already in this image:
+# nzeus-apps.sh never removes those. The packages must be installed first.
+CAT=${NZ_CATALOG:-$REPO/core/deck-modern/appstore/catalog-arm64.tsv}
+test -f "$CAT" || die "no App Store list $CAT (make it with tools/appstore/build_catalog.py --arch arm64)"
+head -n 1 "$CAT" | grep -q '^#nzeus-appstore 1 .*arch=arm64' || die "$CAT is not a 64-bit ARM App Store list (its first line must say arch=arm64)"
+tested=$(awk -F '\t' 'NR > 1 && $4 == "T" { n++ } END { print n + 0 }' "$CAT")
+if test "$tested" -lt 10 && test "${NZ_APPSTORE_UNTESTED:-0}" != 1; then
+    die "the App Store list has $tested Tested programs; a release needs at least 10 (try them on the console, add them to the tested list, rebuild the list). For a test image, set NZ_APPSTORE_UNTESTED=1"
+fi
+test "$tested" -ge 10 || echo "apply-overlay: WARNING: test image: the App Store list has only $tested Tested programs (NZ_APPSTORE_UNTESTED=1)"
+NZAPPS=${NZ_NZAPPS:-$REPO/core/deck-modern/appstore/nzeus-apps.tsv}
+test -f "$NZAPPS" || die "missing $NZAPPS"
+head -n 1 "$NZAPPS" | grep -Eq '^#nzeus-apps 2$' || die "$NZAPPS is not a list of NZEUS apps per processor type (first line must be #nzeus-apps 2)"
+ST=$ROOT/var/lib/dpkg/status
+test -s "$ST" || die "no Debian package list $ST (the packages must be installed first)"
+AS=$ROOT/usr/local/lib/nzeus/appstore
+put "$CAT" "$AS/catalog.tsv" 644
+put "$NZAPPS" "$AS/nzeus-apps.tsv" 644
+# one name per installed package: its Status line ends "ok installed"
+awk '/^Package: / { p = $2 }
+     /^Status: /  { s = $0 }
+     /^$/         { if (p != "" && s ~ / ok installed$/) print p; p = ""; s = "" }
+     END          { if (p != "" && s ~ / ok installed$/) print p }' "$ST" |
+    LC_ALL=C sort -u > "$AS/image-packages.txt"
+test -s "$AS/image-packages.txt" || die "no installed packages found in $ST"
+chmod 644 "$AS/image-packages.txt"
+echo "apply-overlay: App Store: $(($(wc -l < "$CAT") - 1)) arm64 programs listed, $(wc -l < "$AS/image-packages.txt") packages in the image"
+
 # identity file checked by the RAM system before switch_root (PLAN.md "Boot flow")
 {
     echo "NZEUS_ROOTFS=1"

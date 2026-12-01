@@ -31,7 +31,9 @@ echo "1/5 NZEUS Deck program (arm64)"
 (cd "$R" && NZ_ARCH=arm64 bash build_nzeus_modern.sh > /tmp/rk-release-deck.log 2>&1) || { tail -20 /tmp/rk-release-deck.log; exit 1; }
 
 echo "2/5 the public system (no owner SSH key)"
-NZ_NO_AUTHORIZED_KEYS=1 sudo -n env NZ_NO_AUTHORIZED_KEYS=1 bash "$P/rootfs/debian/build-debian.sh" "$WORK" --reuse \
+# (NZ_APPSTORE_UNTESTED=1: a test release whose App Store list has fewer than 10
+# programs tried on a console; apply-overlay.sh refuses that otherwise)
+NZ_NO_AUTHORIZED_KEYS=1 sudo -n env NZ_NO_AUTHORIZED_KEYS=1 NZ_APPSTORE_UNTESTED="${NZ_APPSTORE_UNTESTED:-0}" bash "$P/rootfs/debian/build-debian.sh" "$WORK" --reuse \
     > /tmp/rk-release-system.log 2>&1 || { tail -20 /tmp/rk-release-system.log; exit 1; }
 grep -q BUILD_COMPLETE /tmp/rk-release-system.log
 # the manifest the build writes into the repo must not leave the repo "changed"

@@ -96,7 +96,7 @@ if test "$(id -u)" != 0; then
     say "needs root for debootstrap/chroot/file owners: asking sudo (your WSL password)"
     exec sudo env NZ_AUTHORIZED_KEYS="${NZ_AUTHORIZED_KEYS:-}" NZ_MODERN_BIN="${NZ_MODERN_BIN:-}" \
         NZ_NO_AUTHORIZED_KEYS="${NZ_NO_AUTHORIZED_KEYS:-0}" NZ_KERNEL_SRC="$KSRC" NZ_KERNEL_BUILD="$KBUILD" \
-        NZ_ALLOW_NON_WSL="${NZ_ALLOW_NON_WSL:-0}" bash "$0" "$WORK" $(test $REUSE = 1 && echo --reuse) $(test $PACKAGES = 1 && echo --packages)
+        NZ_ALLOW_NON_WSL="${NZ_ALLOW_NON_WSL:-0}" NZ_APPSTORE_UNTESTED="${NZ_APPSTORE_UNTESTED:-0}" bash "$0" "$WORK" $(test $REUSE = 1 && echo --reuse) $(test $PACKAGES = 1 && echo --packages)
 fi
 
 ROOT=$WORK/rootfs

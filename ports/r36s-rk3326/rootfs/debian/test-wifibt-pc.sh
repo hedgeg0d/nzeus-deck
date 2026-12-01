@@ -39,16 +39,18 @@ ok "this console's console.conf names its switch" "grep -q '^usb_role_switch = f
 
 # apply-overlay into a fake root
 R=$T/root
-rm -rf "$R"; mkdir -p "$R"
-NZ_MODERN_BIN=$REPO/apps/frontend-modern/arm64/nzeus-modern sh "$HERE/apply-overlay.sh" "$R" > "$T/ov.log" 2>&1
-ok "apply-overlay runs" "grep -q 'overlay files' '$T/ov.log'"
+rm -rf "$R"; mkdir -p "$R/var/lib/dpkg"
+# (apply-overlay's App Store step needs the image's package list: a tiny fake one)
+printf 'Package: bash\nStatus: install ok installed\n' > "$R/var/lib/dpkg/status"
+NZ_APPSTORE_UNTESTED=1 NZ_MODERN_BIN=$REPO/apps/frontend-modern/arm64/nzeus-modern sh "$HERE/apply-overlay.sh" "$R" > "$T/ov.log" 2>&1
+ok "apply-overlay runs to the end" "grep -q 'apply-overlay: done' '$T/ov.log'"
 ok "nz-cdeject installed = the checked arm64 build" "cmp '$R/usr/local/sbin/nz-cdeject' '$REPO/ports/r36s-rk3326/usbhost/nz-cdeject-arm64' && test -x '$R/usr/local/sbin/nz-cdeject'"
 ok "nz-cdeject is static 64-bit ARM" "file '$R/usr/local/sbin/nz-cdeject' | grep -q 'ARM aarch64.*statically linked'"
 ok "DHCP script installed (unchanged HiChip copy)" "cmp '$R/usr/local/lib/nzeus/usbhost/udhcpc.script' '$REPO/ports/r36s-hichip/usbhost/udhcpc.script' && test -x '$R/usr/local/lib/nzeus/usbhost/udhcpc.script'"
 cp "$REPO/ports/r36s-rk3326/usbhost/nz-cdeject-arm64" "$T/cdej-good"
 printf 'x' >> "$REPO/ports/r36s-rk3326/usbhost/nz-cdeject-arm64"
-mkdir -p "$T/root2"
-NZ_MODERN_BIN=$REPO/apps/frontend-modern/arm64/nzeus-modern sh "$HERE/apply-overlay.sh" "$T/root2" > "$T/ov2.log" 2>&1
+mkdir -p "$T/root2/var/lib/dpkg"; cp "$R/var/lib/dpkg/status" "$T/root2/var/lib/dpkg/"
+NZ_APPSTORE_UNTESTED=1 NZ_MODERN_BIN=$REPO/apps/frontend-modern/arm64/nzeus-modern sh "$HERE/apply-overlay.sh" "$T/root2" > "$T/ov2.log" 2>&1
 cp "$T/cdej-good" "$REPO/ports/r36s-rk3326/usbhost/nz-cdeject-arm64"
 ok "a changed nz-cdeject-arm64 is refused" "grep -q 'nz-cdeject-arm64 does not match' '$T/ov2.log'"
 ok "nz-cdeject-arm64 restored after the refusal test" "cd '$REPO/ports/r36s-rk3326/usbhost' && sha256sum -c --quiet SHA256SUMS"
