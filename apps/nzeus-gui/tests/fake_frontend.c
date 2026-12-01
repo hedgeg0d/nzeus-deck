@@ -4434,6 +4434,82 @@ int main(int argc, char **argv)
                 check(listed == 30 && e && !e->nzapp && as_list(AS_CAT_NZEUS, out, 8) == 0,
                       "NZEUS apps: a name that Debian's list already has is not taken");
                 as_free();
+
+                /* one download per processor type (list version 2: the type is the 2nd
+                 * column). A console lists only its own rows and "all" rows */
+                {
+                    const char *u = "https://github.com/dev/thing/releases/download/v1.0/t.tar.gz";
+                    char v2[2000];
+                    snprintf(v2, sizeof v2, "#nzeus-apps 2\n"
+                             "nzeus-games\tmipsel\tgames\t0.1\t40\t%s\t%s\thedge\tGPL-3.0\tGames app\tnzeus-thing\n"
+                             "nzeus-thing\tmipsel\tgames\t1.0\t2600\t%s\t%s\thedge\tGPL-3.0\tThe mipsel one\n"
+                             "nzeus-thing\tarm64\tgames\t1.0\t3100\t%s\t%s\thedge\tGPL-3.0\tThe arm64 one\n"
+                             "nzeus-script\tall\ttools\t2.0\t5\t%s\t%s\tme\tMIT\tRuns everywhere\n",
+                             u, sha, u, sha, u, sha, u, sha);
+                    file_put(nzbad, v2);
+                    setenv("NZ_APPSTORE_NZAPPS", nzbad, 1);
+                    check(!strcmp(as_arch(), "mipsel"), "processor types: the PC stands in for the HiChip console (mipsel)");
+                    listed = as_load();
+                    e = as_get(as_find("nzeus-thing"));
+                    check(listed == 33 && e && e->size_kb == 2600 && !strcmp(e->summary, "The mipsel one") &&
+                          as_find("nzeus-games") >= 0 && as_find("nzeus-script") >= 0 &&
+                          !strcmp(as_get(as_find("nzeus-games"))->parts, "nzeus-thing") && e->part &&
+                          as_list(AS_CAT_NZEUS, out, 8) == 3,
+                          "processor types: a mipsel console lists its own rows and the \"all\" rows (version 2)");
+                    as_free();
+                    setenv("NZ_APPSTORE_ARCH", "arm64", 1);
+                    listed = as_load();      /* (the test catalog has no arch: it is refused here) */
+                    check(listed == -1, "processor types: a Debian list without arch= (mipsel) is refused on arm64");
+                    char old_cat[400];
+                    snprintf(old_cat, sizeof old_cat, "%s", as_catalog_path());
+                    const char *cat64 = "/tmp/fake_catalog_arm64.tsv";
+                    file_put(cat64, "#nzeus-appstore 1 built=2026-11-30 debian=12.15 arch=arm64\n"
+                                    "2048\tgames\tprog\tT\t93\t1\t2048\t\tSlide and add\n");
+                    setenv("NZ_APPSTORE_CATALOG", cat64, 1);
+                    listed = as_load();
+                    e = as_get(as_find("nzeus-thing"));
+                    check(listed == 3 && e && e->size_kb == 3100 && as_find("nzeus-games") < 0 &&
+                          as_find("nzeus-script") >= 0 && as_list(AS_CAT_NZEUS, out, 8) == 2,
+                          "processor types: an arm64 console takes the arm64 row and its own Debian list");
+                    as_free();
+                    file_put(nzbad, "#nzeus-apps 1\nnzeus-thing\tgames\t1.0\t10\turl\tsha\tme\tMIT\tOld shape\n");
+                    listed = as_load();
+                    check(listed == 1 && as_find("nzeus-thing") < 0,
+                          "processor types: a version 1 list (mipsel only) has nothing for arm64");
+                    as_free();
+                    snprintf(v2, sizeof v2, "#nzeus-apps 2\n"
+                             "nzeus-thing\tarm64\tgames\t1.0\t3100\t%s\t%s\thedge\tGPL-3.0\tThe arm64 one\n"
+                             "nzeus-thing\tall\tgames\t1.0\t3100\t%s\t%s\thedge\tGPL-3.0\tAnd for all\n", u, sha, u, sha);
+                    file_put(nzbad, v2);
+                    listed = as_load();
+                    check(listed == 1 && as_find("nzeus-thing") < 0,
+                          "processor types: two rows that fit one console are damage (no shelf)");
+                    as_free();
+                    unsetenv("NZ_APPSTORE_ARCH");
+                    setenv("NZ_APPSTORE_CATALOG", old_cat, 1);
+                    listed = as_load();
+                    e = as_get(as_find("nzeus-thing"));
+                    check(listed == 31 && e && !strcmp(e->summary, "And for all"),
+                          "processor types: ... only where both fit (on mipsel only the all row does)");
+                    as_free();
+                    snprintf(v2, sizeof v2, "#nzeus-apps 2\n"
+                             "nzeus-thing\tARM\tgames\t1.0\t3100\t%s\t%s\thedge\tGPL-3.0\tBad type\n", u, sha);
+                    file_put(nzbad, v2);
+                    listed = as_load();
+                    check(listed == 30 && as_find("nzeus-thing") < 0,
+                          "processor types: a bad processor type is damage");
+                    as_free();
+                    file_put(nzbad, "#nzeus-apps 3\nnzeus-thing\tgames\t1.0\t10\turl\tsha\tme\tMIT\tFuture\n");
+                    listed = as_load();
+                    check(listed == 30 && as_find("nzeus-thing") < 0,
+                          "processor types: a list version this Deck doesn't know has no NZEUS apps");
+                    as_free();
+                    file_put(cat64, "#nzeus-appstore 1 built=2026-11-30 debian=12.15 arch=arm64\n");
+                    setenv("NZ_APPSTORE_CATALOG", cat64, 1);
+                    check(as_load() == -1, "processor types: an arm64 Debian list is refused on mipsel");
+                    as_free();
+                    setenv("NZ_APPSTORE_CATALOG", old_cat, 1);
+                }
                 setenv("NZ_APPSTORE_NZAPPS", nzl, 1);
 
                 /* no Games app yet: no Emulators page in Settings */

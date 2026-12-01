@@ -23,7 +23,21 @@
 #define HOME_FILE       APPSTORE_DIR "/home.txt"        /* the Home pages' program tiles */
 #define MAX_FILE        (16 * 1024 * 1024)              /* a bigger "list" is not ours */
 #define FIELDS          9                               /* columns in a catalog row */
-#define NZ_FIELDS       10                              /* nzeus-apps.tsv: 9, or 10 with parts */
+#define NZ_FIELDS       10                              /* nzeus-apps.tsv version 1: 9, or 10 with parts */
+#define NZ_FIELDS2      11                              /* version 2: + the processor column */
+
+/* The console's processor type, the way Debian names it (dpkg --print-architecture).
+ * This program is built for it, so the compiler knows. The App Store's lists are
+ * per processor type: catalog.tsv is made for one (its first line says which), and
+ * nzeus-apps.tsv has one download per processor type. nzeus-apps.sh asks dpkg the
+ * same question. The PC preview and the PC tests stand in for the HiChip console. */
+#if defined(__aarch64__)
+#define CONSOLE_ARCH "arm64"
+#elif defined(__arm__)
+#define CONSOLE_ARCH "armhf"
+#else
+#define CONSOLE_ARCH "mipsel"                           /* (the HiChip consoles; and the PC) */
+#endif
 
 static char *text;          /* the whole file (fields are cut out of it) */
 static char *nz_text;       /* the same for nzeus-apps.tsv */
@@ -47,6 +61,28 @@ const char *as_nzapps_path(void)
 {
     const char *p = getenv("NZ_APPSTORE_NZAPPS");
     return p && *p ? p : CONSOLE_NZAPPS;
+}
+
+const char *as_arch(void)
+{
+    const char *p = getenv("NZ_APPSTORE_ARCH");
+    return p && *p ? p : CONSOLE_ARCH;
+}
+
+/* Is the catalog (its first line, ending at the first '\0' or '\n') made for this
+ * console's processor? "... arch=arm64": for that one. No "arch=" word: an older
+ * list, made only for the HiChip consoles (mipsel). */
+static int catalog_fits(const char *first_line)
+{
+    size_t end = strcspn(first_line, "\r\n");
+    const char *p = first_line, *arch = "mipsel";
+    size_t len = strlen(arch);
+    while ((p = strstr(p, " arch=")) && (size_t)(p - first_line) < end) {
+        arch = p + 6;
+        len = strcspn(arch, " \r\n");
+        p = arch;
+    }
+    return strlen(as_arch()) == len && !strncmp(arch, as_arch(), len);
 }
 
 void as_free(void)
@@ -140,16 +176,33 @@ static void read_installed(void)
     fclose(f);
 }
 
+/* a processor type in nzeus-apps.tsv: mipsel, arm64, all, ... (a-z 0-9 only) */
+static int good_arch(const char *s)
+{
+    if (!*s) return 0;
+    for (; *s; s++)
+        if (!((*s >= 'a' && *s <= 'z') || (*s >= '0' && *s <= '9'))) return 0;
+    return 1;
+}
+
 /* the NZEUS apps (nzeus-apps.tsv), after the Debian programs. All rows or
  * none: a damaged row, a bad name, or a name the Debian list has too leaves
- * the whole file out. A missing file is fine (no NZEUS apps shelf). */
+ * the whole file out. A missing file is fine (no NZEUS apps shelf).
+ * Version 1 ("#nzeus-apps 1"): every row is a download for the HiChip consoles
+ * (mipsel). Version 2 ("#nzeus-apps 2") has the processor type as its 2nd
+ * column: one row per type (mipsel, arm64), or one "all" row for every console.
+ * Only the rows for this console are listed; a name with two rows that fit
+ * here is damage too (nzeus-apps.sh would not know which one to download). */
 static void read_nzapps(void)
 {
     long size = 0;
     nz_text = read_file(as_nzapps_path(), &size);
     if (!nz_text) return;
-    int first = count, ok = (long)strlen(nz_text) == size &&
-                            !strncmp(nz_text, "#nzeus-apps 1", 13) && strchr(" \r\n", nz_text[13]);
+    int version = 0;
+    if ((long)strlen(nz_text) == size && !strncmp(nz_text, "#nzeus-apps ", 12) &&
+        strchr("12", nz_text[12]) && strchr(" \r\n", nz_text[13]))
+        version = nz_text[12] - '0';
+    int first = count, ok = version > 0;
     char *line = ok ? strchr(nz_text, '\n') : NULL;
     while (ok && line) {
         line++;
@@ -158,9 +211,27 @@ static void read_nzapps(void)
         size_t len = strlen(line);
         if (len && line[len - 1] == '\r') line[--len] = '\0';
         if (len) {
-            char *f[NZ_FIELDS];
-            int n = split_row(line, f, NZ_FIELDS);
-            if (count - first >= NZAPPS_MAX || n < FIELDS || !good_name(f[0]) || as_find(f[0]) >= 0) {
+            char *row[NZ_FIELDS2], *f[NZ_FIELDS];
+            int n = split_row(line, row, version == 2 ? NZ_FIELDS2 : NZ_FIELDS);
+            const char *arch = "mipsel";                /* (version 1: every row) */
+            if (version == 2) {                         /* (take the processor column out) */
+                if (n < FIELDS + 1 || !good_arch(row[1])) { ok = 0; break; }
+                arch = row[1];
+                f[0] = row[0];
+                for (int i = 2; i < n; i++) f[i - 1] = row[i];
+                n--;
+            } else {
+                for (int i = 0; i < n; i++) f[i] = row[i];
+            }
+            if (count - first >= NZAPPS_MAX || n < FIELDS || !good_name(f[0])) {
+                ok = 0;
+                break;
+            }
+            if (strcmp(arch, as_arch()) && strcmp(arch, "all")) {   /* another console's download */
+                line = next;
+                continue;
+            }
+            if (as_find(f[0]) >= 0) {
                 ok = 0;
                 break;
             }
@@ -217,6 +288,12 @@ int as_load(void)
      * The first line must say what this is. */
     if ((long)strlen(text) != size ||
         strncmp(text, "#nzeus-appstore 1", 17) || !strchr(" \r\n", text[17])) {   /* (or "...1" = end of file) */
+        as_free();
+        return -1;
+    }
+    /* a list made for another processor type names Debian programs (and sizes) that
+     * are not this console's: none of it could be installed here */
+    if (!catalog_fits(text)) {
         as_free();
         return -1;
     }

@@ -333,6 +333,28 @@ class FileTests(unittest.TestCase):
         self.assertEqual(rows[1][7], "")
         self.assertEqual(rows[2][8], "Zed the editor")
 
+    def test_write_catalog_for_another_processor(self):
+        """An arm64 list says so in its first line; programs tried only on the HiChip
+        console (hints) keep their command and keys but are not Tested (T) here."""
+        cands = [("ninvaders", "prog", "games", 180, "0.1", "ninvaders", "Space"),
+                 ("btop", "prog", "tools", 900, "1.2", "btop", "Monitor")]
+        tested = {"btop": {"command": "", "keys": "", "description": "", "date": "2026-12-01"}}
+        hints = {"ninvaders": {"command": "ninvaders-run", "keys": "A=space",
+                               "description": "Invaders", "date": "2026-11-28"}}
+        out = self.path("catalog-arm64.tsv")
+        bc.write_catalog(out, cands, tested, "12.15", arch="arm64", hints=hints)
+        lines = open(out, encoding="utf-8").read().split("\n")
+        self.assertTrue(lines[0].endswith(" debian=12.15 arch=arm64"), lines[0])
+        rows = {r[0]: r for r in (l.split("\t") for l in lines[1:-1])}
+        self.assertEqual(rows["ninvaders"][3:9], ["S", "180", "0.1", "ninvaders-run", "A=space", "Invaders"])
+        self.assertEqual(rows["btop"][3], "T")
+
+    def test_arches_know_their_files(self):
+        self.assertEqual(bc.ARCHES["mipsel"][0], "catalog.tsv")
+        self.assertEqual(bc.ARCHES["arm64"][0], "catalog-arm64.tsv")
+        self.assertTrue(os.path.isfile(os.path.join(
+            os.path.dirname(bc.__file__), "..", "..", *bc.ARCHES["mipsel"][1].split("/"))))
+
     def test_load_tested(self):
         with open(self.path("tested.txt"), "w", newline="\n") as f:
             f.write("# comment\n\nninvaders\tninvaders\tA=space\tNice\t2026-11-28\n"
