@@ -404,15 +404,44 @@ function Write-RkSystem([string]$Path, [string]$Release) {
 
 # ---------------------------------------------------------------- Windows disks
 
-# True for the ways an SD card reaches Windows: a USB card reader ("USB") or a laptop's
-# own card slot ("SD" or "MMC"). Never the PC's own disks (NVMe, SATA...).
-function Test-RkCardBus([string]$BusType) { return $BusType -in @("SD", "USB", "MMC") }
+# The ways a PC's OWN disks are connected (Windows' BusType names). A card can come as
+# "USB" (card reader), "SD"/"MMC" (a laptop's slot) or, with some laptop slot drivers,
+# "SCSI" or "Unknown": so the rule is "not one of the PC's own kinds", not a short list
+# of card kinds (a laptop's slot was missed that way). The system/boot disks are always
+# left out too (Get-RkCardDisks).
+$Script:PcDiskBuses = @("NVMe", "SATA", "ATA", "SAS", "RAID", "ATAPI", "SSA", "iSCSI", "Fibre Channel",
+    "Storage Spaces", "File Backed Virtual", "Microsoft Reserved")
+function Test-RkCardBus([string]$BusType) { return -not ($BusType -in $Script:PcDiskBuses) }
 
 # Disks that could be SD cards (never the PC's own disks).
 function Get-RkCardDisks {
     return @(Get-Disk | Where-Object { (Test-RkCardBus ([string]$_.BusType)) -and -not $_.IsSystem -and -not $_.IsBoot -and $_.Size -gt 0 } |
         ForEach-Object { [pscustomobject]@{ Number = $_.Number; FriendlyName = $_.FriendlyName; SizeBytes = [long]$_.Size
+            BusType = [string]$_.BusType
             Path = "\\.\PhysicalDrive$($_.Number)"; Kind = (Get-RkCardKind "\\.\PhysicalDrive$($_.Number)") } })
+}
+
+# One line per disk Windows shows, and what the installer makes of it: printed when no
+# card was found, so a photo of the screen says why. $Disks: Get-Disk's objects (or, in
+# the tests, objects with the same names plus a Path). Only reads.
+function Get-RkDiskReport($Disks = $null) {
+    if ($null -eq $Disks) { $Disks = @(Get-Disk) }
+    foreach ($d in @($Disks)) {
+        $bus = [string]$d.BusType
+        $path = if ($d.PSObject.Properties["Path"]) { $d.Path } else { "\\.\PhysicalDrive$($d.Number)" }
+        $what = if ($d.IsSystem -or $d.IsBoot) { "the PC's own Windows disk: never used" }
+            elseif (-not (Test-RkCardBus $bus)) { "the PC's own disk: never used" }
+            elseif (-not ([long]$d.Size -gt 0)) { "empty (no card in it)" }
+            else {
+                try {
+                    $k = Get-RkCardKind $path
+                    if ($k -eq "original") { "the console's ORIGINAL card" }
+                    elseif ($k -eq "nzeus") { "a card with NZEUS on it" }
+                    else { $why = Test-RkLoaderCard $path; if ($why) { "not a console card: $why" } else { "a card that starts the console (ArkOS or similar)" } }
+                } catch { "could not be read: $($_.Exception.Message)" }
+            }
+        "  disk {0}: {1}, {2}, {3:N1} GB: {4}" -f $d.Number, $d.FriendlyName, $(if ($bus) { $bus } else { "?" }), ([long]$d.Size / 1GB), $what
+    }
 }
 
 # Where Windows mounted partition 1 of disk $Number (a "\\?\Volume{...}\" path), or "".
@@ -437,4 +466,4 @@ function Get-RkBootRoot([int]$Number) {
 
 Export-ModuleMember -Function Get-Crc32, Get-RkPartitions, Get-RkCardKind, New-RkGpt, Test-RkBootArea, Save-RkConsoleFiles,
     Test-RkConsoleFiles, Get-RkConsoleMode, Test-RkLoaderCard, Save-RkLoaderOnly, Get-ReleaseSums, Write-RkNewCard,
-    Install-RkBootFiles, Write-RkSystem, Test-RkCardBus, Get-RkCardDisks, Get-RkBootRoot
+    Install-RkBootFiles, Write-RkSystem, Test-RkCardBus, Get-RkCardDisks, Get-RkDiskReport, Get-RkBootRoot

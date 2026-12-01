@@ -11,12 +11,17 @@ if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
 Import-Module (Join-Path $here "NzeusRk3326.psm1") -Force
 $release = Split-Path -Parent $here
 if (-not (Test-Path (Join-Path $release "card"))) { $release = Split-Path -Parent $release }
-function Finish([string]$text) { Write-Host ""; Write-Host $text; Write-Host ""; Read-Host "Press Enter to close" | Out-Null; exit }
+function Finish([string]$text) {
+    Write-Host ""; Write-Host $text; Write-Host ""
+    # (an Enter pressed twice before must not close the window before the message is read)
+    Start-Sleep -Milliseconds 800; try { $Host.UI.RawUI.FlushInputBuffer() } catch { }
+    Read-Host "Press Enter to close" | Out-Null; exit
+}
 try {
 
 $version = (Get-Content (Join-Path $release "card/boot/nzeus/VERSION") -Raw).Trim()
 $cards = @(Get-RkCardDisks | Where-Object { $_.Kind -eq "nzeus" })
-if ($cards.Count -eq 0) { Finish "No NZEUS card found. Put the card made by install-new-card.bat in the card reader (or take it out and put it back) and run me again. A new card? Use install-new-card.bat." }
+if ($cards.Count -eq 0) { Write-Host "What Windows shows:"; Get-RkDiskReport | ForEach-Object { Write-Host $_ }; Finish "No NZEUS card found. Put the card made by install-new-card.bat in the card reader (or take it out and put it back) and run me again. A new card? Use install-new-card.bat." }
 if ($cards.Count -gt 1) { Finish "More than one NZEUS card is plugged in. Leave only the one to update and run me again." }
 $card = $cards[0]
 Write-Host ("NZEUS Deck {0} will be put on: {1}, {2:N1} GB. Your files on it are kept." -f $version, $card.FriendlyName, ($card.SizeBytes / 1GB))

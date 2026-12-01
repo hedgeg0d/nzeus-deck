@@ -18,7 +18,14 @@ Import-Module (Join-Path $here "NzeusRk3326.psm1") -Force
 $release = Split-Path -Parent $here
 if (-not (Test-Path (Join-Path $release "card"))) { $release = Split-Path -Parent $release }
 $console = Join-Path $here "your-console"
-function Finish([string]$text) { Write-Host ""; Write-Host $text; Write-Host ""; Read-Host "Press Enter to close" | Out-Null; exit }
+function Finish([string]$text) {
+    Write-Host ""; Write-Host $text; Write-Host ""
+    # (an Enter pressed twice before must not close the window before the message is read)
+    Start-Sleep -Milliseconds 800; try { $Host.UI.RawUI.FlushInputBuffer() } catch { }
+    Read-Host "Press Enter to close" | Out-Null; exit
+}
+# What the installer saw, for a photo when no card was found
+function Show-Disks { Write-Host ""; Write-Host "What Windows shows:"; Get-RkDiskReport | ForEach-Object { Write-Host $_ } }
 function Pick($list, [string]$what) {
     if ($list.Count -eq 1) { return $list[0] }
     Write-Host "More than one $what is plugged in:"
@@ -50,7 +57,7 @@ if (Test-RkConsoleFiles $console) {
         # No original card. A card that starts this console with another system (e.g.
         # ArkOS4Clone) has a start-up loader NZEUS can borrow: only reading it.
         $others = @($all | Where-Object { $_.Kind -ne "nzeus" -and -not (Test-RkLoaderCard $_.Path) })
-        if ($others.Count -eq 0) { Finish "No R36S RK3326 card found. Put the console's original card in the card reader (or take it out and put it back) and run me again. Original card gone? A card that starts this console with ArkOS4Clone works too." }
+        if ($others.Count -eq 0) { Show-Disks; Finish "No R36S RK3326 card found. Put the console's original card in the card reader (or take it out and put it back) and run me again. Original card gone? A card that starts this console with ArkOS4Clone works too." }
         $card = Pick $others "card that starts the console"
         Write-Host ""
         Write-Host ("This is not the console's original card ({0}, {1:N1} GB), but it has a start-up loader for this" -f $card.FriendlyName, ($card.SizeBytes / 1GB))
@@ -73,10 +80,11 @@ Write-Host ""
 Write-Host "Step 2 of 2: put the NEW SD card in the card reader (16 GB or bigger)."
 Read-Host "Press Enter when it's in" | Out-Null
 $disks = @(Get-RkCardDisks | Where-Object { $_.SizeBytes -ge 15GB })
-if ($disks.Count -eq 0) { Finish "No SD card of 16 GB or bigger found. Put the new card in the card reader (or take it out and put it back) and run me again." }
+if ($disks.Count -eq 0) { Show-Disks; Finish "No SD card of 16 GB or bigger found. Put the new card in the card reader (or take it out and put it back) and run me again." }
 $disk = Pick $disks "card"
 Write-Host ""
 Write-Host ("This card will be ERASED: {0}, {1:N1} GB. Everything on it is deleted." -f $disk.FriendlyName, ($disk.SizeBytes / 1GB))
+if ($disk.BusType -notin @("USB", "SD", "MMC")) { Write-Host ("(Windows says it is connected as `"{0}`": check the name and size above are your SD card's.)" -f $disk.BusType) }
 if ($disk.Kind -eq "original") { Write-Host "WARNING: this card has the console's own system on it. If it is your ORIGINAL card, stop now (just press Enter)." }
 elseif ($disk.Kind -eq "nzeus") { Write-Host "(This card already has NZEUS on it. To keep your files and only update NZEUS, use install.bat instead.)" }
 elseif (-not (Test-RkLoaderCard $disk.Path)) { Write-Host "WARNING: this card has a system that starts the console (ArkOS or similar). If it is the card you use in the console, stop now (just press Enter)." }

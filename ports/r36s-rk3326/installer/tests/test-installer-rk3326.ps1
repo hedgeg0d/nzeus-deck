@@ -167,9 +167,27 @@ try {
     $sw = Join-Path $tmp "switch"; [void](Save-RkLoaderOnly $ark $sw); [void](Save-RkConsoleFiles $orig $sw)
     Check "original_card_replaces_loader_only" ((Get-RkConsoleMode $sw) -eq "maker" -and (Test-RkConsoleFiles $sw) -eq "")
 
-    # ---- 4c) card slots: a USB card reader and a laptop's own SD slot, never the PC's disks
-    Check "bus_usb_sd_mmc_are_card_slots" ((Test-RkCardBus "USB") -and (Test-RkCardBus "SD") -and (Test-RkCardBus "MMC"))
-    Check "bus_pc_disks_are_not" (-not (Test-RkCardBus "NVMe") -and -not (Test-RkCardBus "SATA") -and -not (Test-RkCardBus "RAID") -and -not (Test-RkCardBus ""))
+    # ---- 4c) card slots: a USB card reader and a laptop's own slot (whatever its driver
+    # calls it), never the PC's own disks
+    Check "bus_card_slots_are_listed" ((Test-RkCardBus "USB") -and (Test-RkCardBus "SD") -and (Test-RkCardBus "MMC") -and
+        (Test-RkCardBus "SCSI") -and (Test-RkCardBus "Unknown") -and (Test-RkCardBus ""))
+    Check "bus_pc_disks_are_not" (-not (Test-RkCardBus "NVMe") -and -not (Test-RkCardBus "SATA") -and -not (Test-RkCardBus "RAID") -and
+        -not (Test-RkCardBus "SAS") -and -not (Test-RkCardBus "ATA") -and -not (Test-RkCardBus "Storage Spaces") -and -not (Test-RkCardBus "File Backed Virtual"))
+    # the "what Windows shows" lines (a photo of them says why no card was found)
+    $fake = @(
+        [pscustomobject]@{ Number = 0; FriendlyName = "PC disk"; BusType = "NVMe"; Size = 2TB; IsSystem = $true; IsBoot = $true; Path = $notcard },
+        [pscustomobject]@{ Number = 1; FriendlyName = "data disk"; BusType = "SATA"; Size = 1TB; IsSystem = $false; IsBoot = $false; Path = $notcard },
+        [pscustomobject]@{ Number = 2; FriendlyName = "empty slot"; BusType = "USB"; Size = 0; IsSystem = $false; IsBoot = $false; Path = $notcard },
+        [pscustomobject]@{ Number = 3; FriendlyName = "laptop slot"; BusType = "SD"; Size = 16GB; IsSystem = $false; IsBoot = $false; Path = $ark },
+        [pscustomobject]@{ Number = 4; FriendlyName = "stick"; BusType = "USB"; Size = 1GB; IsSystem = $false; IsBoot = $false; Path = $notcard },
+        [pscustomobject]@{ Number = 5; FriendlyName = "reader"; BusType = "USB"; Size = 20GB; IsSystem = $false; IsBoot = $false; Path = $orig },
+        [pscustomobject]@{ Number = 6; FriendlyName = "nz"; BusType = "SCSI"; Size = 16GB; IsSystem = $false; IsBoot = $false; Path = $card })
+    $rep = @(Get-RkDiskReport $fake)
+    Check "report_one_line_per_disk" ($rep.Count -eq 7) ($rep -join " | ")
+    Check "report_says_why" ($rep[0] -like "*disk 0: PC disk, NVMe*Windows disk: never used" -and $rep[1] -like "*PC's own disk: never used" -and
+        $rep[2] -like "*empty (no card in it)" -and $rep[3] -like "*laptop slot, SD*a card that starts the console*" -and
+        $rep[4] -like "*not a console card: no Rockchip start-up loader*" -and $rep[5] -like "*ORIGINAL card" -and $rep[6] -like "*a card with NZEUS on it") ($rep -join " | ")
+    Check "report_only_reads" ((Get-Sha $ark) -eq $arkSha -and (Get-Sha $orig) -eq $origSha)
 
     # ---- 5) the boot files (a folder stands in for the mounted boot partition)
     $root = Join-Path $tmp "bootroot"; New-Item -ItemType Directory "$root\extlinux" -Force | Out-Null
