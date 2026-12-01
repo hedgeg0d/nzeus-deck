@@ -260,8 +260,14 @@ $jobScript = {
             $diskNumber = if ($job.Fake) { -1 } else { $job.Number }
             Write-RkNewCard -Path $job.Path -SizeBytes $job.Size -ConsoleDir $job.Console -Release $job.Release -DiskNumber $diskNumber
             $sync.What = "Waiting for Windows to mount the boot partition"; $sync.Fraction = 1
-            $root = if ($job.Fake) { $job.BootRoot } else { Get-RkBootRoot $job.Number }
-            if (-not $root) { throw "the card was written, but Windows did not show its boot partition. Take the card out, put it back and run install.bat." }
+            $mountError = ""
+            $root = if ($job.Fake) { $job.BootRoot } else { Get-RkBootRoot $job.Number -MountError ([ref]$mountError) }
+            if (-not $root) {
+                $details = if ($mountError) { " ($mountError)" } else { "" }
+                $retry = if ($job.Mode -eq "loader-only") { "Keep ArkOS aside. Reinsert only the spare and run install-new-card.bat. Type ERASE only for that spare." }
+                         else { "Take the card out, put it back and run install.bat." }
+                throw "the card was written, but Windows did not show its boot partition$details. $retry"
+            }
             $sync.What = "Copying the NZEUS start-up files"
             try { $sync.Result = Install-RkBootFiles -Root $root -Release $job.Release -BootIni:($job.Mode -eq "loader-only") }
             catch { throw "Copying the NZEUS start-up files: $($_.Exception.Message)" }

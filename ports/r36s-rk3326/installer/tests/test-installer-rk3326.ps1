@@ -47,6 +47,40 @@ try {
     }
     Check "target_prepare_propagates_clear_disk_error" ($preparation -like '*Clearing partitions on disk 999*simulated storage access denied*') $preparation
 
+    # Simulate asynchronous Windows mounting without querying or changing any real disks.
+    $mount = & (Get-Module NzeusRk3326) {
+        $state = @{ Poll = 0; Assigned = $false; Deny = $false }
+        function Update-Disk { [CmdletBinding()] param([int]$Number) $state.Poll++ }
+        function Get-Partition {
+            [CmdletBinding()] param([int]$DiskNumber, [int]$PartitionNumber)
+            if ($state.Poll -eq 1) { Write-Error 'simulated partition not visible yet'; return }
+            [pscustomobject]@{ DriveLetter = if ($state.Assigned) { 'X' } else { [char]0 } }
+        }
+        function Add-PartitionAccessPath {
+            [CmdletBinding()] param([Parameter(ValueFromPipeline)]$Partition, [switch]$AssignDriveLetter)
+            if ($state.Deny) { Write-Error 'simulated drive-letter access denied'; return }
+            $state.Assigned = $true
+        }
+        function Get-Volume {
+            [CmdletBinding()] param([Parameter(ValueFromPipeline)]$Partition)
+            [pscustomobject]@{ FileSystem = 'FAT32' }
+        }
+        function Start-Sleep { param([int]$Milliseconds) }
+        $transient = ""
+        $root = Get-RkBootRoot 999 -MountError ([ref]$transient)
+        $firstPolls = $state.Poll
+        $state.Poll = 0
+        $state.Assigned = $false
+        $state.Deny = $true
+        $permanent = ""
+        $failedRoot = Get-RkBootRoot 999 -MountError ([ref]$permanent)
+        [pscustomobject]@{ Root = $root; Transient = $transient; FirstPolls = $firstPolls
+            FailedRoot = $failedRoot; Permanent = $permanent; FinalPolls = $state.Poll }
+    }
+    Check "boot_mount_retries_and_assigns_a_drive_letter" ($mount.Root -eq 'X:\' -and -not $mount.Transient -and $mount.FirstPolls -eq 2)
+    Check "boot_mount_reports_windows_error_after_retries" (-not $mount.FailedRoot -and $mount.FinalPolls -eq 30 -and
+        $mount.Permanent -like '*simulated drive-letter access denied*') $mount.Permanent
+
     # ---- 1) the partition table
     $cardSectors = [long](15931539456 / 512)                       # a typical "16 GB" card
     $g = New-RkGpt $cardSectors

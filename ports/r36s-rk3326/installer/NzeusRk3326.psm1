@@ -523,22 +523,30 @@ function Get-RkDiskReport($Disks = $null) {
     }
 }
 
-# Where Windows mounted partition 1 of disk $Number (a "\\?\Volume{...}\" path), or "".
 # Where Windows mounted partition 1 of disk $Number, as a drive ("E:\"), or "".
 # (A drive letter is given if Windows didn't: PowerShell 5.1 handles "\\?\Volume" paths badly.)
-function Get-RkBootRoot([int]$Number) {
+# Keep transient storage errors quiet while waiting. Give the caller the Windows error on failure.
+function Get-RkBootRoot([int]$Number, [ref]$MountError) {
+    $refreshErrors = @()
+    $mountErrors = @()
     for ($i = 0; $i -lt 30; $i++) {
-        Update-Disk -Number $Number -ErrorAction SilentlyContinue
-        $part = Get-Partition -DiskNumber $Number -PartitionNumber 1 -ErrorAction SilentlyContinue
+        Update-Disk -Number $Number -ErrorAction SilentlyContinue -ErrorVariable refreshErrors
+        $part = Get-Partition -DiskNumber $Number -PartitionNumber 1 -ErrorAction SilentlyContinue -ErrorVariable +mountErrors
         if ($part) {
             if (-not $part.DriveLetter -or $part.DriveLetter -eq [char]0) {
-                $part | Add-PartitionAccessPath -AssignDriveLetter -ErrorAction SilentlyContinue
-                $part = Get-Partition -DiskNumber $Number -PartitionNumber 1 -ErrorAction SilentlyContinue
+                $part | Add-PartitionAccessPath -AssignDriveLetter -ErrorAction SilentlyContinue -ErrorVariable +mountErrors
+                $part = Get-Partition -DiskNumber $Number -PartitionNumber 1 -ErrorAction SilentlyContinue -ErrorVariable +mountErrors
             }
-            $v = $part | Get-Volume -ErrorAction SilentlyContinue
-            if ($v -and $v.FileSystem -like "FAT*" -and $part.DriveLetter -and $part.DriveLetter -ne [char]0) { return "$($part.DriveLetter):\" }
+            if ($part -and $part.DriveLetter -and $part.DriveLetter -ne [char]0) {
+                $v = $part | Get-Volume -ErrorAction SilentlyContinue -ErrorVariable +mountErrors
+                if ($v -and $v.FileSystem -like "FAT*") { return "$($part.DriveLetter):\" }
+            }
         }
         Start-Sleep -Milliseconds 500
+    }
+    if ($MountError) {
+        if ($mountErrors) { $MountError.Value = $mountErrors[-1].Exception.Message }
+        elseif ($refreshErrors) { $MountError.Value = $refreshErrors[-1].Exception.Message }
     }
     return ""
 }
