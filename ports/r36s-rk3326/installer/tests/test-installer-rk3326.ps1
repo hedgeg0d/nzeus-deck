@@ -175,6 +175,46 @@ try {
     $m = ""; try { Write-RkNewCard -Path $card2 -ConsoleDir (Join-Path $tmp "none") -Release $rel } catch { $m = $_.Exception.Message }
     Check "new_card_needs_console_files" ($m -like "*not saved yet*") $m
 
+    # A standalone release uses only its own boot files and the target card.
+    Check "old_release_has_no_standalone_mode" (-not (Test-RkStandaloneRelease $rel))
+    $standalone = Join-Path $rel "card/standalone"
+    $areaFile = Join-Path $tmp "standalone-area.bin"
+    $area = New-Object byte[] (32734 * 512)
+    $area[(64 - 34) * 512] = 0x6e
+    [IO.File]::WriteAllBytes($areaFile, $area)
+    $bootFile = Join-Path $tmp "standalone-boot.img"
+    New-SparseFile $bootFile (500MB)
+    $fs = [IO.File]::Open($bootFile, "Open", "ReadWrite")
+    try { $fs.Write($bempty, 0, $bempty.Length) } finally { $fs.Close() }
+    $areaSum = "$(Get-Sha $areaFile)  card/standalone/bootarea.bin"
+    $bootSum = "$(Get-Sha $bootFile)  card/standalone/boot.img"
+    Add-Content -LiteralPath "$rel\card\SHA256SUMS" -Value @($areaSum, $bootSum) -Encoding ASCII
+    Check "standalone_manifest_detected_before_payload_exists" (Test-RkStandaloneRelease $rel)
+    $standCard = Join-Path $tmp "standalone-card.img"
+    New-SparseFile $standCard ($cardSectors * 512)
+    $fs = [IO.File]::Open($standCard, "Open", "ReadWrite")
+    try { $fs.WriteByte(0xAB); $fs.Position = 24576L * 512; $fs.WriteByte(0xBC) } finally { $fs.Close() }
+    $m = ""; try { Write-RkNewCard -Path $standCard -Standalone -Release $rel } catch { $m = $_.Exception.Message }
+    Check "standalone_missing_payload_leaves_card_untouched" ($m -like "*bootarea.bin.gz*missing*" -and (Bytes $standCard 0 1)[0] -eq 0xAB) $m
+    New-Item -ItemType Directory -Force $standalone | Out-Null
+    Gzip $areaFile (Join-Path $standalone "bootarea.bin.gz")
+    Gzip $bootFile (Join-Path $standalone "boot.img.gz")
+    Set-Content -LiteralPath "$rel\card\SHA256SUMS" -Value ($lines + @($areaSum, "$('0' * 64)  card/standalone/boot.img")) -Encoding ASCII
+    $m = ""; try { Write-RkNewCard -Path $standCard -Standalone -Release $rel } catch { $m = $_.Exception.Message }
+    Check "standalone_bad_boot_hash_leaves_card_untouched" ($m -like "*boot.img.gz*SHA-256*" -and (Bytes $standCard 0 1)[0] -eq 0xAB) $m
+    Set-Content -LiteralPath "$rel\card\SHA256SUMS" -Value ($lines + @($areaSum, $bootSum)) -Encoding ASCII
+    Gzip "$rel\card\boot\nzeus\Image" (Join-Path $standalone "bootarea.bin.gz")
+    $m = ""; try { Write-RkNewCard -Path $standCard -Standalone -Release $rel } catch { $m = $_.Exception.Message }
+    Check "standalone_short_bootarea_leaves_card_untouched" ($m -like "*bootarea.bin.gz*wrong size*" -and (Bytes $standCard 0 1)[0] -eq 0xAB) $m
+    Gzip $areaFile (Join-Path $standalone "bootarea.bin.gz")
+    Write-RkNewCard -Path $standCard -Standalone -Release $rel
+    $written = Bytes $standCard (34L * 512) $area.Length
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { $actual = ($sha.ComputeHash($written) | ForEach-Object { $_.ToString("x2") }) -join "" } finally { $sha.Dispose() }
+    Check "standalone_writes_and_replaces_entire_reserved_region" ($actual -eq (Get-Sha $areaFile))
+    Check "standalone_writes_boot_without_a_source_card" ((Get-RkCardKind $standCard) -eq "nzeus" -and
+        (Bytes $standCard (32768L * 512 + 510) 1)[0] -eq 0x55)
+
     # ---- 4b) original card gone: borrow the start-up loader of a card that starts the
     # console (an ArkOS4Clone-style card: old MBR table, loader at the usual sectors)
     $ark = Join-Path $tmp "arkos.img"; New-SparseFile $ark ([long]16GB)

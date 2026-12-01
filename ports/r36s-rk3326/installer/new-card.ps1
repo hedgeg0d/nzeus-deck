@@ -1,10 +1,7 @@
 # new-card.ps1 - puts NZEUS Deck on a NEW SD card for the R36S with a Rockchip RK3326
 # (board R36S-V12, e.g. XRetro Engine XRE3326W). Started by install-new-card.bat.
-# Step 1 copies the console's start-up files off its ORIGINAL card, which is only read:
-#   the start-up loader (the maker's U-Boot) and the boot partition (logo, battery pictures).
-#   NZEUS can't include those. They are kept in installer\your-console for more cards.
-# Step 2 erases the new card (16 GB or bigger) and writes NZEUS on it, every part checked.
-# The original card keeps the console's own system.
+# A new card (16 GB or bigger) is erased and written, then read back and checked.
+# Use the ZIP's start-up files or choose a working card as a read-only source.
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 # Writing a card directly needs administrator rights: ask Windows once.
@@ -38,11 +35,18 @@ try {
 
 $version = (Get-Content (Join-Path $release "card/boot/nzeus/VERSION") -Raw).Trim()
 Write-Host "NZEUS Deck $version on a NEW SD card, for the R36S with a Rockchip RK3326 (board R36S-V12)."
-Write-Host "Your console's original card is only read, never changed."
 Write-Host ""
 
-# Step 1: the console's start-up files, from the original card (once; kept for more cards)
-if (Test-RkConsoleFiles $console) {
+$standalone = Test-RkStandaloneRelease $release
+if ($standalone) {
+    $choice = Read-Host "Press Enter to use the ZIP with a spare card, or type SOURCE to use a working card's start-up files"
+    $standalone = $choice -ne "SOURCE"
+}
+
+# Optional read-only source for releases that bundle their own start-up files.
+if ($standalone) {
+    Write-Host "Using the start-up files included in the ZIP. Keep your working card aside."
+} elseif (Test-RkConsoleFiles $console) {
     Write-Host "Step 1 of 2: put your console's ORIGINAL SD card (the one it came with) in the card reader."
     Read-Host "Press Enter when it's in" | Out-Null
     $all = @(Get-RkCardDisks)
@@ -73,11 +77,11 @@ if (Test-RkConsoleFiles $console) {
 } else {
     Write-Host "Step 1 of 2: done before (the console's start-up files are in installer\your-console)."
 }
-$mode = Get-RkConsoleMode $console
+$mode = if ($standalone) { "standalone" } else { Get-RkConsoleMode $console }
 
-# Step 2: the new card
+# The selected target is the only card that is erased.
 Write-Host ""
-Write-Host "Step 2 of 2: put the NEW SD card in the card reader (16 GB or bigger)."
+Write-Host "Put the NEW SD card in the card reader (16 GB or bigger)."
 Read-Host "Press Enter when it's in" | Out-Null
 $disks = @(Get-RkCardDisks | Where-Object { Test-RkCardSize $_.SizeBytes })
 if ($disks.Count -eq 0) { Show-Disks; Finish "No SD card of 16 GB or bigger found. Put the new card in the card reader (or take it out and put it back) and run me again." }
@@ -92,7 +96,8 @@ $ok = Read-Host "Type ERASE and press Enter to continue"
 if ($ok -cne "ERASE") { Finish "Nothing was changed." }
 
 Write-Host "Preparing and writing NZEUS (about 9 GB, then it is all read back and checked). Don't take the card out..."
-Write-RkNewCard -Path $disk.Path -SizeBytes $disk.SizeBytes -ConsoleDir $console -Release $release -DiskNumber $disk.Number
+Write-RkNewCard -Path $disk.Path -SizeBytes $disk.SizeBytes -ConsoleDir $console -Release $release -DiskNumber $disk.Number -Standalone:$standalone
+if ($standalone) { Finish "Done: NZEUS Deck $version is on the new card. Put it in the console's OS slot (TF1) and switch it on. The first start takes about a minute longer." }
 $mountError = ""
 $root = Get-RkBootRoot $disk.Number -MountError ([ref]$mountError)
 if (-not $root) {

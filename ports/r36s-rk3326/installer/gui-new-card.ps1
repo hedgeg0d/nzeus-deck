@@ -1,9 +1,8 @@
 # gui-new-card.ps1 - the NZEUS Deck installer WINDOW for the R36S with a Rockchip RK3326
 # (board R36S-V12). Started by install-new-card.bat. Does what new-card.ps1 does (the
 # text version, still there), with the same tested functions from NzeusRk3326.psm1:
-#   1. the console's start-up files, off its ORIGINAL card (only read), or only the
-#      start-up loader off a card that starts the console with ArkOS4Clone (only read)
-#   2. a NEW card (16 GB or more) is erased and NZEUS is written on it, every part checked
+# A NEW card (16 GB or more) is erased and NZEUS is written on it, every part checked.
+# Use the ZIP's start-up files or choose a working card as a read-only source.
 # NZEUS LAB look: black, white, ONE cyan (#00d7ea), JetBrains Mono, the approved bolt and
 # wordmark (gui\). The slow parts run in a second PowerShell so the window never freezes.
 #
@@ -36,6 +35,8 @@ $console = Join-Path $here "your-console"
 if ($env:NZ_RK_RELEASE) { $release = $env:NZ_RK_RELEASE }
 if ($env:NZ_RK_CONSOLE_DIR) { $console = $env:NZ_RK_CONSOLE_DIR }
 $version = (Get-Content (Join-Path $release "card/boot/nzeus/VERSION") -Raw).Trim()
+$standaloneRelease = Test-RkStandaloneRelease $release
+$script:useStandalone = $false
 
 # ---------------------------------------------------------------- the look
 $C = @{ Bg = [Drawing.Color]::FromArgb(0, 0, 0); Panel = [Drawing.Color]::FromArgb(9, 13, 15)
@@ -148,16 +149,20 @@ function Show-Page([string]$name) {
 $pWelcome = New-Page "welcome" "" "Install NZEUS Deck"
 $pWelcome.Controls.Add((New-Label "For the R36S with a Rockchip RK3326 (board R36S-V12)." 36 98 748 24 (Font 11) $C.Muted))
 $pWelcome.Controls.Add((New-Label "You need" 36 150 748 24 (Font 11 -Bold) $C.White))
-$pWelcome.Controls.Add((New-Label ("1   The console's ORIGINAL SD card, or a card that starts the console with ArkOS4Clone.`n" +
+$needs = if ($standaloneRelease) { "A spare microSD card of 16 GB or more. It will be erased.`n`nStart uses the boot files included in this ZIP." }
+else { "1   The console's ORIGINAL SD card, or a card that starts the console with ArkOS4Clone.`n" +
     "    It is only read, never changed.`n`n" +
-    "2   A spare microSD card of 16 GB or more. It will be erased.") 36 182 748 110 (Font 11) $C.White))
+    "2   A spare microSD card of 16 GB or more. It will be erased." }
+$pWelcome.Controls.Add((New-Label $needs 36 182 748 110 (Font 11) $C.White))
 $welcomeNote = New-Label "" 36 318 748 48 (Font 10) $C.Cyan
 $pWelcome.Controls.Add($welcomeNote)
+$bSourceOption = New-Button "Use a working card instead" 36 440 320
+$bSourceOption.Visible = $standaloneRelease
 $bStart = New-Button "Start" 624 440 160 -Main
-$pWelcome.Controls.Add($bStart)
+$pWelcome.Controls.AddRange(@($bSourceOption, $bStart))
 
 # ---- page: the console's card
-$pSource = New-Page "source" "STEP 1 OF 2" "The console's card"
+$pSource = New-Page "source" "" "The console's card"
 $pSource.Controls.Add((New-Label "Put the console's original card (or your ArkOS4Clone card) in the card reader, then press Refresh." 36 98 748 44 (Font 11) $C.Muted))
 $listSource = New-CardList 36 150 748 210
 $pSource.Controls.Add($listSource)
@@ -173,7 +178,7 @@ $bUse = New-Button "Use this card" 584 440 200 -Main
 $pSource.Controls.AddRange(@($bRefresh1, $bUse))
 
 # ---- page: the new card
-$pTarget = New-Page "target" "STEP 2 OF 2" "The new card"
+$pTarget = New-Page "target" "" "The new card"
 $targetTop = New-Label "Put the spare card (16 GB or more) in the card reader, then press Refresh." 36 98 748 44 (Font 11) $C.Muted
 $pTarget.Controls.Add($targetTop)
 $listTarget = New-CardList 36 150 748 210
@@ -258,7 +263,12 @@ $jobScript = {
         elseif ($job.Kind -eq "save-loader") { $sync.What = "Reading the card's start-up loader"; $sync.Result = Save-RkLoaderOnly $job.Path $job.Console }
         else {
             $diskNumber = if ($job.Fake) { -1 } else { $job.Number }
-            Write-RkNewCard -Path $job.Path -SizeBytes $job.Size -ConsoleDir $job.Console -Release $job.Release -DiskNumber $diskNumber
+            $standalone = $job.Mode -eq "standalone"
+            Write-RkNewCard -Path $job.Path -SizeBytes $job.Size -ConsoleDir $job.Console -Release $job.Release -DiskNumber $diskNumber -Standalone:$standalone
+            if ($standalone) {
+                $sync.Result = (Get-Content (Join-Path $job.Release "card/boot/nzeus/VERSION") -Raw).Trim()
+                return
+            }
             $sync.What = "Waiting for Windows to mount the boot partition"; $sync.Fraction = 1
             $mountError = ""
             $root = if ($job.Fake) { $job.BootRoot } else { Get-RkBootRoot $job.Number -MountError ([ref]$mountError) }
@@ -308,9 +318,17 @@ function Show-Error([string]$message, [string]$backTo) {
 }
 
 # ---------------------------------------------------------------- what the buttons do
-$bStart.Add_Click({
+$chooseConsoleSource = {
+    $script:useStandalone = $false
     if (Test-RkConsoleFiles $console) { Show-Page "source"; Update-SourceList }
     else { Show-Page "target"; Update-TargetList }
+}
+$bSourceOption.Add_Click($chooseConsoleSource)
+$bStart.Add_Click({
+    if ($standaloneRelease) {
+        $script:useStandalone = $true
+        Show-Page "target"; Update-TargetList
+    } else { & $chooseConsoleSource }
 })
 $bRefresh1.Add_Click({ Update-SourceList })
 $listSource.Add_SelectedIndexChanged({
@@ -340,13 +358,13 @@ $check = { $bWrite.Enabled = [bool]$listTarget.SelectedItem -and ($eraseBox.Text
 $eraseBox.Add_TextChanged($check); $listTarget.Add_SelectedIndexChanged($check)
 $bWrite.Add_Click({
     $row = $listTarget.SelectedItem; if (-not $row -or $eraseBox.Text -cne "ERASE") { return }
-    $mode = Get-RkConsoleMode $console
+    $mode = if ($script:useStandalone) { "standalone" } else { Get-RkConsoleMode $console }
     Show-Page "work"; $workTitle.Text = "Writing NZEUS"; $workNote.Text = "Don't take the card out. This takes a few minutes: every part is read back and checked."
     Start-Work @{ Kind = "write"; Path = $row.Disk.Path; Number = $row.Disk.Number; Size = $row.Disk.SizeBytes; Fake = $fake
                   BootRoot = $row.Disk.BootRoot; Console = $console; Release = $release; Mode = $mode } {
         if ($sync.Error) { Show-Error $sync.Error "target"; return }
         $text = "NZEUS Deck $($sync.Result) is on the new card.`n`nPut it in the console's OS slot (TF1) and switch it on. The first start takes about a minute longer: the card's free space is set up then."
-        if ((Get-RkConsoleMode $console) -eq "loader-only") { $text += "`n`nTEST: made with a borrowed start-up loader. If the screen stays black or shows an error, take a photo and put your other card back: it was not changed." }
+        if (-not $script:useStandalone -and (Get-RkConsoleMode $console) -eq "loader-only") { $text += "`n`nTEST: made with a borrowed start-up loader. If the screen stays black or shows an error, take a photo and put your other card back: it was not changed." }
         Show-End "Done" $text ""
     }
 })
@@ -363,7 +381,8 @@ $form.Add_FormClosing({
 
 # ---------------------------------------------------------------- start
 if (-not (Test-RkConsoleFiles $console)) {
-    $welcomeNote.Text = "The console's start-up files were saved before (installer\your-console): Start goes straight to the new card."
+    $welcomeNote.Text = if ($standaloneRelease) { "A working card's start-up files are saved for the optional install." }
+                       else { "The console's start-up files were saved before (installer\your-console): Start goes straight to the new card." }
 }
 Show-Page "welcome"
 if (-not $NoShow) { [void]$form.ShowDialog() }

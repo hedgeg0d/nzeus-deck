@@ -36,7 +36,13 @@ board's marking before installing.
 - **Headphone sound**: jack detection works; sound through headphones not tried.
 - The battery level reads high until the battery has been charged full once.
 
-## Install
+## Blank-card test build
+
+The local RK3326 test ZIP for board R36S-V12 includes its own U-Boot loader. On Windows, extract the ZIP, insert only the spare microSD (16 GB or more), then run `install-new-card.bat`. Choose **Start**, select the spare, type **ERASE**, and select **Write NZEUS**. Once **Done** appears, eject the card and boot it from TF1 / OS. Cancel any Windows format prompt.
+
+The installer also has a **Use a working card instead** option for the original-card and ArkOS4Clone paths. The packaged-loader path requires a first cold-boot test on the R36S-V12 before release.
+
+## Install the published beta 5 release
 
 You need a Windows PC, the console's **original SD card** (only read, never
 changed) and a **spare microSD card of 16 GB or more** (erased).
