@@ -3001,6 +3001,37 @@ int main(int argc, char **argv)
                 console_conf_clear();
                 unlink(cf); unlink(vf2);
             }
+            /* the battery: percent, or bars only (console.conf battery_display = a console
+             * without a fuel gauge; Settings > Appearance > Battery can change it) */
+            {
+                const char *cf = "/tmp/fake_console_battery.conf";
+                char t[64];
+                settings_set("battery_display", "auto");
+                console_conf_clear();
+                home_battery_text(t, sizeof t, 48, 0);
+                check(strstr(t, "48%") != NULL, "Battery: without console.conf it shows the percent (48%)");
+                f = fopen(cf, "w");
+                if (f) { fputs("battery_display = bars\n", f); fclose(f); }
+                console_conf_load(cf);
+                home_battery_text(t, sizeof t, 48, 0);
+                check(t[0] && !strchr(t, '%') && home_battery_level(48) == 2,
+                      "Battery: console.conf battery_display = bars shows the battery sign only (level 2 of 4 at 48%)");
+                settings_set("battery_display", "percent");
+                home_battery_text(t, sizeof t, 48, 1);
+                check(strstr(t, "48%") != NULL && strstr(t, LV_SYMBOL_CHARGE) != NULL,
+                      "Battery: Settings > Appearance > Battery = Percent wins over console.conf (and charging still shows)");
+                settings_set("battery_display", "bars");
+                console_conf_clear();
+                home_battery_text(t, sizeof t, 48, 0);
+                check(t[0] && !strchr(t, '%'), "Battery: Settings = Bars wins on a console whose console.conf says nothing");
+                home_battery_text(t, sizeof t, -1, 0);
+                check(t[0] == 0, "Battery: an unknown level still shows nothing");
+                check(home_battery_level(100) == 4 && home_battery_level(81) == 4 && home_battery_level(80) == 3 &&
+                      home_battery_level(11) == 1 && home_battery_level(10) == 0 && home_battery_level(0) == 0,
+                      "Battery: the 5 battery signs change at 80, 55, 30 and 10 percent");
+                settings_set("battery_display", "auto");
+                unlink(cf);
+            }
             sysinfo_version_file = "/sdcard/nzeus/VERSION";
             tap(3);                                    /* DOWN: Power (the last) */
         }

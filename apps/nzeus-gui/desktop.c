@@ -1118,6 +1118,8 @@ static void tray_clicked(lv_event_t *e)
     }
     case TRAY_BATTERY:
         if (tray_battery < 0) snprintf(msg, sizeof msg, "Battery: not known");
+        else if (home_battery_bars())
+            snprintf(msg, sizeof msg, "Battery: %d of 4 bars%s", home_battery_level(tray_battery), tray_charging ? ", charging" : "");
         else snprintf(msg, sizeof msg, "Battery: %d %%%s", tray_battery, tray_charging ? ", charging" : "");
         break;
     default: {                                     /* the clock: today's date */
