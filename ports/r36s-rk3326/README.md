@@ -1,5 +1,8 @@
 # R36S (RK3326) port: plan
 
+**What works today and how to install it: [STATUS.md](STATUS.md).** The plan below
+is how the port was built.
+
 How this port will be built, step by step. Each step ends in something that can be
 checked. Nothing here writes to a console's original SD card: all tests use a
 separate test card, and the original card is backed up first.

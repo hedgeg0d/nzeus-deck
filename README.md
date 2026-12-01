@@ -2,7 +2,9 @@
 
 Turn an R36S V2.7 clone into a pocket Linux computer. NZEUS Deck runs Linux 7.2 and Debian 12 from an SD card. It gives the console a desktop, a terminal, and tools you can use with its buttons.
 
-**Check your model first.** This beta is for the **HiChip E3100** R36S V2.7 clone, with **HC16E3100V20** printed on the board. The Rockchip R36S and older V2.6 clone are unsupported.
+**Check your model first.** This beta is for the **HiChip E3100** R36S V2.7 clone, with **HC16E3100V20** printed on the board. The older V2.6 clone is unsupported.
+
+**New: a second console.** Boards with a **Rockchip RK3326** marked **R36S-V12** (tested on the XRetro Engine XRE3326W) have their own download: [v1.0-beta.5-rk3326](https://github.com/nzeuslab/nzeus-deck/releases/tag/v1.0-beta.5-rk3326). Wi-Fi with an RTL8821CU dongle and the App Store work; Retro Games is not ready for it yet. [What works and how to install it](ports/r36s-rk3326/STATUS.md). Other Rockchip R36S boards have not been tried.
 
 [**Download the latest release**](https://github.com/nzeuslab/nzeus-deck/releases/latest) · [Full install guide](INSTALL.md) · [Report a bug](https://github.com/nzeuslab/nzeus-deck/issues/new/choose)
 
