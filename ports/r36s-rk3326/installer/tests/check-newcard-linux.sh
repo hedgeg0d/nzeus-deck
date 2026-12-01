@@ -1,5 +1,5 @@
 #!/bin/bash
-# check-newcard-linux.sh OUT_DIR - Linux's view of the card image that
+# check-newcard-linux.sh OUT_DIR [loader-only] - Linux's view of the card image that
 # test-installer-rk3326-fullsize.ps1 wrote (OUT_DIR/newcard.img), then the console's
 # first start simulated: nzeus-datamount makes the data area new over its partition.
 # Read-only on the card image except the data area copy it makes new. Needs sudo (loop).
@@ -21,8 +21,24 @@ ok "GPT: boot 32768+500M (bootable), root 1056768+8G, nzdata to the end" \
 # p1 = the console's boot partition (the boot files are added by Windows later, checked by the .ps1)
 P1=$(sudo -n losetup -r -f --show -o $((32768*512)) --sizelimit $((1024000*512)) "$I"); L="$L $P1"
 mkdir -p /tmp/nc-p1; sudo -n mount -o ro "$P1" /tmp/nc-p1
-ok "p1: the console's boot files (Image, logo, battery pictures, extlinux)" "test -f /tmp/nc-p1/logo.bmp && test -f /tmp/nc-p1/battery_0.bmp && test -f /tmp/nc-p1/extlinux/extlinux.conf"
-sudo -n umount /tmp/nc-p1
+if [ "${2:-}" = loader-only ]; then
+    # (made with test-installer-rk3326-fullsize.ps1 -LoaderOnly: the release's empty boot partition)
+    ok "p1: the release's empty FAT32 boot partition (NZEUS_BOOT), clean" "test -z \"\$(ls -A /tmp/nc-p1)\" && sudo -n fsck.fat -n $P1 && test \"\$(sudo -n blkid -o value -s LABEL $P1)\" = NZEUS_BOOT"
+    sudo -n umount /tmp/nc-p1
+    # what Windows then copies in (OUT_DIR/bootroot), tried on a COPY of p1
+    T1=$(mktemp -d /tmp/nc-p1copy.XXXXXX)
+    dd if="$I" of="$T1/p1.img" bs=1M skip=16 count=500 status=none
+    PC=$(sudo -n losetup -f --show "$T1/p1.img"); L="$L $PC"
+    mkdir -p "$T1/m"; sudo -n mount "$PC" "$T1/m"
+    sudo -n cp -r "$OUT/bootroot/." "$T1/m/"; sudo -n umount "$T1/m"
+    ok "p1 + boot files: fits, still a clean FAT" "sudo -n fsck.fat -n $PC"
+    ok "p1 + boot files: boot.ini at the root, NZEUS kernel + board file" "sudo -n mount -o ro $PC '$T1/m' && head -1 '$T1/m/boot.ini' | grep -qx odroidgoa-uboot-config && test -s '$T1/m/nzeus/Image' && test -s '$T1/m/nzeus/rk3326-r36s-v12.dtb'; r=\$?; sudo -n umount '$T1/m'; exit \$r"
+    sudo -n losetup -d "$PC"; L=${L/ $PC/}
+    case "$T1" in /tmp/nc-p1copy.?*) rm -rf --one-file-system -- "$T1" ;; esac
+else
+    ok "p1: the console's boot files (Image, logo, battery pictures, extlinux)" "test -f /tmp/nc-p1/logo.bmp && test -f /tmp/nc-p1/battery_0.bmp && test -f /tmp/nc-p1/extlinux/extlinux.conf"
+    sudo -n umount /tmp/nc-p1
+fi
 # p2 = the release's system, byte for byte, and a clean ext4
 P2=$(sudo -n losetup -r -f --show -o $((1056768*512)) --sizelimit $((16777216*512)) "$I"); L="$L $P2"
 want=$(grep '  card/system.img$' "$REL/card/SHA256SUMS" | cut -d' ' -f1)
