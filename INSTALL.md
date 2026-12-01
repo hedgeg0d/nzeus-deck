@@ -10,6 +10,8 @@ boards have not been tried.
 
 Deck boots from the SD card. It does not write the console’s internal flash. Use a spare card (8 GB or larger) if possible. The new-card installer erases that card. Keep both your original card and a backup of any spare-card data you want.
 
+**Windows shows the console's card as RAW (or offers to format it): that is normal, never format it.** The HiChip console only starts from a card whose first sector is scrambled in its own way; Windows can't read that, so it calls the card RAW. This is true for the console's original card too, before and after NZEUS. A card formatted in Windows (FAT32, exFAT) no longer starts, with NZEUS or with the console's own system: then put back a backup image of the card, or make an NZEUS card with install-new-card.bat ([lost your original card?](#lost-your-original-card)).
+
 ## Windows
 
 ### On a new, empty SD card
