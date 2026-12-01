@@ -19,7 +19,11 @@
 # network packets on usb0 (the only sign of a PC this port can give).
 # Works with dash and BusyBox ash. NZ_* variables: PC tests only.
 LIB=${NZ_USBHOST_LIB:-/usr/local/lib/nzeus/usbhost}
-SW=${NZ_ROLEDIR:-/sys/class/usb_role}/18844000.usb-role-switch
+# The USB role switch's name: /etc/nzeus/console.conf "usb_role_switch" (e.g. the
+# RK3326 port: ff300000.usb-role-switch); no setting = the HiChip's own.
+CCONF=${NZ_CONSOLE_CONF:-/etc/nzeus/console.conf}
+RSW=$(sed -n 's/^[[:space:]]*usb_role_switch[[:space:]]*=[[:space:]]*\([^[:space:]#]*\).*/\1/p' "$CCONF" 2>/dev/null | tail -n 1)
+SW=${NZ_ROLEDIR:-/sys/class/usb_role}/${RSW:-18844000.usb-role-switch}
 STATE=${NZ_USBHOST_STATE:-/run/nzeus-usbhost}
 CFG=${NZ_CONFIGFS:-/sys/kernel/config}/usb_gadget
 UDCDIR=${NZ_UDCDIR:-/sys/class/udc}

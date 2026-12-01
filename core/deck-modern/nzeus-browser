@@ -10,10 +10,15 @@
 # Exit: 0 = quit (SELECT+START), 10 = the owner wants to type an address (Y),
 #       3 = NetSurf is not installed / could not start.
 # NetSurf's profile (cookies, history, Choices) is kept in NZ_DIR/browser.
-# Works with dash. NZ_NETSURF / NZ_ROOT / NZ_BIN change paths (PC tests).
+# Colour depth: console.conf "browser_bpp" (the RK3326 R36S screen is XRGB8888
+# and only takes 32), else 16 as on the HiChip.
+# Works with dash. NZ_NETSURF / NZ_ROOT / NZ_BIN / NZ_CONSOLE_CONF change paths (PC tests).
 NZ_BIN="${NZ_BIN:-$(cd "$(dirname "$0")" && pwd)}"
 NZ_ROOT="${NZ_ROOT:-${NZ_DECK_DIR:-/tmp/nzeus-data/nzeus}}"
 NS="${NZ_NETSURF:-/usr/bin/netsurf-fb}"
+CCONF=${NZ_CONSOLE_CONF:-/etc/nzeus/console.conf}
+BPP=$(sed -n 's/^[[:space:]]*browser_bpp[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$CCONF" 2>/dev/null | tail -n 1)
+case "$BPP" in 16|24|32) ;; *) BPP=16 ;; esac
 test -x "$NS" || { echo "error NetSurf is not installed (apt install netsurf-fb)"; exit 3; }
 
 PROFILE="$NZ_ROOT/browser"
@@ -71,7 +76,7 @@ mkfifo -m 600 "$fifo" || exit 3
 python3 "$NZ_BIN/nzeus-browser-input.py" "$fifo" > /tmp/nzeus-browser-input.log 2>&1 &
 bridge=$!
 HOME="$PROFILE" SDL_VIDEODRIVER=fbcon SDL_FBDEV=/dev/fb0 SDL_MOUSEDEV="$fifo" SDL_MOUSEDRV=PS2 \
-    "$NS" -f sdl -w 640 -h 480 -b 16 "$url" > /tmp/nzeus-browser.log 2>&1 &
+    "$NS" -f sdl -w 640 -h 480 -b "$BPP" "$url" > /tmp/nzeus-browser.log 2>&1 &
 browser=$!
 # until the owner quits (the bridge ends) or NetSurf ends by itself
 while kill -0 "$bridge" 2>/dev/null && kill -0 "$browser" 2>/dev/null; do sleep 0.3; done

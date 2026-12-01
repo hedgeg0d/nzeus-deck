@@ -14,6 +14,7 @@ Each console gets its own folder here:
 | Port | Console | Chip | Status |
 |---|---|---|---|
 | [`r36s-hichip/`](r36s-hichip/PORT.md) | R36S V2.7 clone (board HC16E3100V20) | HiChip E3100 (HC16xx, MIPS) | Released (v1.0 beta) |
+| [`r36s-rk3326/`](r36s-rk3326/PORT.md) | R36S on board R36S-V12 | Rockchip RK3326 (arm64) | Planning |
 
 ## What a port folder holds
 

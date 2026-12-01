@@ -1,0 +1,24 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          nzeus-offtest
+# Required-Start:    $local_fs nzeus-data
+# Required-Stop:
+# Default-Start:     2 3 4 5
+# Default-Stop:
+# Short-Description: NZEUS bring-up: switch off by itself once (power-off test)
+### END INIT INFO
+# Only if /etc/nzeus/offtest-at-boot exists AND /data is mounted. Runs once;
+# see /usr/local/sbin/nzeus-offtest.
+FLAG=/etc/nzeus/offtest-at-boot
+case "$1" in
+    start)
+        test -e "$FLAG" || exit 0
+        mountpoint -q /data || { echo "nzeus-offtest: /data not mounted: no test"; exit 0; }
+        start-stop-daemon --start --quiet --background --make-pidfile --pidfile /run/nzeus-offtest.pid \
+            --startas /bin/sh -- /usr/local/sbin/nzeus-offtest
+        ;;
+    stop) start-stop-daemon --stop --quiet --oknodo --pidfile /run/nzeus-offtest.pid ;;
+    restart|force-reload|status) ;;
+    *) echo "Usage: $0 start|stop" >&2; exit 3 ;;
+esac
+exit 0

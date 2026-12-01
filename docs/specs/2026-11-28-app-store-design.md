@@ -631,6 +631,21 @@ nzeus-ps1  games    1.0     2600    https://github.com/hedgeg0d/nzeus-pcsx4all/r
   Only offered, never installed without the user's choice. The helper ignores
   it. A Deck older than this field takes a 10-field row as damaged.
 - A damaged row hides the whole shelf (never a half list), like `catalog.tsv`.
+- **Processor types (version 2, added 2026-11-30).** The first line became
+  `#nzeus-apps 2` and every row got a 2nd column, `arch`: the processor type its
+  download is made for, as Debian names it (`mipsel` for the HiChip consoles,
+  `arm64` for the RK3326 ones), or `all` for a download that runs on every
+  console (a script). An app has one row per processor type, with the same
+  name; each console lists and installs only its own row (`nzeus-apps.sh` asks
+  `dpkg --print-architecture`, the Deck knows what it was built for). A name with
+  two rows that fit one console (its own and `all`) is damage. A version 1 list
+  still works: every row in it is a `mipsel` download. A Deck older than
+  version 2 shows no NZEUS apps with a version 2 list (it only ever gets one
+  together with a new Deck: a new image, or an update). The installer also
+  refuses any program file in a download that is made for another processor
+  (the ELF header), so a release pinned to the wrong row never runs.
+  `catalog.tsv` is per processor type too: its first line ends `arch=arm64` (none
+  = `mipsel`), and the Deck refuses a list made for another type.
 
 Why a separate file and not rows in `catalog.tsv`: `catalog.tsv` is made by a
 script from Debian's files and has thousands of rows; this one is a handful of

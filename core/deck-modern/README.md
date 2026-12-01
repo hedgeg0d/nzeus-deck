@@ -13,7 +13,9 @@ Also kept here (each goes to the image and can go through the signed updater):
 | `wifi-join-core.sh` | the Wi-Fi joiner (wpa_supplicant); `wifi-join.sh` runs it with Debian's programs | `deck-bin/wifi-join-core.sh` |
 | `bt/` | `nzeus-bt`, the Bluetooth program: source, tests, the checked static build (`bt/README.md`) | `deck-bin/nzeus-bt.bin` |
 | `nzeus-apps.sh` | the App Store's helper: `status`, `plan NAME`, `install NAME`, `plan-remove NAME`, `remove NAME`, `repair` (runs apt for the App Store; one program name at a time, only names in the catalog) | `deck-bin/nzeus-apps.sh` |
-| `appstore/catalog.tsv` | the App Store's list of programs, made by `tools/appstore/build_catalog.py` | image: `/usr/local/lib/nzeus/appstore/catalog.tsv`; updater kind `appstore/catalog.tsv` (mode 644) |
+| `appstore/catalog.tsv` | the App Store's list of programs for the HiChip consoles (mipsel), made by `tools/appstore/build_catalog.py` | image: `/usr/local/lib/nzeus/appstore/catalog.tsv`; updater kind `appstore/catalog.tsv` (mode 644) |
+| `appstore/catalog-arm64.tsv` | the same list for the RK3326 consoles (arm64): `build_catalog.py --arch arm64`, first line ends `arch=arm64` | the arm64 image, as `/usr/local/lib/nzeus/appstore/catalog.tsv` (the Deck refuses a list for another processor type) |
+| `appstore/nzeus-apps.tsv` | NZEUS apps (community releases, hand-kept): one row per app and processor type (`docs/GAMES-APPS.md`) | image: `/usr/local/lib/nzeus/appstore/nzeus-apps.tsv`; updater kind `appstore/nzeus-apps.tsv` |
 | `python-examples/` | the Python app's examples | `/usr/local/lib/nzeus/python-examples/` |
 | `build/emoji/` (not in git) | emoji pictures, made by `python tools/make_emoji.py` (Twemoji, CC-BY 4.0) | image: `/usr/local/lib/nzeus/emoji` + link `NZ_DIR/emoji`; updater (`--emoji`): `NZ_DIR/emoji` |
 

@@ -10,6 +10,10 @@
  * retro_* functions are called directly - no dlopen, no shared libraries,
  * no maker code.
  *
+ * Per console: /etc/nzeus/console.conf (console_conf.c) can name another
+ * screen, other button devices and other battery / sound files. Without it
+ * (the HiChip console) everything below is used exactly as written.
+ *
  * Only standard Linux interfaces:
  *   screen   /dev/fb0 ("hc16xx-gma-argb", 640x480, 32-bit ARGB8888), checked
  *            exactly like ports/r36s-hichip/input/box-demo.c. The driver only shows our
@@ -60,6 +64,7 @@
 #include <linux/uinput.h>
 
 #include "libretro.h"
+#include "console_conf.h"       /* per-console screen / button names */
 #include "display.h"            /* NZ_W, NZ_H, nzeus_dirty_rows */
 #include "home.h"               /* home_selected (the self-test) */
 #include "hw.h"                 /* hw_get_volume / hw_set_volume (Vol+) */
@@ -71,7 +76,7 @@
 
 #define W NZ_W
 #define H NZ_H
-#define FB_NAME "hc16xx-gma-argb"
+#define FB_NAME "hc16xx-gma-argb"               /* the HiChip default (console.conf: fb_name) */
 
 extern int nzeus_restart_wanted;            /* core.c: "Restart NZEUS" was asked for */
 
@@ -150,6 +155,24 @@ static void crashed(int sig)
     raise(sig);
 }
 
+/* Is this the screen we expect? Name, 640x480, 32 bits, red/green/blue at
+ * 16/8/0, one frame of memory. The alpha byte: at bit 24 (argb8888, the
+ * HiChip default) or none at all (xrgb8888, e.g. a DRM driver's fbdev).
+ * Anything else is refused, exactly like before. */
+static int screen_ok(const struct fb_fix_screeninfo *fix, const struct fb_var_screeninfo *var)
+{
+    const char *name = console_conf_get("fb_name", FB_NAME);
+    const char *format = console_conf_get("fb_format", "argb8888");
+    int alpha_ok;
+    if (!strcmp(format, "argb8888")) alpha_ok = var->transp.offset == 24;
+    else if (!strcmp(format, "xrgb8888")) alpha_ok = var->transp.length == 0 || var->transp.offset == 24;
+    else { fprintf(stderr, "nzeus-modern: unknown fb_format %s\n", format); return 0; }
+    return !strncmp(fix->id, name, sizeof(fix->id)) &&
+           var->xres == W && var->yres == H && var->bits_per_pixel == 32 &&
+           var->red.offset == 16 && var->green.offset == 8 && var->blue.offset == 0 && alpha_ok &&
+           fix->line_length == W * 4 && fix->smem_len == W * H * 4;
+}
+
 /* Open /dev/fb0 with the same checks as box-demo (refuse anything unexpected). */
 static int open_screen(void)
 {
@@ -160,11 +183,10 @@ static int open_screen(void)
     if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) || ioctl(fd, FBIOGET_VSCREENINFO, &var)) {
         perror("nzeus-modern: framebuffer info"); close(fd); return -1;
     }
-    if (strncmp(fix.id, FB_NAME, sizeof(fix.id)) ||
-        var.xres != W || var.yres != H || var.bits_per_pixel != 32 ||
-        var.red.offset != 16 || var.green.offset != 8 || var.blue.offset != 0 ||
-        var.transp.offset != 24 || fix.line_length != W * 4 || fix.smem_len != W * H * 4) {
-        fputs("nzeus-modern: refusing unexpected framebuffer\n", stderr); close(fd); return -1;
+    if (!screen_ok(&fix, &var)) {
+        fprintf(stderr, "nzeus-modern: refusing unexpected framebuffer \"%.16s\" %ux%u %u bits\n",
+                fix.id, var.xres, var.yres, var.bits_per_pixel);
+        close(fd); return -1;
     }
     void *p = mmap(NULL, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (p == MAP_FAILED) { perror("nzeus-modern: mmap framebuffer"); close(fd); return -1; }
@@ -244,11 +266,28 @@ static const struct { int code, id; const char *name; } keymap[] = {
     { KEY_VOLUMEUP, -1, "VOL+" },                         { KEY_MENU, -1, "FN" },
     { KEY_VOLUMEDOWN, -1, "VOL-" },
     { KEY_POWER, -1, "POWER (hold 3 s: the kernel switches off)" },
+    /* Standard gamepad codes, as mainline Linux handhelds send them (gpio-keys
+     * on the RK3326 R36S). The HiChip driver never sends these, so adding them
+     * changes nothing there. A = the right face button, B = the bottom one. */
+    { BTN_DPAD_UP, RETRO_DEVICE_ID_JOYPAD_UP, "UP" },          { BTN_DPAD_DOWN, RETRO_DEVICE_ID_JOYPAD_DOWN, "DOWN" },
+    { BTN_DPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_LEFT, "LEFT" },    { BTN_DPAD_RIGHT, RETRO_DEVICE_ID_JOYPAD_RIGHT, "RIGHT" },
+    { BTN_EAST, RETRO_DEVICE_ID_JOYPAD_A, "A" },               { BTN_SOUTH, RETRO_DEVICE_ID_JOYPAD_B, "B" },
+    { BTN_NORTH, RETRO_DEVICE_ID_JOYPAD_X, "X" },              { BTN_WEST, RETRO_DEVICE_ID_JOYPAD_Y, "Y" },
+    { BTN_TL, RETRO_DEVICE_ID_JOYPAD_L, "L1" },                { BTN_TR, RETRO_DEVICE_ID_JOYPAD_R, "R1" },
+    { BTN_TL2, RETRO_DEVICE_ID_JOYPAD_L2, "L2" },              { BTN_TR2, RETRO_DEVICE_ID_JOYPAD_R2, "R2" },
+    { BTN_SELECT, RETRO_DEVICE_ID_JOYPAD_SELECT, "SELECT" },   { BTN_START, RETRO_DEVICE_ID_JOYPAD_START, "START" },
+    { BTN_THUMBL, RETRO_DEVICE_ID_JOYPAD_L3, "L3" },           { BTN_THUMBR, RETRO_DEVICE_ID_JOYPAD_R3, "R3" },
+    { BTN_MODE, -1, "FN" },
 };
 #define KEYMAP_N ((int)(sizeof keymap / sizeof keymap[0]))
 
-/* only the console's own button devices (a USB keyboard's Enter must not be START) */
-static const char *const button_devices[] = { "r36s-keys", "serializer-keys", "r36s-power-button" };
+/* only the console's own button devices (a USB keyboard's Enter must not be START).
+ * The HiChip default; console.conf "button_devices" names another console's. */
+#define DEFAULT_BUTTON_DEVICES "r36s-keys,serializer-keys,r36s-power-button"
+/* the game controller helper's virtual button device (see "game controllers"
+ * below). It keeps the HiChip's button name on every console, so it is always
+ * one of ours, also where console.conf names other button devices. */
+#define VIRTUAL_BUTTONS "r36s-keys"
 
 #define MAX_DEVICES 8
 /* ids: the buttons this device has; held: the ones held on it now */
@@ -279,10 +318,8 @@ static void open_buttons(void)
         int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) continue;
         ioctl(fd, EVIOCGNAME(sizeof name - 1), name);
-        int ours = 0;
-        for (size_t i = 0; i < sizeof button_devices / sizeof button_devices[0]; i++)
-            if (!strcmp(name, button_devices[i])) ours = 1;
-        if (!ours) { close(fd); continue; }
+        if (strcmp(name, VIRTUAL_BUTTONS) &&
+            !console_conf_list_has(console_conf_get("button_devices", DEFAULT_BUTTON_DEVICES), name)) { close(fd); continue; }
         ioctl(fd, EVIOCGBIT(EV_KEY, sizeof caps), caps);
         struct input_id id;
         memset(&id, 0, sizeof id);
@@ -341,7 +378,7 @@ static void key_event(int i, int code, int value)
     static int fn_down;                               /* FN is held (for FN + Vol) */
     if (value == 2) return;
     if (code == KEY_POWER) power_held = value != 0;
-    if (code == KEY_MENU) fn_down = value != 0;
+    if (code == KEY_MENU || code == BTN_MODE) fn_down = value != 0;   /* (HiChip / gamepad FN) */
     if ((code == KEY_VOLUMEUP || code == KEY_VOLUMEDOWN) && value == 1 && fn_down) speaker_toggle();
     else if (code == KEY_VOLUMEUP && value == 1) volume_step(10);
     else if (code == KEY_VOLUMEDOWN && value == 1) volume_step(-10);
@@ -419,8 +456,7 @@ static void close_buttons(void)
  * The device is there as long as the helper runs (no controller = no keys).
  * The helper ends with the Deck: stop_pad_helper(), or the kernel tells it
  * when the Deck is gone (PR_SET_PDEATHSIG). */
-#define VIRTUAL_BUTTONS "r36s-keys"
-static int vbuttons = -1;                     /* the virtual device (only the helper writes to it) */
+static int vbuttons = -1;                    /* the virtual device (only the helper writes to it) */
 static pid_t pad_helper = -1;                 /* the helper process */
 static volatile sig_atomic_t pad_running = 1; /* (in the helper) 0 = stop */
 static void pad_stop(int sig) { (void)sig; pad_running = 0; }
@@ -713,6 +749,10 @@ static int selftest(const char *out)
     check(home_selected() == before + 1, what);
     key_event(-1, KEY_LEFT, 1); run_frames(2); key_event(-1, KEY_LEFT, 0); run_frames(20);
     check(home_selected() == before, "Left (KEY_LEFT) moves it back");
+    key_event(-1, BTN_DPAD_RIGHT, 1); run_frames(2); key_event(-1, BTN_DPAD_RIGHT, 0); run_frames(20);
+    check(home_selected() == before + 1, "gamepad Right (BTN_DPAD_RIGHT, mainline handhelds) moves it too");
+    key_event(-1, BTN_DPAD_LEFT, 1); run_frames(2); key_event(-1, BTN_DPAD_LEFT, 0); run_frames(20);
+    check(home_selected() == before, "gamepad Left (BTN_DPAD_LEFT) moves it back");
 
     long rows_before = rows_copied, frames_before = frames_run;
     run_frames(60);                                    /* one idle second */
@@ -727,12 +767,23 @@ static int selftest(const char *out)
     return failures ? 1 : 0;
 }
 
+/* This console's device names: /etc/nzeus/console.conf (NZ_CONSOLE_CONF=FILE
+ * for tests). No file = the HiChip defaults, nothing changes. */
+static void load_console_conf(void)
+{
+    const char *path = getenv("NZ_CONSOLE_CONF");
+    if (!path || !*path) path = CONSOLE_CONF_FILE;
+    int n = console_conf_load(path);
+    if (n >= 0) printf("CONSOLE_CONF %s (%d settings)\n", path, n);
+}
+
 /* ---------------- running on the console ---------------- */
 int main(int argc, char **argv)
 {
     main_pid = getpid();
     clock_gettime(CLOCK_MONOTONIC, &started);
     setvbuf(stdout, NULL, _IOLBF, 0);                 /* each log line out at once */
+    load_console_conf();
     if (argc > 1 && !strcmp(argv[1], "--selftest")) return selftest(argc > 2 ? argv[2] : "/tmp/nzeus-modern-selftest.ppm");
     char *end = NULL;
     long seconds = argc > 1 ? strtol(argv[1], &end, 10) : 0;

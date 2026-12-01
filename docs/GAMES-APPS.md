@@ -12,19 +12,45 @@ installs the exact release the owner tested.
 
 ## 1. How a release gets into the store
 
-1. You publish a GitHub release with one file attached: `NAME-VERSION.tar.gz`
-   (section 2).
-2. The owner tries that exact file on a console.
-3. The owner adds one row for it to `core/deck-modern/appstore/nzeus-apps.tsv`:
-   the version, the file's address and its SHA-256.
+1. You publish a GitHub release with one file attached per processor type
+   (section 2): `NAME-VERSION-mipsel.tar.gz` for the HiChip consoles,
+   `NAME-VERSION-arm64.tar.gz` for the RK3326 ones. (A program that is only a
+   script needs just one file for all of them.)
+2. The owner tries each file on a console of that type.
+3. The owner adds one row per file to `core/deck-modern/appstore/nzeus-apps.tsv`:
+   the processor type, the version, the file's address and its SHA-256.
 
-A row may have a 10th field, **parts**: the names of other rows that go with
+### Processor types
+
+NZEUS Deck runs on more than one kind of console, and a program is built for
+one kind of processor. The list's first line is `#nzeus-apps 2`, and its 2nd
+column says which processor a row's download is for, the way Debian names it:
+
+| `arch` | Consoles | Program |
+|---|---|---|
+| `mipsel` | HiChip R36S clones (V2.7, HiChip E3100) | MIPS32r2, little-endian, hard float (32-bit) |
+| `arm64` | RK3326 consoles (XRE3326W, R36S-V12) | AArch64, little-endian (64-bit) |
+| `all` | every console | no program file of its own (a shell script) |
+
+An app has one row per processor type, all with the same name (and usually the
+same version). A console shows and installs only its own row, so an app without
+a row for that console simply isn't in its store. A name may not have both its
+own row and an `all` row for the same console. Before installing, the console
+also checks every program file in the download (the program, a core's
+library): one made for another processor is refused, so a file pinned to the
+wrong row never runs.
+
+(The older first line `#nzeus-apps 1` has no `arch` column: every row in it is a
+`mipsel` download.)
+
+A row may have an 11th field, **parts**: the names of other rows that go with
 this app, split by spaces (for the Games app: its emulators and cores). The
 app's page in the store then lists them under the app itself, each saying
 whether it is installed; the D-pad picks a row and the usual buttons install,
 open, update or remove it. Parts are only offered: nothing is installed
-without the user choosing it. A list that uses this field needs a NZEUS Deck that knows it (older ones
-take a 10-field row as damaged and hide the NZEUS apps shelf).
+without the user choosing it. A part with no row for a console is left off its
+page there. A list that uses this field needs a NZEUS Deck that knows it (older ones
+take a longer row as damaged and hide the NZEUS apps shelf).
 
 There is no "latest": a new version reaches users only when the owner pins it
 (a new row with the new address and checksum). The store then offers
@@ -42,7 +68,7 @@ level, with no folder around them:
 | File | Needed | What |
 |---|---|---|
 | `nzeus-app.txt` | yes | the description (below) |
-| the program | yes (not for a core) | a mipsel Linux program for this console: MIPS32r2, little-endian, hard float. Static is best: it may use only what the NZEUS system image has |
+| the program | yes (not for a core) | a Linux program for the row's processor type (section 1): `mipsel` = MIPS32r2, little-endian, hard float; `arm64` = AArch64. Static is best: it may use only what the NZEUS system image has |
 | the license | yes | its full text, for example `gpl.txt` |
 | `README.txt` | recommended | how to use it, which game files it opens, which BIOS files it can use |
 | `icon.png` | optional | 64 x 64 (kept for later store versions; not shown yet) |

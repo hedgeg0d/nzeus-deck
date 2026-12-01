@@ -73,6 +73,7 @@ exit 0
 echo "dpkg $*" >> "$FAKE/calls"
 case "$1" in
 --audit) cat "$FAKE/audit.txt" 2>/dev/null ;;
+--print-architecture) cat "$FAKE/arch.txt" 2>/dev/null ;;
 -s) exit "$(cat "$FAKE/dpkg-s.rc" 2>/dev/null || echo 0)" ;;
 --configure) cat "$FAKE/configure.txt" 2>/dev/null; exit "$(cat "$FAKE/configure.rc" 2>/dev/null || echo 0)" ;;
 esac
@@ -182,6 +183,7 @@ class Apps(unittest.TestCase):
             NZ_APPS_ARCHIVES=str(root / "archives"),
             NZ_APPS_SYSTEM_ID=str(root / "nzeus-rootfs-release"),   # (none yet: see new_system)
             REAL_GREP=shutil.which("grep"),
+            NZ_APPS_ARCH="mipsel",                  # (a HiChip console; NzAppsArch tests arm64)
         )
         (root / "swaps").write_text("/dev/zram0 partition 1\n")
         self.say_fake("dry-install.txt", DRY_OK)
@@ -1253,9 +1255,9 @@ fi
 '''
 
 
-def make_release(manifest=NZ_MANIFEST, program=True, extra=()):
-    """A release archive (.tar.gz bytes): nzeus-app.txt, bin/thing, gpl.txt, plus `extra`
-    members: (name, kind, data) with kind "file", "dir", "symlink" or "hardlink"."""
+def make_release(manifest=NZ_MANIFEST, program=True, extra=(), program_data=b"#!/bin/sh\necho thing\n"):
+    """A release archive (.tar.gz bytes): nzeus-app.txt, bin/thing (program_data), gpl.txt,
+    plus `extra` members: (name, kind, data) with kind "file", "dir", "symlink" or "hardlink"."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         def add(name, data, mode=0o644):
@@ -1270,7 +1272,7 @@ def make_release(manifest=NZ_MANIFEST, program=True, extra=()):
             d.type = tarfile.DIRTYPE
             d.mode = 0o755
             tar.addfile(d)
-            add("bin/thing", b"#!/bin/sh\necho thing\n", 0o4755)     # (set-user-ID: must be dropped)
+            add("bin/thing", program_data, 0o4755)                  # (set-user-ID: must be dropped)
         add("gpl.txt", b"GNU GENERAL PUBLIC LICENSE\n", 0o777)
         for name, kind, data in extra:
             info = tarfile.TarInfo(name)
@@ -1596,6 +1598,196 @@ class NzApps(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("damaged", result.stdout)
         self.assertEqual(self.downloads(), [])
+
+
+class RepoList(unittest.TestCase):
+    """The repository's own core/deck-modern/appstore/nzeus-apps.tsv (hand-kept by the
+    owner): what the console's helper and the Deck would take as damage is caught here,
+    on the PC, for every processor type at once."""
+    ARCHES = {"mipsel", "arm64", "all"}
+
+    def test_the_list_is_sound(self):
+        lines = (HELPERS / "appstore/nzeus-apps.tsv").read_text(encoding="utf-8").split("\n")
+        self.assertEqual(lines[0], "#nzeus-apps 2")
+        rows = [l.split("\t") for l in lines[1:] if l]
+        url = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases/download/"
+                         r"[A-Za-z0-9_.+-]+/[A-Za-z0-9_.+-]+$")
+        seen = {}
+        for r in rows:
+            with self.subTest(row=r[:2]):
+                self.assertIn(len(r), (10, 11), "10 fields, or 11 with parts")
+                name, arch, _cat, version, size, link, sha = r[:7]
+                self.assertRegex(name, r"^[a-z0-9][a-z0-9+.-]*$")
+                self.assertNotIn(name, ("cores", "saves", "roms", "bios"))
+                self.assertIn(arch, self.ARCHES)
+                self.assertRegex(version, r"^[A-Za-z0-9.+~-]+$")
+                self.assertRegex(size, r"^[0-9]+$")
+                self.assertRegex(link, url)
+                self.assertNotIn("/../", link)
+                self.assertRegex(sha, r"^[0-9a-f]{64}$")
+                self.assertNotIn((name, arch), seen, "one row per name and processor type")
+                seen[(name, arch)] = r
+        for (name, arch) in seen:
+            with self.subTest(name=name, arch=arch):
+                if arch == "all":
+                    self.assertFalse([a for (n, a) in seen if n == name and a != "all"],
+                                     "an 'all' row and a processor row would both fit one console")
+        # an app's parts: each one has a row that fits the same consoles
+        for (name, arch), r in seen.items():
+            for part in (r[10].split() if len(r) == 11 else []):
+                with self.subTest(name=name, arch=arch, part=part):
+                    self.assertTrue((part, arch) in seen or (part, "all") in seen,
+                                    "a part with no row for this processor type")
+        # the HiChip consoles: hedgeg0d's v1.1 release (beta 5's v1.0 set, plus gpSP)
+        mipsel = sorted(n for (n, a) in seen if a == "mipsel")
+        self.assertEqual(mipsel, sorted(["nzeus-emulators", "nzeus-pcsx", "retro-gambatte", "retro-fceumm",
+                                         "retro-gpsp", "retro-snes9x2005", "retro-genesis-plus-gx",
+                                         "retro-gwenesis"]))
+        self.assertTrue(all("/hedgeg0d/nzeus-emulators/releases/download/v1.1/" in seen[(n, "mipsel")][5]
+                            for n in mipsel))
+
+
+def elf_header(bits64, machine):
+    """The first 64 bytes of a little-endian ELF program: class (1 = 32-bit, 2 = 64-bit),
+    data (1 = little-endian), version, padding, type (2 = a program), machine."""
+    head = b"\x7fELF" + bytes([2 if bits64 else 1, 1, 1]) + b"\0" * 9
+    return head + (2).to_bytes(2, "little") + machine.to_bytes(2, "little") + b"\0" * 44
+
+
+MIPS_ELF = elf_header(False, 8)          # the HiChip consoles (mipsel)
+ARM64_ELF = elf_header(True, 183)        # the RK3326 consoles (arm64)
+ARM32_ELF = elf_header(False, 40)        # 32-bit ARM (armhf): neither
+
+
+class NzAppsArch(unittest.TestCase):
+    """One download per processor type (nzeus-apps.tsv version 2): the console takes
+    the row for its own processor, or an "all" row, and refuses a program made for
+    another processor."""
+    tearDown = Apps.tearDown
+    say_fake = Apps.say_fake
+    run_apps = Apps.run_apps
+    calls = Apps.calls
+    installed = Apps.installed
+    leftovers = NzApps.leftovers
+    downloads = NzApps.downloads
+    publish = NzApps.publish
+
+    URLS = {a: "https://github.com/dev/nzeus-thing/releases/download/v1.0/nzeus-thing-1.0-%s.tar.gz" % a
+            for a in ("mipsel", "arm64", "all")}
+
+    def setUp(self):
+        NzApps.setUp(self)
+
+    def pin(self, rows, version=2):
+        """rows: (arch, release bytes) pairs -> a version 2 list with one row each."""
+        lines = ["#nzeus-apps %d" % version]
+        for arch, data in rows:
+            url = self.URLS[arch]
+            (self.fake / "dl" / url.rsplit("/", 1)[1]).write_bytes(data)
+            cols = ["nzeus-thing", arch] if version == 2 else ["nzeus-thing"]
+            lines.append("\t".join(cols + ["games", "1.0", str(len(data) // 1024 + 1), url,
+                                           hashlib.sha256(data).hexdigest(), "dev", "GPL-3.0",
+                                           "Test emulator (%s)" % arch]))
+        self.nzlist.write_text("\n".join(lines) + "\n", newline="\n")
+
+    def install_as(self, arch):
+        self.env["NZ_APPS_ARCH"] = arch
+        return self.run_apps("install", "nzeus-thing")
+
+    def fetched(self):
+        return [c.rsplit(" ", 1)[1] for c in self.downloads()]
+
+    def test_each_console_takes_its_own_download(self):
+        self.pin([("mipsel", make_release(program_data=MIPS_ELF)),
+                  ("arm64", make_release(program_data=ARM64_ELF))])
+        for arch in ("mipsel", "arm64"):
+            with self.subTest(arch=arch):
+                (self.fake / "calls").unlink(missing_ok=True)
+                result = self.install_as(arch)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(self.fetched(), [self.URLS[arch]])
+                self.assertEqual((self.app / "bin/thing").read_bytes()[:20],
+                                 (MIPS_ELF if arch == "mipsel" else ARM64_ELF)[:20])
+                self.assertIn("INSTALLED nzeus-thing", self.run_apps("status").stdout)
+                self.assertEqual(self.run_apps("remove", "nzeus-thing").returncode, 0)
+
+    def test_no_row_for_this_processor_is_not_offered(self):
+        self.pin([("mipsel", make_release(program_data=MIPS_ELF))])
+        for cmd in ("plan", "install"):
+            self.env["NZ_APPS_ARCH"] = "arm64"
+            result = self.run_apps(cmd, "nzeus-thing")
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("not in the App Store list", result.stdout)
+        self.assertEqual(self.downloads(), [])
+
+    def test_an_all_row_fits_every_console(self):
+        self.pin([("all", make_release())])                  # (a script: no program file)
+        for arch in ("mipsel", "arm64"):
+            with self.subTest(arch=arch):
+                result = self.install_as(arch)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(self.run_apps("remove", "nzeus-thing").returncode, 0)
+
+    def test_two_rows_that_fit_are_a_damaged_list(self):
+        self.pin([("arm64", make_release(program_data=ARM64_ELF)), ("all", make_release())])
+        result = self.install_as("arm64")
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("DONE", result.stdout)
+        self.assertEqual(self.downloads(), [])
+        result = self.install_as("mipsel")                    # (only the "all" row fits there)
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_a_version_1_list_is_mipsel_only(self):
+        self.pin([("mipsel", make_release(program_data=MIPS_ELF))], version=1)
+        result = self.install_as("mipsel")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.run_apps("remove", "nzeus-thing").returncode, 0)
+        result = self.install_as("arm64")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not in the App Store list", result.stdout)
+
+    def test_an_unknown_list_version_has_no_apps(self):
+        self.pin([("mipsel", make_release(program_data=MIPS_ELF))])
+        text = self.nzlist.read_text().replace("#nzeus-apps 2", "#nzeus-apps 3", 1)
+        self.nzlist.write_text(text, newline="\n")
+        result = self.install_as("mipsel")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not in the App Store list", result.stdout)
+
+    def test_a_program_for_another_processor_is_refused(self):
+        cases = [("mipsel", ARM64_ELF), ("mipsel", ARM32_ELF), ("arm64", MIPS_ELF), ("arm64", ARM32_ELF),
+                 ("arm64", elf_header(True, 183)[:5] + b"\2" + elf_header(True, 183)[6:])]   # (big-endian)
+        for arch, program in cases:
+            with self.subTest(arch=arch, program=program[:20].hex()):
+                self.pin([(arch, make_release(program_data=program))])
+                result = self.install_as(arch)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("made for another kind of console", result.stdout)
+                self.assertFalse(self.app.exists())
+                self.assertEqual(self.leftovers(), [])
+                self.assertEqual(self.installed(), [])
+
+    def test_a_core_library_for_another_processor_is_refused(self):
+        core = NZ_MANIFEST.replace("type=player", "type=core").replace("run=bin/thing -iso {file}\n", "")
+        good = make_release(manifest=core, program=False, extra=[("thing_libretro.so", "file", ARM64_ELF)])
+        bad = make_release(manifest=core, program=False, extra=[("thing_libretro.so", "file", MIPS_ELF)])
+        self.pin([("arm64", bad)])
+        result = self.install_as("arm64")
+        self.assertIn("made for another kind of console", result.stdout)
+        self.assertEqual(self.installed(), [])
+        self.pin([("arm64", good)])
+        result = self.install_as("arm64")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue((self.games / "cores/nzeus-thing/thing_libretro.so").is_file())
+
+    def test_the_processor_comes_from_dpkg(self):
+        self.pin([("mipsel", make_release(program_data=MIPS_ELF)),
+                  ("arm64", make_release(program_data=ARM64_ELF))])
+        del self.env["NZ_APPS_ARCH"]
+        self.say_fake("arch.txt", "arm64\n")
+        result = self.run_apps("install", "nzeus-thing")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.fetched(), [self.URLS["arm64"]])
 
 
 if __name__ == "__main__":

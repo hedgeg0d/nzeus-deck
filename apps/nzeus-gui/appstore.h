@@ -39,14 +39,21 @@ typedef struct {
                                        * emulators), names split by spaces; "" = none */
 } AsEntry;
 
-/* nzeus-apps.tsv: a first line "#nzeus-apps 1", then 9 fields split by tabs:
- *     name category version size_kb url sha256 author license summary
- * and an optional 10th, parts: other rows' names, split by spaces, that its
- * page offers to install too (the Games app's emulators). (The helper
- * downloads url and checks sha256; the store shows the rest.) A
- * damaged row leaves the whole file out: never a half shelf. */
+/* nzeus-apps.tsv: a first line "#nzeus-apps 2", then 10 fields split by tabs:
+ *     name arch category version size_kb url sha256 author license summary
+ * and an optional 11th, parts: other rows' names, split by spaces, that its
+ * page offers to install too (the Games app's emulators). arch is the
+ * processor type the download is made for (mipsel, arm64, or all): one row per
+ * type, and a console lists only its own. (The helper downloads url and checks
+ * sha256; the store shows the rest.) "#nzeus-apps 1" is the older shape without
+ * arch: every row is a mipsel download. A damaged row leaves the whole file
+ * out: never a half shelf.
+ * catalog.tsv is made for one processor type: its first line ends "arch=arm64"
+ * (none: mipsel). A list for another type is refused (as_load gives -1). */
 const char *as_catalog_path(void);   /* NZ_APPSTORE_CATALOG env, else the console path */
 const char *as_nzapps_path(void);    /* NZ_APPSTORE_NZAPPS env, else the console path */
+const char *as_arch(void);           /* this console's processor type: NZ_APPSTORE_ARCH env
+                                      * (PC tests), else what the program was built for */
 int  as_load(void);                  /* reads catalog + NZ_DIR/appstore/installed.txt; the list's programs
                                       * (not counting "old" ones: as_count() does), -1 = missing/damaged */
 void as_free(void);

@@ -1,0 +1,16 @@
+# /etc/fstab - NZEUS SD Linux (Debian) on the R36S with a Rockchip RK3326.
+# p1 boot FAT (kernel + device tree, read-only), p2 nzroot = this system,
+# p3 nzdata = /data. See /etc/nzeus/sdroot.conf.
+#
+# "/" says "ro" and pass 0 ON PURPOSE: the kernel mounted it read-only, and
+# /usr/local/sbin/nzeus-rootcheck (init script nzeus-rootfs) is the ONE thing that
+# checks it with e2fsck -p and makes it read-write only if the check is happy.
+# /data is "noauto" for the same reason: nzeus-datamount checks it, then mounts it.
+#
+# <file system>  <mount point>  <type>  <options>                                       <dump> <pass>
+/dev/mmcblk0p2   /              ext4    ro,noatime,errors=remount-ro                        0      0
+/dev/mmcblk0p3   /data          ext4    noauto,nofail,noatime,nodev,nosuid                  0      0
+# The boot files (kernel, device tree, extlinux.conf): ALWAYS read-only (never remove "ro").
+/dev/mmcblk0p1   /mnt/stock     vfat    ro,nofail,noatime,nodev,nosuid,umask=022,shortname=mixed  0  0
+# /tmp is RAM: keep it small. Big files go to /data.
+tmpfs            /tmp           tmpfs   nosuid,nodev,mode=1777,size=32M                     0      0

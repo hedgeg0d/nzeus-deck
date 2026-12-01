@@ -23,8 +23,12 @@ case "$1" in
 start)
     running && { echo "nzeus-deck: already running (pid $pid)"; exit 0; }
     test -x "$BIN" || { echo "nzeus-deck: $BIN is missing"; exit 1; }
-    test "$(cat /sys/class/graphics/fb0/name 2>/dev/null)" = hc16xx-gma-argb ||
-        { echo "nzeus-deck: no hc16xx-gma-argb screen (fb0) in this kernel"; exit 1; }
+    # the screen this console's kernel gives NZEUS: /etc/nzeus/console.conf
+    # "fb_name" (another console port), else the HiChip one
+    fb=$(sed -n 's/^[[:space:]]*fb_name[[:space:]]*=[[:space:]]*\([^#[:space:]]*\).*/\1/p' /etc/nzeus/console.conf 2>/dev/null | tail -n 1)
+    fb=${fb:-hc16xx-gma-argb}
+    test "$(cat /sys/class/graphics/fb0/name 2>/dev/null)" = "$fb" ||
+        { echo "nzeus-deck: no $fb screen (fb0) in this kernel"; exit 1; }
     if mountpoint -q /data; then
         mkdir -p /data/nzeus/deck && NZ_DATA=/data/nzeus/deck && export NZ_DATA
         # the Deck runs its helpers from NZ_DIR/bin (USB mode, Wi-Fi, Bluetooth):

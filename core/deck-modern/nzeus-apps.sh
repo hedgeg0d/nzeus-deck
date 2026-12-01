@@ -34,9 +34,10 @@
 #   - Debian's own signatures are always checked: no other source, no
 #     "allow unauthenticated".
 # NZEUS apps (programs not in Debian, spec section 13): a name in nzeus-apps.tsv
-# is downloaded from its pinned GitHub release, checked against its SHA-256 and
-# unpacked into a folder of its own (apt is not used); removing deletes that
-# folder only. The contract for their developers: docs/GAMES-APPS.md.
+# is downloaded from its pinned GitHub release (the one for this console's
+# processor type), checked against its SHA-256 and unpacked into a folder of
+# its own (apt is not used); removing deletes that folder only. The contract
+# for their developers: docs/GAMES-APPS.md.
 # NZ_APPS_* change paths and programs (PC tests only). Works with dash and BusyBox ash.
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive APT_LISTCHANGES_FRONTEND=none
 set -f                                            # no file-name patterns in text we split (apt's output, headers)
@@ -76,6 +77,20 @@ REINSTALL=$APPDIR/reinstall.txt                   # programs a new system took a
 LOST=$APPDIR/lost.txt                             # (status: the ones found this time)
 newsys=0                                          # (status: 1 = a new system since the last look)
 NZAPPS_LIST=${NZ_APPS_NZAPPS:-/usr/local/lib/nzeus/appstore/nzeus-apps.tsv}   # NZEUS apps (section 13)
+# This console's processor type, the way Debian names it: mipsel (the HiChip
+# consoles) or arm64 (the RK3326 ones). An NZEUS app has one download per
+# processor type; the store takes the one for this console. (The Deck's copy of
+# this is CONSOLE_ARCH in apps/nzeus-gui/appstore.c: the program knows what it
+# was built for.) Asked once here, because the functions below run in subshells.
+ARCH=${NZ_APPS_ARCH:-$(dpkg --print-architecture 2>/dev/null)}
+case "$ARCH" in
+    ''|*[!a-z0-9]*)                               # (no answer from dpkg: ask the kernel)
+        case "$(uname -m 2>/dev/null)" in
+            mips*) ARCH=mipsel ;;
+            aarch64|arm64) ARCH=arm64 ;;
+            *) ARCH=unknown ;;
+        esac ;;
+esac
 # Where NZEUS apps and games live (docs/GAMES-APPS.md; the Deck's copy of these
 # is at the top of apps/nzeus-gui/nzapps.c: change both together)
 GAMES_HOME=${NZ_APPS_GAMES_HOME:-$D/games}        # the Games app and players: GAMES_HOME/NAME
@@ -625,11 +640,46 @@ check_remove() {
 # folder of its own (nzapp_target), so removing one deletes only that folder:
 # never the user's games, BIOS files or saves.
 
-# the row of nzeus-apps.tsv for NAME (tab-separated), or nothing
+# The row of nzeus-apps.tsv for NAME on THIS console (tab-separated, without
+# the processor column), or nothing. Two shapes of the list:
+#   "#nzeus-apps 1": name category version ... (every row is a mipsel download)
+#   "#nzeus-apps 2": name ARCH category version ... where ARCH is mipsel, arm64
+#                    or all (a download that runs on every console, e.g. a script)
+# The row for this console's ARCH is taken, else the "all" one. A name with
+# more than one row that fits is a damaged list: nothing is printed then.
 nzapp_row() {
     test -s "$NZAPPS_LIST" || return 0
-    head -n 1 "$NZAPPS_LIST" | grep -q '^#nzeus-apps 1' || return 0
-    awk -F '\t' -v n="$1" 'NR > 1 && $1 == n { print; exit }' "$NZAPPS_LIST"
+    awk -F '\t' -v n="$1" -v a="$ARCH" '
+        NR == 1 {
+            if ($0 ~ /^#nzeus-apps 1([ \r]|$)/) v = 1
+            else if ($0 ~ /^#nzeus-apps 2([ \r]|$)/) v = 2
+            else exit                             # (not a list we know: no NZEUS apps)
+            next
+        }
+        $1 != n { next }
+        v == 1 { if (a == "mipsel") { row = $0; hits++ }; next }
+        $2 == a || $2 == "all" {
+            row = $1                              # (the row without its processor column)
+            for (i = 3; i <= NF; i++) row = row "\t" $i
+            hits++
+        }
+        END { if (hits == 1) print row }' "$NZAPPS_LIST"
+}
+
+# elf_fits FILE: 0 = FILE is not a program file (a script, a picture ...), or a
+# program made for this console's processor; 1 = a program for another one
+# (it could never run here). The first 20 bytes of an ELF file say what it is:
+# 32 or 64 bit (byte 5), little-endian (byte 6) and the processor (bytes 19-20).
+elf_fits() {
+    h=$(od -An -tx1 -N20 "$1" 2>/dev/null | tr -d ' \n')
+    case "$h" in 7f454c46*) ;; *) return 0 ;; esac
+    case "$ARCH" in
+        mipsel) want=7f454c460101; machine=0800 ;;    # 32-bit, little-endian, MIPS (8)
+        arm64) want=7f454c460201; machine=b700 ;;     # 64-bit, little-endian, AArch64 (183)
+        *) return 1 ;;
+    esac
+    case "$h" in "$want"*) ;; *) return 1 ;; esac
+    test "$(echo "$h" | cut -c37-40)" = "$machine"
 }
 
 is_nzapp() {
@@ -774,6 +824,11 @@ nzapp_install() {
         test -n "$prog" || nzapp_bad "$damaged"
         test -f "$new/$prog" || nzapp_bad "The app's program is missing, so it was not installed."
     fi
+    # every program file in it (the program, a core's library) must be made for
+    # this console's processor: a download pinned to the wrong row never runs
+    wrong=$(find "$new" -type f | while IFS= read -r f; do elf_fits "$f" || { echo x; break; }; done)
+    test -z "$wrong" ||
+        nzapp_bad "This app is made for another kind of console, so it was not installed."
     # nothing in it runs except its own program (and nothing is set-user-ID)
     find "$new" -type f -exec chmod 644 {} \; 2>/dev/null
     find "$new" -type d -exec chmod 755 {} \; 2>/dev/null

@@ -1,0 +1,46 @@
+#!/bin/sh
+# nzeus-offtest - bring-up test: switch the console off BY ITSELF, once.
+#
+# Why: to watch the power-off on the serial log, the console lies screen-down
+# with the grabbers on its back, so nobody can press "Power off" in the Deck.
+# This does the same thing the Deck does (/sbin/poweroff), on its own.
+#
+# Only when /etc/nzeus/offtest-at-boot exists AND /data is mounted AND it has
+# not run before: it leaves /data/nzeus/testlog/offtest-done, so the next start
+# is normal. Before switching off it saves the power chip's (RK817) registers to
+# /data/nzeus/testlog/offtest-pmic.txt and writes a line to the kernel log
+# (so it shows on the serial capture).
+#
+# The PC test (test-offtest-pc.sh) changes the paths with the NZ_* names below.
+FLAG=${NZ_OFFTEST_FLAG:-/etc/nzeus/offtest-at-boot}
+DATA=${NZ_DATA:-/data}
+DIR=$DATA/nzeus/testlog
+DELAY=${NZ_OFFTEST_DELAY:-90}                 # seconds after start: Deck is up by then
+KMSG=${NZ_KMSG:-/dev/kmsg}
+POWEROFF=${NZ_POWEROFF:-/sbin/poweroff}
+DEBUGFS=${NZ_DEBUGFS:-/sys/kernel/debug}
+
+say() { echo "NZEUS OFFTEST: $*" >> "$KMSG" 2>/dev/null; echo "NZEUS OFFTEST: $*"; }
+
+test -e "$FLAG" || exit 0
+test -d "$DIR" || mkdir -p "$DIR" 2>/dev/null || exit 0
+test -e "$DIR/offtest-done" && { echo "NZEUS OFFTEST: already done once, normal start"; exit 0; }
+
+say "switching off by itself in $DELAY s (as the Deck's Power off does)"
+sleep "$DELAY"
+
+# mark it done FIRST, so a console that comes back starts normally
+date '+%Y-%m-%d %H:%M:%S' > "$DIR/offtest-done"
+
+# the power chip's registers, if the kernel shows them (needs debugfs)
+mountpoint -q "$DEBUGFS" 2>/dev/null || mount -t debugfs none "$DEBUGFS" 2>/dev/null
+{
+    echo "uptime $(cut -d' ' -f1 /proc/uptime 2>/dev/null)"
+    for r in "$DEBUGFS"/regmap/*-0020/registers; do
+        test -r "$r" && { echo "== $r"; cat "$r"; }
+    done
+} > "$DIR/offtest-pmic.txt" 2>&1
+sync
+
+say "calling $POWEROFF now"
+exec "$POWEROFF"

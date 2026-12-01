@@ -152,7 +152,9 @@ def deck_files(emoji=False, appstore=False):
         nzapps = os.path.join(DECK_MODERN, "appstore", "nzeus-apps.tsv")
         if os.path.isfile(nzapps):
             with open(nzapps, "rb") as f:
-                if not f.readline().startswith(b"#nzeus-apps 1"):
+                # (version 2: one download per processor type; a console with a
+                # Deck older than that shows no NZEUS apps until its update is in)
+                if f.readline().rstrip(b"\r\n") not in (b"#nzeus-apps 1", b"#nzeus-apps 2"):
                     sys.exit(f"{nzapps}: wrong first line - not published")
             files.append(("appstore/nzeus-apps.tsv", nzapps))
     # the emoji pictures (about 1400 small files): only when asked for

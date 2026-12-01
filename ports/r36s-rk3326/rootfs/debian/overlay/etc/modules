@@ -1,0 +1,27 @@
+# /etc/modules: kernel modules loaded at start-up (Debian's kmod start script).
+# This system has no udev, so nothing loads drivers by itself: every driver
+# the R36S (RK3326) needs that is a module (kernel/r36s-rk3326.config) is here.
+# Order: what others depend on first. modprobe pulls in the rest by itself.
+
+# screen: Rockchip display, the NV3051D panel, the PWM backlight
+rockchipdrm
+panel-newvision-nv3051d
+pwm_bl
+# GPU (Mali-G31)
+panfrost
+# buttons on the ADC (volume) and the analog sticks (ADC + 4-way analog switch)
+rockchip_saradc
+adc_keys
+mux_gpio
+iio_mux
+adc_joystick
+# battery + charger (RK817)
+rk817_charger
+# USB gadget (the serial shell + USB network on the OTG port): configfs gadgets
+# need libcomposite; its function modules (acm, rndis, ncm) load on demand
+libcomposite
+# sound: RK817 codec, I2S, the card, the speaker amplifier
+snd_soc_rockchip_i2s
+snd_soc_rk817
+snd_soc_simple_amplifier
+snd_soc_simple_card

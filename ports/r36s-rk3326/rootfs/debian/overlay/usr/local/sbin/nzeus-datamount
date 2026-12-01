@@ -1,0 +1,66 @@
+#!/bin/sh
+# nzeus-datamount - check and mount the big data area (mmcblk0p4 "nzdata") at /data.
+# Mounted only when its label is right and e2fsck -p (safe automatic fixes
+# only; never forced) answers 0 or 1. Otherwise /data stays unmounted and this
+# says why. /etc/fstab lists /data as "noauto", so this is the only mounter.
+#   nzeus-datamount         check + mount (start-up)
+# Used by /etc/init.d/nzeus-data (Debian) and S03nzdata (Buildroot).
+# NZ_* variables are for the PC test only.
+
+CONF=${NZ_CONF:-/etc/nzeus/sdroot.conf}
+MOUNTS=${NZ_MOUNTS:-/proc/mounts}
+KMSG=${NZ_KMSG:-/dev/kmsg}
+MOUNT=${NZ_MOUNT:-mount}
+
+log() {
+    echo "nzdata: $*"
+    echo "nzdata: $*" > "$KMSG" 2>/dev/null
+}
+test -r "$CONF" || { log "missing $CONF: /data not mounted"; exit 0; }
+. "$CONF"
+dir=${NZ_DATA_MNT:-$NZ_DATA_DIR}
+
+# already mounted (by hand, or earlier)?
+if awk -v d="$dir" -v s="$NZ_DATA_DEV" '$2 == d || $1 == s { f = 1 } END { exit !f }' "$MOUNTS"; then
+    log "$NZ_DATA_DEV or $dir is already mounted"
+    exit 0
+fi
+test -b "$NZ_DATA_DEV" || { log "no $NZ_DATA_DEV: /data stays a plain folder on the root"; exit 0; }
+label=$(e2label "$NZ_DATA_DEV" 2>/dev/null)
+# A card made by the installer (installer-rk3326) has a SMALL, EMPTY data area
+# labelled "nzgrow" in a partition that fills the rest of the card. On the first
+# start it is replaced by a NEW file system over the whole partition, labelled
+# nzdata. (It used to be grown with resize2fs, but growing 16 MiB to a whole
+# card - about 5000 times - fails half way: "Illegal doubly indirect block",
+# and leaves a broken data area. Seen on the XRE3326W, 2026-12-01.)
+# Only that label is made new: nothing of the user's can be on it yet, so it is
+# made new even if it is damaged. A test card's nzdata (1 GiB at the start of
+# the stock games partition, with the stock games still behind it) is never touched.
+if test "$label" = nzgrow; then
+    log "new data area: making it over the whole partition (first start)"
+    # lazy_itable_init + lazy_journal_init: seconds instead of minutes (the kernel
+    # zeroes the rest in the background); nodiscard: no slow card-wide erase
+    if ${NZ_MKE2FS:-mke2fs} -F -q -t ext4 -L "$NZ_DATA_LABEL" \
+            -E lazy_itable_init=1,lazy_journal_init=1,nodiscard "$NZ_DATA_DEV"; then
+        log "new data area: made, now $NZ_DATA_LABEL"
+    else
+        log "new data area: mke2fs FAILED, NOT mounted"
+        exit 0
+    fi
+    label=$(e2label "$NZ_DATA_DEV" 2>/dev/null)
+fi
+test "$label" = "$NZ_DATA_LABEL" || { log "label is '$label', expected $NZ_DATA_LABEL: NOT mounted"; exit 0; }
+e2fsck -p "$NZ_DATA_DEV"
+rc=$?
+if test "$rc" -gt 1; then
+    log "e2fsck rc=$rc: /data NOT mounted. Repair from the RAM rescue (see ports/r36s-hichip/rootfs/PLAN.md)"
+    exit 0
+fi
+mkdir -p "$dir" 2>/dev/null
+if $MOUNT -t ext4 -o noatime,nodev,nosuid "$NZ_DATA_DEV" "$dir"; then
+    mkdir -p "$dir/nzeus"
+    log "mounted at $dir (e2fsck rc=$rc)"
+else
+    log "mount of $NZ_DATA_DEV at $dir FAILED"
+fi
+exit 0

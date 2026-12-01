@@ -4,6 +4,7 @@
 #include <string.h>
 #include <sys/statvfs.h>
 #include <sys/utsname.h>
+#include "console_conf.h"
 #include "sysinfo.h"
 
 #ifndef NZ_SDCARD                       /* NZEUS's own folder (see settings.h) */
@@ -19,7 +20,9 @@ const char *sysinfo_version_file = "/sdcard/nzeus/VERSION";
 void sysinfo_version(char *buf, size_t size)
 {
     char line[64] = "";
-    FILE *f = fopen(sysinfo_version_file, "r");
+    /* console.conf "version_file": where another console's installer puts it
+     * (the RK3326: its boot partition, /mnt/stock/nzeus/VERSION) */
+    FILE *f = fopen(console_conf_get("version_file", sysinfo_version_file), "r");
     if (f) {
         if (!fgets(line, sizeof line, f)) line[0] = 0;
         fclose(f);

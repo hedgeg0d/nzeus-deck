@@ -62,7 +62,7 @@ $CC -O0 -g -Wall -DNZ_TESTING -U_FORTIFY_SOURCE -DNZ_SDCARD='"/tmp/nzeus-gamepad
     -Dopen=t_open -Dread=t_read -Dclose=t_close -Dioctl=t_ioctl -Dpoll=t_poll -Dclock_gettime=t_clock_gettime \
     -c "$S/gamepad.c" -o "$B/gamepad_fake.o"
 $CC -O0 -g -Wall -DNZ_TESTING -DNZ_SDCARD='"/tmp/nzeus-gamepad-test"' -I$S -o "$B/test_gamepad" \
-    "$S/tests/test_gamepad.c" "$S/settings.c" "$B/gamepad_fake.o"
+    "$S/tests/test_gamepad.c" "$S/settings.c" "$S/console_conf.c" "$S/hw.c" "$S/hw_modern.c" "$S/btcopy.c" "$B/gamepad_fake.o"
 "$B/test_gamepad"
 # other people's libraries (libvterm, libmad): compiled once, without our warning checks
 mkdir -p $B/third

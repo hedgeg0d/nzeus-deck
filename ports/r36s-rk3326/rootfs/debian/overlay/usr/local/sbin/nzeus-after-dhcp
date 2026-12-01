@@ -1,0 +1,40 @@
+#!/bin/sh
+# nzeus-after-dhcp bound|renew IFACE - run (in the background) by the Wi-Fi
+# DHCP script (ports/r36s-hichip/usbhost/udhcpc.script) once there is an address.
+#
+# It sets the clock from the internet, once per start. This console has no
+# clock battery: it starts from the time saved on the card (nzeus-clock), which
+# is behind after a power-off, and https sites then fail with "certificate is
+# not yet valid" (card 14). nzeus-fetch --set-clock-from-date reads the Date
+# header of one https answer (the certificate chain + name are still checked;
+# never a date before the program was made), then nzeus-clock saves it.
+# NZ_* variables: PC tests only.
+FETCH=${NZ_FETCH:-/usr/local/lib/nzeus/deck-bin/nzeus-fetch}
+CLOCK=${NZ_CLOCK:-/usr/local/sbin/nzeus-clock}
+RUN=${NZ_RUN:-/run}
+KMSG=${NZ_KMSG:-/dev/kmsg}
+TRIES=${NZ_TRIES:-3}                     # rounds over the sites
+WAIT=${NZ_WAIT:-10}                      # seconds between rounds
+SITES=${NZ_SITES:-"https://deb.debian.org https://www.cloudflare.com https://www.google.com"}
+
+log() { echo "clock: $*" >> "$KMSG" 2>/dev/null; }
+
+test -e "$RUN/nzeus-netclock.done" && exit 0       # already set since this start
+mkdir "$RUN/nzeus-netclock.lock" 2> /dev/null || exit 0   # another copy is at work
+trap 'rmdir "$RUN/nzeus-netclock.lock" 2> /dev/null' EXIT
+
+n=0
+while test "$n" -lt "$TRIES"; do
+    n=$((n + 1))
+    for site in $SITES; do
+        if msg=$("$FETCH" -q --set-clock-from-date --max-time 20 -I "$site" 2>&1 > /dev/null); then
+            : > "$RUN/nzeus-netclock.done"
+            log "set from $site"
+            "$CLOCK" save > /dev/null 2>&1
+            exit 0
+        fi
+    done
+    test "$n" -lt "$TRIES" && sleep "$WAIT"
+done
+log "not set from the internet (${msg##*: })"
+exit 1

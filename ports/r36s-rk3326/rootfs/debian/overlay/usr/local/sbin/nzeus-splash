@@ -1,0 +1,40 @@
+#!/bin/sh
+# nzeus-splash - the NZEUS start-up picture on the screen, like the HiChip console.
+#
+# 1. waits (up to 5 s) for the screen driver's frame buffer /dev/fb0
+# 2. takes the kernel's text console OFF the screen (unbinds fbcon), so no boot
+#    text or cursor is ever drawn over the picture or over NZEUS Deck. Kernel
+#    messages still go to the serial port (console=ttyS5).
+# 3. copies the picture's pixels onto the screen. The picture
+#    (/usr/local/share/nzeus/splash.bmp = apps/bootlogo/xgame-logo.bmp) is
+#    640x480, 32-bit, top row first: the same layout as this screen's memory,
+#    so the pixels go on as they are, after the 54-byte BMP header.
+# NZEUS Deck draws over it when it starts. Never fails the start-up (exit 0).
+# NZ_* variables are for the PC test only.
+
+PIC=${NZ_SPLASH:-/usr/local/share/nzeus/splash.bmp}
+FB=${NZ_FB:-/dev/fb0}
+SYS=${NZ_SYS:-/sys}
+WAIT=${NZ_SPLASH_WAIT:-50}          # tenths of a second
+
+log() { echo "nzeus-splash: $*"; }
+
+i=0
+while ! test -e "$FB" && test "$i" -lt "$WAIT"; do
+    sleep 0.1
+    i=$((i + 1))
+done
+test -e "$FB" || { log "no $FB: no picture"; exit 0; }
+
+# the text console that draws on the frame buffer ("frame buffer device")
+for v in "$SYS"/class/vtconsole/vtcon*; do
+    test -r "$v/name" || continue
+    if grep -q "frame buffer" "$v/name" && test "$(cat "$v/bind" 2>/dev/null)" = 1; then
+        echo 0 > "$v/bind" 2>/dev/null && log "text console off the screen (${v##*/})"
+    fi
+done
+
+size=$(wc -c < "$PIC" 2>/dev/null)
+test "$size" = 1228854 || { log "$PIC is not the 640x480 32-bit picture: no picture"; exit 0; }
+tail -c 1228800 "$PIC" > "$FB" 2>/dev/null && log "picture shown" || log "could not draw on $FB"
+exit 0

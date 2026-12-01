@@ -1,0 +1,96 @@
+#!/bin/bash
+# make-release-rk3326.sh - builds the NZEUS Deck download for the R36S with a Rockchip
+# RK3326 (board R36S-V12, e.g. XRetro Engine XRE3326W). Runs in WSL on the maintainer's
+# PC. Builds files only: never touches a card, the console or anything online.
+#
+#   NZ_PRIVATE_WORDS_DIR=/path/to/word-lists bash ports/r36s-rk3326/make-release-rk3326.sh
+#
+# Steps: the Deck program (arm64) -> the public system (no owner SSH key) -> privacy scan
+# -> the card files -> zip. The kernel + board file are the ones in the build folder
+# (tools/build-kernel-and-system.sh in the device lab builds them from patches 0001-0003).
+# Result: dist/NZEUS-Deck-<version>-R36S-RK3326.zip (not in git), with:
+#   install-new-card.bat, install.bat              what people double-click
+#   card/boot/nzeus/Image, rk3326-r36s-v12.dtb, VERSION, card/boot/extlinux/extlinux.conf
+#   card/system.img.gz (the system, ext4), card/data.img.gz (16 MiB ext4 "nzgrow")
+#   card/SHA256SUMS (of the UNPACKED files: the installer checks the card against them)
+#   more/installer/ (NzeusRk3326.psm1, new-card.ps1, install.ps1)
+# Nothing of the console's maker is in it: the installer copies the start-up loader and
+# boot partition off the user's own original card.
+set -euo pipefail
+R=$(cd "$(dirname "$0")/../.." && pwd)
+P=$R/ports/r36s-rk3326
+WORK=${NZ_ROOTFS_WORK:-/home/nzeus/nzeus-rootfs-rk3326}
+: "${NZ_PRIVATE_WORDS_DIR:?set NZ_PRIVATE_WORDS_DIR: a release is never made without the privacy scan}"
+git -C "$R" diff --quiet HEAD || { echo "STOP: the repo has uncommitted changes - a release must match a commit"; exit 1; }
+VER=$(git -C "$R" describe --always --tags)
+NAME=NZEUS-Deck-$VER-R36S-RK3326
+OUT=$R/dist/$NAME
+echo "== $NAME ($(date +%T))"
+
+echo "1/5 NZEUS Deck program (arm64)"
+(cd "$R" && NZ_ARCH=arm64 bash build_nzeus_modern.sh > /tmp/rk-release-deck.log 2>&1) || { tail -20 /tmp/rk-release-deck.log; exit 1; }
+
+echo "2/5 the public system (no owner SSH key)"
+# (NZ_APPSTORE_UNTESTED=1: a test release whose App Store list has fewer than 10
+# programs tried on a console; apply-overlay.sh refuses that otherwise)
+NZ_NO_AUTHORIZED_KEYS=1 sudo -n env NZ_NO_AUTHORIZED_KEYS=1 NZ_APPSTORE_UNTESTED="${NZ_APPSTORE_UNTESTED:-0}" bash "$P/rootfs/debian/build-debian.sh" "$WORK" --reuse \
+    > /tmp/rk-release-system.log 2>&1 || { tail -20 /tmp/rk-release-system.log; exit 1; }
+grep -q BUILD_COMPLETE /tmp/rk-release-system.log
+# the manifest the build writes into the repo must not leave the repo "changed"
+git -C "$R" checkout -- "$P/rootfs/debian/manifest/debian-rootfs-manifest.txt" 2>/dev/null || true
+sudo -n test ! -e "$WORK/rootfs/root/.ssh/authorized_keys" || { echo "STOP: the public system has an SSH key"; exit 1; }
+
+echo "3/5 privacy scan"
+sudo -n env NZ_PRIVATE_WORDS_DIR="$NZ_PRIVATE_WORDS_DIR" bash "$R/ports/r36s-hichip/rootfs/debian/privacy-scan-image.sh" "$WORK/rootfs" \
+    > /tmp/rk-release-privacy.log 2>&1 || { cat /tmp/rk-release-privacy.log; echo "STOP: the privacy scan found something"; exit 1; }
+tail -1 /tmp/rk-release-privacy.log
+
+echo "4/5 the card files"
+rm -rf --one-file-system "$OUT" && mkdir -p "$OUT/card/boot/nzeus" "$OUT/card/boot/extlinux" "$OUT/more/installer"
+B=$WORK/out/boot
+(cd "$B" && sha256sum -c --quiet SHA256SUMS)
+cp "$B/Image" "$B/rk3326-r36s-v12.dtb" "$OUT/card/boot/nzeus/"
+echo "$VER" > "$OUT/card/boot/nzeus/VERSION"
+# the boot menu: the build's, with the kernel + board file in /nzeus/ (the console's own
+# /Image stays for its own system, kept as extlinux.conf.arkos by the installer)
+sed -e 's#^  LINUX /Image$#  LINUX /nzeus/Image#' -e 's#^  FDT /rk3326-r36s-v12.dtb$#  FDT /nzeus/rk3326-r36s-v12.dtb#' \
+    "$B/extlinux/extlinux.conf" > "$OUT/card/boot/extlinux/extlinux.conf"
+grep -qx '  LINUX /nzeus/Image' "$OUT/card/boot/extlinux/extlinux.conf"
+grep -qx '  FDT /nzeus/rk3326-r36s-v12.dtb' "$OUT/card/boot/extlinux/extlinux.conf"
+grep -q 'root=/dev/mmcblk0p2 ro ' "$OUT/card/boot/extlinux/extlinux.conf"
+# the system and a small data area the console makes new over the whole partition on its first start (nzeus-datamount)
+TMPI=$(mktemp -d /tmp/rk-release.XXXXXX)
+sudo -n cp --sparse=always "$WORK/out/rootfs.ext4" "$TMPI/system.img"; sudo -n chown "$(id -u)" "$TMPI/system.img"
+sudo -n e2fsck -fn "$TMPI/system.img" > /dev/null
+test "$(sudo -n e2label "$TMPI/system.img")" = nzroot
+test $(( $(stat -c %s "$TMPI/system.img") % 512 )) = 0
+test "$(stat -c %s "$TMPI/system.img")" -le $((16777216 * 512))
+truncate -s 16M "$TMPI/data.img"
+mke2fs -q -t ext4 -b 4096 -L nzgrow "$TMPI/data.img"
+e2fsck -fn "$TMPI/data.img" > /dev/null
+(cd "$TMPI" && sha256sum system.img data.img | sed 's#  #  card/#') > "$OUT/card/SHA256SUMS"
+(cd "$OUT/card" && sha256sum boot/nzeus/Image boot/nzeus/rk3326-r36s-v12.dtb boot/nzeus/VERSION boot/extlinux/extlinux.conf | sed 's#  #  card/#') >> "$OUT/card/SHA256SUMS"
+gzip -6 -c "$TMPI/system.img" > "$OUT/card/system.img.gz"
+gzip -9 -c "$TMPI/data.img" > "$OUT/card/data.img.gz"
+rm -rf --one-file-system "$TMPI"
+cp "$P/installer/install-new-card.bat" "$P/installer/install.bat" "$OUT/"
+cp "$P/installer/NzeusRk3326.psm1" "$P/installer/new-card.ps1" "$P/installer/install.ps1" "$OUT/more/installer/"
+cp "$R/LICENSE" "$OUT/" 2>/dev/null || true
+
+echo "5/5 zip ($(date +%T))"
+rm -f "$R/dist/$NAME.zip"
+python3 - "$R/dist" "$NAME" <<'PY'
+import os, sys, zipfile
+dist, name = sys.argv[1], sys.argv[2]
+top = os.path.join(dist, name)
+with zipfile.ZipFile(os.path.join(dist, name + '.zip'), 'w') as z:
+    for d, _, files in os.walk(top):
+        for f in sorted(files):
+            p = os.path.join(d, f)
+            arc = os.path.relpath(p, dist).replace(os.sep, '/')
+            # the .gz are packed already: stored as they are
+            z.write(p, arc, zipfile.ZIP_STORED if f.endswith('.gz') else zipfile.ZIP_DEFLATED)
+PY
+(cd "$R/dist" && sha256sum "$NAME.zip" > "$NAME.zip.sha256")
+ls -la "$R/dist/$NAME.zip"
+echo "== done: dist/$NAME.zip ($(date +%T)). Nothing was written to any card."

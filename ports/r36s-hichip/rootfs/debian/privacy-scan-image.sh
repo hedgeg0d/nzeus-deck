@@ -65,13 +65,16 @@ notpack() {
     while IFS= read -r f; do
         case "$f" in
             "$ICONS_IMG"*) cmp -s "$f" "$REPO/core/deck-modern/icons/${f#"$ICONS_IMG"}" && continue ;;
+            # the NZEUS start-up picture of the RK3326 port (nzeus-splash), only when it
+            # is byte for byte the repo's apps/bootlogo/xgame-logo.bmp
+            "$ROOT/usr/local/share/nzeus/splash.bmp") cmp -s "$f" "$REPO/apps/bootlogo/xgame-logo.bmp" && continue ;;
         esac
         echo "$f"
     done
 }
 mapfile -t r < <(find "${NZ_PLACES[@]}" -xdev -type f \( -iname '*.bmp' -o -iname '*.png' -o -iname '*.jpg' \
     -o -iname '*.jpeg' -o -iname '*.ico' -o -iname '*.gif' -o -iname '*bliss*' -o -iname '*xp*.bmp' \) 2>/dev/null | notpack)
-check "no picture files in NZEUS places (except the repo's own icon packs, byte for byte)" "${r[@]}"
+check "no picture files in NZEUS places (except the repo's own icon packs and start-up picture, byte for byte)" "${r[@]}"
 mapfile -t r < <(find "$ROOT/data" -mindepth 1 2>/dev/null)
 check "/data is empty" "${r[@]}"
 ps=$(sha256sum "$P" "$PC" | cut -d' ' -f1 | sort -u)

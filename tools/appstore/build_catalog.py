@@ -4,8 +4,12 @@
 Run on a PC (WSL or Linux), Python 3 standard library only:
 
   build_catalog.py --lists DIR --out catalog.tsv [--results emulator-results.json]
+  build_catalog.py --arch arm64 --manifest MANIFEST --lists DIR --out catalog-arm64.tsv ...
 
-DIR holds Packages.xz, Contents-mipsel.gz and Contents-all.gz (bookworm main, mipsel).
+DIR holds Packages.xz, Contents-ARCH.gz and Contents-all.gz (bookworm main, for
+one processor type: mipsel for the HiChip consoles, the default; arm64 for the
+RK3326 ones). The list is for that processor type only: its first line says
+"arch=ARCH", and the Deck refuses a list made for another one.
 
 This file does the FILTER part: which Debian packages could run on the Deck.
   1. keep programs (a command in a bin folder) and Python libraries (python3-*)
@@ -97,6 +101,18 @@ NOT_APPS = re.compile(r"(^lib|-dev$|-doc$|-dbg$|-dbgsym$|^fonts-|-data$|-common$
 NOT_PY_LIBS = re.compile(r"(-dev$|-doc$|-dbg$|-dbgsym$)")
 
 SUMMARY_MAX = 60
+
+# The processor types there is a console for, and the files each one uses:
+#   list name in core/deck-modern/appstore/, the system image's package manifest
+#   (relative to the repository), the "tried on a real console" file in this folder
+ARCHES = {
+    "mipsel": ("catalog.tsv",
+               "ports/r36s-hichip/rootfs/debian/manifest/debian-rootfs-manifest.txt",
+               "tested.txt"),
+    "arm64": ("catalog-arm64.tsv",
+              "ports/r36s-rk3326/rootfs/debian/manifest/debian-rootfs-manifest.txt",
+              "tested-arm64.txt"),
+}
 
 # Parts of NZEUS Deck's own apps that the store installs on first use: in the
 # list even though the rules below would leave them out (they need the screen,
@@ -569,16 +585,26 @@ def clean(text, limit=None):
     return text[:limit] if limit else text
 
 
-def write_catalog(path, entries, tested, debian_date, built=None):
+def write_catalog(path, entries, tested, debian_date, built=None, arch=None, hints=None):
     """Write catalog.tsv. Tested programs get label T and use the command, keys and
-    (if given) description from tested.txt; all others get label S."""
+    (if given) description from tested.txt; all others get label S.
+    arch (mipsel, arm64): the processor type the list is for, written into the
+    first line. hints: the same columns as tested, tried on ANOTHER processor type:
+    their command, keys and description are used, but they don't get label T
+    (Tested means tried on a console of this list's type)."""
     built = built or datetime.date.today().isoformat()
-    lines = ["#nzeus-appstore 1 built=%s debian=%s" % (built, clean(debian_date))]
+    head = "#nzeus-appstore 1 built=%s debian=%s" % (built, clean(debian_date))
+    if arch:
+        head += " arch=%s" % clean(arch)
+    lines = [head]
     for name, kind, category, size_kb, version, command, summary in sorted(entries):
         label, keys = "S", ""
         t = tested.get(name)
         if t:
             label = "T"
+        else:
+            t = (hints or {}).get(name)
+        if t:
             command = t["command"] or command
             keys = t["keys"]
             summary = t["description"] or summary
@@ -604,22 +630,36 @@ def main():
     here = os.path.dirname(os.path.abspath(__file__))
     root = os.path.normpath(os.path.join(here, "..", ".."))
     ap = argparse.ArgumentParser(description="Build the App Store catalog.tsv")
+    ap.add_argument("--arch", default="mipsel", choices=sorted(ARCHES),
+                    help="processor type of the consoles the list is for (default mipsel)")
     ap.add_argument("--lists", required=True,
-                    help="folder with Packages.xz, Contents-mipsel.gz, Contents-all.gz")
+                    help="folder with Packages.xz, Contents-ARCH.gz, Contents-all.gz")
     ap.add_argument("--out", required=True, help="catalog.tsv to write")
     ap.add_argument("--results", help="emulator-results.json; only names with result ok are kept")
-    ap.add_argument("--manifest", default=os.path.join(
-        root, "ports", "r36s-hichip", "rootfs", "debian", "manifest",
-        "debian-rootfs-manifest.txt"), help="package list of the system image")
-    ap.add_argument("--tested", default=os.path.join(here, "tested.txt"))
+    ap.add_argument("--manifest", help="package list of the system image (default: the "
+                    "manifest of the port with this processor type)")
+    ap.add_argument("--tested", help="programs tried on a console of this processor type "
+                    "(default: tested.txt for mipsel, tested-ARCH.txt otherwise)")
     ap.add_argument("--debian", default="12.15", help="Debian point release for the header")
     ap.add_argument("--counts", help="write the per-rule counts to this file")
     args = ap.parse_args()
+    _, manifest_rel, tested_name = ARCHES[args.arch]
+    manifest = args.manifest or os.path.join(root, *manifest_rel.split("/"))
+    if not os.path.isfile(manifest):
+        sys.exit("no system image manifest %s (give --manifest)" % manifest)
+    tested_path = args.tested or os.path.join(here, tested_name)
+    # programs tried on the HiChip console: their commands and keys are good on
+    # any console, but they are not "Tested" on another processor type
+    hints = load_tested(os.path.join(here, "tested.txt")) if args.arch != "mipsel" else None
 
     pk = load_packages(os.path.join(args.lists, "Packages.xz"))
-    contents = load_contents([os.path.join(args.lists, "Contents-mipsel.gz"),
+    arches = {p.get("Architecture") for p in pk.values()} - {"all", None}
+    if arches and arches != {args.arch}:
+        sys.exit("%s is for %s, not %s" % (os.path.join(args.lists, "Packages.xz"),
+                                           " ".join(sorted(arches)), args.arch))
+    contents = load_contents([os.path.join(args.lists, "Contents-%s.gz" % args.arch),
                               os.path.join(args.lists, "Contents-all.gz")])
-    image_versions = load_image_versions(args.manifest)
+    image_versions = load_image_versions(manifest)
     image = set(image_versions)
     stats = collections.Counter()
     entries = classify(pk, contents, image, stats, image_versions)
@@ -628,7 +668,8 @@ def main():
             before = len(entries)
             entries = apply_results(entries, json.load(f))
             stats["out: not ok in the emulator test (or not tested)"] = before - len(entries)
-    write_catalog(args.out, entries, load_tested(args.tested), args.debian)
+    write_catalog(args.out, entries, load_tested(tested_path), args.debian,
+                  arch=args.arch, hints=hints)
 
     print("packages in Packages.xz:", len(pk))
     for key in sorted(stats):
@@ -636,7 +677,7 @@ def main():
     print("written:", len(entries), "->", args.out)
     if args.counts:
         write_counts(args.counts, stats, [
-            "App Store filter counts (loose screen rule, Debian 12 bookworm main mipsel)",
+            "App Store filter counts (loose screen rule, Debian 12 bookworm main %s)" % args.arch,
             "packages in Packages.xz: %d" % len(pk),
             "image packages (not counted in size): %d" % len(image),
             "written to catalog: %d" % len(entries), ""])

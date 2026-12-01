@@ -1,0 +1,857 @@
+diff --git a/arch/arm64/boot/dts/rockchip/Makefile b/arch/arm64/boot/dts/rockchip/Makefile
+index 761d82b4f..d9f61c4c2 100644
+--- a/arch/arm64/boot/dts/rockchip/Makefile
++++ b/arch/arm64/boot/dts/rockchip/Makefile
+@@ -26,6 +26,7 @@ dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-gameforce-chi.dtb
+ dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-odroid-go2.dtb
+ dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-odroid-go2-v11.dtb
+ dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-odroid-go3.dtb
++dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3326-r36s-v12.dtb
+ dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3328-a1.dtb
+ dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3328-evb.dtb
+ dtb-$(CONFIG_ARCH_ROCKCHIP) += rk3328-nanopi-r2c.dtb
+diff --git a/arch/arm64/boot/dts/rockchip/rk3326-r36s-v12.dts b/arch/arm64/boot/dts/rockchip/rk3326-r36s-v12.dts
+new file mode 100644
+index 000000000..81b4c2b85
+--- /dev/null
++++ b/arch/arm64/boot/dts/rockchip/rk3326-r36s-v12.dts
+@@ -0,0 +1,839 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * R36S-style handheld on board "R36S-V12" (Rockchip RK3326),
++ * e.g. sold as ASLI "XRetro Engine" XRE3326W.
++ *
++ * Pin choices were checked against the board's shipped device tree and
++ * against ROCKNIX rk3326-gameconsole-eeclone.dts:
++ *   Copyright (c) 2024-present ROCKNIX (https://github.com/ROCKNIX)
++ *   Copyright (c) 2025 Danil Zagoskin <z@gosk.in>
++ * Regulator voltages and the battery curve come from the board's own
++ * shipped device tree.
++ *
++ * Not yet hardware tested.
++ */
++
++/dts-v1/;
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/input/input.h>
++#include <dt-bindings/leds/common.h>
++#include <dt-bindings/pinctrl/rockchip.h>
++#include "rk3326.dtsi"
++
++/ {
++	model = "R36S (board R36S-V12)";
++	compatible = "gameconsole,r36s-v12", "rockchip,rk3326";
++
++	aliases {
++		mmc0 = &sdmmc;
++		mmc1 = &sdio;
++		mmc2 = &emmc;
++	};
++
++	chosen {
++		/* Debug serial: UART5 on GPIO3_A1/A2, 1.5 Mbaud (same as the shipped system) */
++		stdout-path = "serial5:1500000n8";
++	};
++
++	backlight: backlight {
++		compatible = "pwm-backlight";
++		pwms = <&pwm1 0 25000 0>;
++	};
++
++	battery: battery {
++		compatible = "simple-battery";
++		/* design capacity from the shipped tree */
++		charge-full-design-microamp-hours = <2675000>;
++		charge-term-current-microamp = <200000>;
++		constant-charge-current-max-microamp = <800000>;
++		constant-charge-voltage-max-microvolt = <4200000>;
++		factory-internal-resistance-micro-ohms = <150000>;
++		voltage-max-design-microvolt = <4200000>;
++		voltage-min-design-microvolt = <3500000>;
++		ocv-capacity-celsius = <20>;
++		/* open-circuit voltage curve from the shipped tree (0..100 % in 5 % steps) */
++		ocv-capacity-table-0 = 
++			<4178000 100>, <4100000 95>, <4066000 90>, <4030000 85>,
++			<3987000 80>, <3944000 75>, <3906000 70>, <3873000 65>,
++			<3838000 60>, <3800000 55>, <3759000 50>, <3714000 45>,
++			<3675000 40>, <3648000 35>, <3628000 30>, <3611000 25>,
++			<3595000 20>, <3579000 15>, <3557000 10>, <3530000 5>,
++			<3500000 0>;
++	};
++
++	/* Volume keys share one ADC channel (thresholds from the shipped tree) */
++	adc-keys {
++		compatible = "adc-keys";
++		io-channels = <&saradc 2>;
++		io-channel-names = "buttons";
++		keyup-threshold-microvolt = <1800000>;
++		poll-interval = <100>;
++
++		button-vol-up {
++			label = "VOLUMEUP";
++			linux,code = <KEY_VOLUMEUP>;
++			press-threshold-microvolt = <15000>;
++		};
++
++		button-vol-down {
++			label = "VOLUMEDOWN";
++			linux,code = <KEY_VOLUMEDOWN>;
++			press-threshold-microvolt = <300000>;
++		};
++	};
++
++	/*
++	 * 17 buttons, each on its own pin (active low). The pin -> button map
++	 * matches ROCKNIX's eeclone file; all 17 pins appear in the shipped tree.
++	 * The shipped tree lists two more pins, GPIO3_D2 and GPIO3_D3, whose
++	 * purpose is unknown: left out until tested on the hardware.
++	 */
++	gpio-keys {
++		compatible = "gpio-keys";
++		pinctrl-names = "default";
++		pinctrl-0 = <&btn_pins>;
++
++		button-dpad-up {
++			gpios = <&gpio3 RK_PC6 GPIO_ACTIVE_LOW>;
++			label = "DPAD-UP";
++			linux,code = <BTN_DPAD_UP>;
++		};
++		button-dpad-down {
++			gpios = <&gpio3 RK_PC7 GPIO_ACTIVE_LOW>;
++			label = "DPAD-DOWN";
++			linux,code = <BTN_DPAD_DOWN>;
++		};
++		button-dpad-left {
++			gpios = <&gpio3 RK_PC4 GPIO_ACTIVE_LOW>;
++			label = "DPAD-LEFT";
++			linux,code = <BTN_DPAD_LEFT>;
++		};
++		button-dpad-right {
++			gpios = <&gpio3 RK_PC5 GPIO_ACTIVE_LOW>;
++			label = "DPAD-RIGHT";
++			linux,code = <BTN_DPAD_RIGHT>;
++		};
++		button-a {
++			gpios = <&gpio3 RK_PC0 GPIO_ACTIVE_LOW>;
++			label = "BTN-A";
++			linux,code = <BTN_EAST>;
++		};
++		button-b {
++			gpios = <&gpio3 RK_PC1 GPIO_ACTIVE_LOW>;
++			label = "BTN-B";
++			linux,code = <BTN_SOUTH>;
++		};
++		button-x {
++			gpios = <&gpio3 RK_PC2 GPIO_ACTIVE_LOW>;
++			label = "BTN-X";
++			linux,code = <BTN_NORTH>;
++		};
++		button-y {
++			gpios = <&gpio3 RK_PC3 GPIO_ACTIVE_LOW>;
++			label = "BTN-Y";
++			linux,code = <BTN_WEST>;
++		};
++		button-l1 {
++			gpios = <&gpio3 RK_PB5 GPIO_ACTIVE_LOW>;
++			label = "TOP-LEFT";
++			linux,code = <BTN_TL>;
++		};
++		button-r1 {
++			gpios = <&gpio3 RK_PB3 GPIO_ACTIVE_LOW>;
++			label = "TOP-RIGHT";
++			linux,code = <BTN_TR>;
++		};
++		button-l2 {
++			gpios = <&gpio3 RK_PB6 GPIO_ACTIVE_LOW>;
++			label = "TOP-LEFT2";
++			linux,code = <BTN_TL2>;
++		};
++		button-r2 {
++			gpios = <&gpio3 RK_PB4 GPIO_ACTIVE_LOW>;
++			label = "TOP-RIGHT2";
++			linux,code = <BTN_TR2>;
++		};
++		button-select {
++			gpios = <&gpio3 RK_PD0 GPIO_ACTIVE_LOW>;
++			label = "SELECT";
++			linux,code = <BTN_SELECT>;
++		};
++		button-start {
++			gpios = <&gpio3 RK_PD1 GPIO_ACTIVE_LOW>;
++			label = "START";
++			linux,code = <BTN_START>;
++		};
++		button-fn {
++			gpios = <&gpio3 RK_PB2 GPIO_ACTIVE_LOW>;
++			label = "FN";
++			linux,code = <BTN_MODE>;
++		};
++		button-l3 {
++			gpios = <&gpio2 RK_PB5 GPIO_ACTIVE_LOW>;
++			label = "THUMBL";
++			linux,code = <BTN_THUMBL>;
++		};
++		button-r3 {
++			gpios = <&gpio2 RK_PB6 GPIO_ACTIVE_LOW>;
++			label = "THUMBR";
++			linux,code = <BTN_THUMBR>;
++		};
++	};
++
++	/*
++	 * Analog sticks: a 4-way analog switch feeds all four stick axes into
++	 * SARADC channel 1 (same pattern as rk3326-odroid-go3.dts). Pins are the
++	 * shipped tree's "rocker" GPIOs and match ROCKNIX's eeclone file:
++	 * select A = GPIO2_C0, select B = GPIO2_B7, enable = GPIO2_B4 (active low,
++	 * held on by the pin setup below).
++	 * NOT HARDWARE TESTED: which switch position is which axis, the direction
++	 * of each axis and the range must be checked by moving each stick.
++	 * The axis order below follows ROCKNIX's eeclone channel mapping <2 3 1 0>.
++	 */
++	joystick_mux_controller: mux-controller {
++		compatible = "gpio-mux";
++		pinctrl-names = "default";
++		pinctrl-0 = <&mux_en_pins>;
++		#mux-control-cells = <0>;
++
++		mux-gpios = <&gpio2 RK_PC0 GPIO_ACTIVE_LOW>,
++			    <&gpio2 RK_PB7 GPIO_ACTIVE_LOW>;
++	};
++
++	joystick_mux: adc-mux {
++		compatible = "io-channel-mux";
++		io-channels = <&saradc 1>;
++		io-channel-names = "parent";
++		#io-channel-cells = <1>;
++
++		mux-controls = <&joystick_mux_controller>;
++		channels = "0", "1", "2", "3";
++	};
++
++	analog_sticks: adc-joystick {
++		compatible = "adc-joystick";
++		/*
++		 * Measured on the console (test card 16): the left stick is
++		 * mux 3 (left/right, left = high) + mux 1 (up/down, up = high),
++		 * the right stick mux 0 (left = low) + mux 2 (up = low).
++		 * The left stick's ranges are reversed so every axis is low =
++		 * left / up.
++		 */
++		io-channels = <&joystick_mux 3>,
++			      <&joystick_mux 1>,
++			      <&joystick_mux 0>,
++			      <&joystick_mux 2>;
++		poll-interval = <20>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		axis@0 {
++			reg = <0>;
++			abs-flat = <32>;
++			abs-fuzz = <32>;
++			abs-range = <1023 0>;
++			linux,code = <ABS_X>;
++		};
++
++		axis@1 {
++			reg = <1>;
++			abs-flat = <32>;
++			abs-fuzz = <32>;
++			abs-range = <1023 0>;
++			linux,code = <ABS_Y>;
++		};
++
++		axis@2 {
++			reg = <2>;
++			abs-flat = <32>;
++			abs-fuzz = <32>;
++			abs-range = <0 1023>;
++			linux,code = <ABS_RX>;
++		};
++
++		axis@3 {
++			reg = <3>;
++			abs-flat = <32>;
++			abs-fuzz = <32>;
++			abs-range = <0 1023>;
++			linux,code = <ABS_RY>;
++		};
++	};
++
++	leds: gpio-leds {
++		compatible = "gpio-leds";
++		pinctrl-names = "default";
++		pinctrl-0 = <&led_pins>;
++
++		led-0 {
++			color = <LED_COLOR_ID_RED>;
++			default-state = "off";
++			function = LED_FUNCTION_CHARGING;
++			gpios = <&gpio0 RK_PC1 GPIO_ACTIVE_HIGH>;
++		};
++
++		led-1 {
++			color = <LED_COLOR_ID_BLUE>;
++			default-state = "on";
++			function = LED_FUNCTION_STATUS;
++			gpios = <&gpio0 RK_PA0 GPIO_ACTIVE_HIGH>;
++		};
++	};
++
++	spk_amp: audio-amplifier {
++		compatible = "simple-audio-amplifier";
++		enable-gpios = <&gpio3 RK_PA7 GPIO_ACTIVE_HIGH>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&spk_amp_enable_h>;
++		sound-name-prefix = "Speaker Amp";
++	};
++
++	sound {
++		compatible = "simple-audio-card";
++		pinctrl-names = "default";
++		pinctrl-0 = <&hp_det>;
++		simple-audio-card,name = "rk817_ext";
++		simple-audio-card,aux-devs = <&spk_amp>;
++		simple-audio-card,format = "i2s";
++		simple-audio-card,hp-det-gpios = <&gpio2 RK_PC6 GPIO_ACTIVE_HIGH>;
++		simple-audio-card,mclk-fs = <256>;
++		simple-audio-card,widgets =
++			"Headphone", "Headphones",
++			"Speaker", "Internal Speakers";
++		simple-audio-card,routing =
++			"Headphones", "HPOL",
++			"Headphones", "HPOR",
++			"Internal Speakers", "Speaker Amp OUTL",
++			"Internal Speakers", "Speaker Amp OUTR",
++			"Speaker Amp INL", "SPKO",
++			"Speaker Amp INR", "SPKO";
++		/*
++		 * The speaker hangs on the RK817's SPK (class-D) output, not on the
++		 * headphone outputs: the shipped tree has a separate spk-volume and
++		 * the speaker stayed silent with "Playback Mux" = HP (test card 8).
++		 * Userspace (nzeus-audio) sets the mux: SPK, or HP while headphones
++		 * are plugged in.
++		 */
++		simple-audio-card,pin-switches = "Internal Speakers";
++
++		simple-audio-card,codec {
++			sound-dai = <&rk817>;
++		};
++
++		simple-audio-card,cpu {
++			sound-dai = <&i2s1_2ch>;
++		};
++	};
++
++	vccsys: regulator-vccsys {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc5v0_sys";
++		regulator-always-on;
++		regulator-boot-on;
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++	};
++
++	/* 1.8 V screen supply, switched by GPIO0_B5 (shipped tree: vcc18_lcd_n) */
++	vcc18_lcd0: regulator-vcc18-lcd0 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc18_lcd0_n";
++		gpio = <&gpio0 RK_PB5 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		pinctrl-names = "default";
++		pinctrl-0 = <&vcc18_lcd_n>;
++		regulator-boot-on;
++
++		regulator-state-mem {
++			regulator-off-in-suspend;
++		};
++	};
++
++	/*
++	 * 5 V out of the USB-C "OTG" port, switched by GPIO3_A4 (shipped tree:
++	 * otg-gpio = <gpio3 4>; ROCKNIX eeclone: vcc_host). dwc2 switches it on
++	 * only while the port is a USB host (Settings > USB > Devices).
++	 */
++	vcc_host: regulator-vcc-host {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc_host";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		gpio = <&gpio3 RK_PA4 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		pinctrl-names = "default";
++		pinctrl-0 = <&vcc5_usb>;
++		vin-supply = <&usb_midu>;
++	};
++};
++
++&cpu0 {
++	cpu-supply = <&vdd_arm>;
++};
++
++&cpu1 {
++	cpu-supply = <&vdd_arm>;
++};
++
++&cpu2 {
++	cpu-supply = <&vdd_arm>;
++};
++
++&cpu3 {
++	cpu-supply = <&vdd_arm>;
++};
++
++&display_subsystem {
++	status = "okay";
++};
++
++&dsi {
++	#address-cells = <1>;
++	#size-cells = <0>;
++	status = "okay";
++
++	ports {
++		mipi_out: port@1 {
++			reg = <1>;
++
++			mipi_out_panel: endpoint {
++				remote-endpoint = <&mipi_in_panel>;
++			};
++		};
++	};
++
++	internal_display: panel@0 {
++		compatible = "gameconsole,r36s-panel", "newvision,nv3051d";
++		reg = <0>;
++		backlight = <&backlight>;
++		vdd-supply = <&vcc18_lcd0>;
++		/* GPIO3_B7, active low (shipped tree: reset-gpios = gpio3 15) */
++		reset-gpios = <&gpio3 RK_PB7 GPIO_ACTIVE_LOW>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&lcd_rst>;
++
++		port {
++			mipi_in_panel: endpoint {
++				remote-endpoint = <&mipi_out_panel>;
++			};
++		};
++	};
++};
++
++&dsi_dphy {
++	status = "okay";
++};
++
++&emmc {
++	/* the shipped tree enables it; no eMMC chip was seen on the board */
++	status = "disabled";
++};
++
++&gpu {
++	mali-supply = <&vdd_logic>;
++	status = "okay";
++};
++
++&i2c0 {
++	clock-frequency = <400000>;
++	i2c-scl-falling-time-ns = <16>;
++	i2c-scl-rising-time-ns = <280>;
++	status = "okay";
++
++	rk817: pmic@20 {
++		compatible = "rockchip,rk817";
++		reg = <0x20>;
++		interrupt-parent = <&gpio0>;
++		interrupts = <RK_PB2 IRQ_TYPE_LEVEL_LOW>;
++		clock-output-names = "rk808-clkout1", "xin32k";
++		clock-names = "mclk";
++		clocks = <&cru SCLK_I2S1_OUT>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&pmic_int>, <&i2s1_2ch_mclk>;
++		system-power-controller;
++		wakeup-source;
++		#clock-cells = <1>;
++		#sound-dai-cells = <0>;
++
++		vcc1-supply = <&vccsys>;
++		vcc2-supply = <&vccsys>;
++		vcc3-supply = <&vccsys>;
++		vcc4-supply = <&vccsys>;
++		vcc5-supply = <&vccsys>;
++		vcc6-supply = <&vccsys>;
++		vcc7-supply = <&vcc_3v0>;
++		vcc8-supply = <&vccsys>;
++
++		/* All voltages below are the shipped tree's values for this board. */
++		regulators {
++			vdd_logic: DCDC_REG1 {
++				regulator-name = "vdd_logic";
++				regulator-min-microvolt = <950000>;
++				regulator-max-microvolt = <1350000>;
++				regulator-ramp-delay = <6001>;
++				regulator-always-on;
++				regulator-boot-on;
++
++				regulator-state-mem {
++					regulator-on-in-suspend;
++					regulator-suspend-microvolt = <950000>;
++				};
++			};
++
++			vdd_arm: DCDC_REG2 {
++				regulator-name = "vdd_arm";
++				regulator-min-microvolt = <950000>;
++				regulator-max-microvolt = <1350000>;
++				regulator-ramp-delay = <6001>;
++				regulator-always-on;
++				regulator-boot-on;
++
++				regulator-state-mem {
++					regulator-off-in-suspend;
++					regulator-suspend-microvolt = <950000>;
++				};
++			};
++
++			vcc_ddr: DCDC_REG3 {
++				regulator-name = "vcc_ddr";
++				regulator-always-on;
++				regulator-boot-on;
++
++				regulator-state-mem {
++					regulator-on-in-suspend;
++				};
++			};
++
++			vcc_3v0: DCDC_REG4 {
++				regulator-name = "vcc_3v0";
++				regulator-min-microvolt = <3000000>;
++				regulator-max-microvolt = <3000000>;
++				regulator-always-on;
++				regulator-boot-on;
++
++				regulator-state-mem {
++					regulator-off-in-suspend;
++					regulator-suspend-microvolt = <3000000>;
++				};
++			};
++
++			vcc_1v0: LDO_REG1 {
++				regulator-name = "vcc_1v0";
++				regulator-min-microvolt = <1000000>;
++				regulator-max-microvolt = <1000000>;
++				regulator-always-on;
++				regulator-boot-on;
++
++				regulator-state-mem {
++					regulator-on-in-suspend;
++					regulator-suspend-microvolt = <1000000>;
++				};
++			};
++
++			vcc1v8_soc: LDO_REG2 {
++				regulator-name = "vcc1v8_soc";
++				regulator-min-microvolt = <1800000>;
++				regulator-max-microvolt = <1800000>;
++				regulator-always-on;
++				regulator-boot-on;
++
++				regulator-state-mem {
++					regulator-on-in-suspend;
++					regulator-suspend-microvolt = <1800000>;
++				};
++			};
++
++			vcc1v0_soc: LDO_REG3 {
++				regulator-name = "vcc1v0_soc";
++				regulator-min-microvolt = <1000000>;
++				regulator-max-microvolt = <1000000>;
++				regulator-always-on;
++				regulator-boot-on;
++
++				regulator-state-mem {
++					regulator-on-in-suspend;
++					regulator-suspend-microvolt = <1000000>;
++				};
++			};
++
++			vcc3v0_pmu: LDO_REG4 {
++				regulator-name = "vcc3v0_pmu";
++				regulator-min-microvolt = <3000000>;
++				regulator-max-microvolt = <3000000>;
++				regulator-always-on;
++				regulator-boot-on;
++
++				regulator-state-mem {
++					regulator-on-in-suspend;
++					regulator-suspend-microvolt = <3000000>;
++				};
++			};
++
++			vccio_sd: LDO_REG5 {
++				regulator-name = "vccio_sd";
++				regulator-min-microvolt = <1800000>;
++				regulator-max-microvolt = <3300000>;
++				regulator-always-on;
++				regulator-boot-on;
++
++				regulator-state-mem {
++					regulator-on-in-suspend;
++					regulator-suspend-microvolt = <3300000>;
++				};
++			};
++
++			vcc_sd: LDO_REG6 {
++				regulator-name = "vcc_sd";
++				regulator-min-microvolt = <3300000>;
++				regulator-max-microvolt = <3300000>;
++				regulator-boot-on;
++
++				regulator-state-mem {
++					regulator-on-in-suspend;
++					regulator-suspend-microvolt = <3300000>;
++				};
++			};
++
++			vcc2v8_dvp: LDO_REG7 {
++				regulator-name = "vcc2v8_dvp";
++				regulator-min-microvolt = <1800000>;
++				regulator-max-microvolt = <3300000>;
++				regulator-always-on;
++				regulator-boot-on;
++
++				regulator-state-mem {
++					regulator-off-in-suspend;
++					regulator-suspend-microvolt = <3300000>;
++				};
++			};
++
++			vcc1v8_dvp: LDO_REG8 {
++				regulator-name = "vcc1v8_dvp";
++				regulator-min-microvolt = <3300000>;
++				regulator-max-microvolt = <3300000>;
++				regulator-always-on;
++				regulator-boot-on;
++
++				regulator-state-mem {
++					regulator-on-in-suspend;
++					regulator-suspend-microvolt = <3300000>;
++				};
++			};
++
++			vdd1v5_dvp: LDO_REG9 {
++				regulator-name = "vdd1v5_dvp";
++				regulator-min-microvolt = <1500000>;
++				regulator-max-microvolt = <1500000>;
++				regulator-always-on;
++				regulator-boot-on;
++
++				regulator-state-mem {
++					regulator-off-in-suspend;
++					regulator-suspend-microvolt = <1500000>;
++				};
++			};
++
++			usb_midu: BOOST {
++				regulator-name = "usb_midu";
++				regulator-min-microvolt = <5000000>;
++				regulator-max-microvolt = <5400000>;
++				regulator-always-on;
++				regulator-boot-on;
++			};
++		};
++
++		rk817_charger: charger {
++			monitored-battery = <&battery>;
++			rockchip,resistor-sense-micro-ohms = <10000>;
++			rockchip,sleep-enter-current-microamp = <300000>;
++			rockchip,sleep-filter-current-microamp = <100000>;
++		};
++
++		rk817_codec: codec {
++			rockchip,mic-in-differential;
++		};
++	};
++};
++
++&i2s1_2ch {
++	status = "okay";
++	#sound-dai-cells = <0>;
++};
++
++&io_domains {
++	vccio1-supply = <&vcc2v8_dvp>;
++	vccio2-supply = <&vccio_sd>;
++	vccio3-supply = <&vcc1v8_soc>;
++	vccio4-supply = <&vcc_3v0>;
++	vccio5-supply = <&vcc_3v0>;
++	vccio6-supply = <&vcc1v8_soc>;
++	status = "okay";
++};
++
++&pmu_io_domains {
++	pmuio1-supply = <&vcc3v0_pmu>;
++	pmuio2-supply = <&vcc3v0_pmu>;
++	status = "okay";
++};
++
++&pwm1 {
++	status = "okay";
++};
++
++&saradc {
++	vref-supply = <&vcc1v8_soc>;
++	status = "okay";
++};
++
++/* The OS card slot (TF1). Card detect GPIO0_A3 from the shipped tree. */
++&sdmmc {
++	cap-sd-highspeed;
++	card-detect-delay = <800>;
++	cd-gpios = <&gpio0 RK_PA3 GPIO_ACTIVE_LOW>;
++	sd-uhs-sdr12;
++	sd-uhs-sdr25;
++	sd-uhs-sdr50;
++	sd-uhs-sdr104;
++	vqmmc-supply = <&vccio_sd>;
++	vmmc-supply = <&vcc_sd>;
++	status = "okay";
++};
++
++/* Second card slot, if fitted (enabled in the shipped tree; not yet confirmed). */
++&sdio {
++	cap-sd-highspeed;
++	card-detect-delay = <800>;
++	cd-gpios = <&gpio0 RK_PA2 GPIO_ACTIVE_LOW>;
++	vqmmc-supply = <&vcc2v8_dvp>;
++	vmmc-supply = <&vcc1v8_dvp>;
++	status = "okay";
++};
++
++&tsadc {
++	status = "okay";
++};
++
++&u2phy {
++	status = "okay";
++
++	u2phy_host: host-port {
++		status = "okay";
++	};
++
++	u2phy_otg: otg-port {
++		/*
++		 * VBUS from a PC never reaches the SoC on this board (B-valid
++		 * stays 0): without this the PHY suspends the port a few seconds
++		 * after start, and in dr_mode "otg" the next gadget restart then
++		 * hangs dwc2 (test card 7).
++		 */
++		nzeus,vbus-not-wired;
++		status = "okay";
++	};
++};
++
++/*
++ * USB-C "OTG" port, both ways: starts as a USB device (USB networking to a
++ * PC); Settings > USB > Devices switches the role to host, and dwc2 then
++ * powers the port from vcc_host.
++ */
++&usb20_otg {
++	dr_mode = "otg";
++	vbus-supply = <&vcc_host>;
++	/*
++	 * The SoC never sees VBUS from the PC on this board (B-session valid
++	 * stays 0, measured 2026-11-29), so the gadget never connects. A role
++	 * switch with peripheral default makes dwc2 override B-valid.
++	 */
++	usb-role-switch;
++	role-switch-default-mode = "peripheral";
++	status = "okay";
++};
++
++&uart5 {
++	status = "okay";
++};
++
++&vopb {
++	status = "okay";
++};
++
++&vopb_mmu {
++	status = "okay";
++};
++
++&pinctrl {
++	btns {
++		btn_pins: btn-pins {
++			rockchip,pins =
++				<2 RK_PB5 RK_FUNC_GPIO &pcfg_pull_up>,
++				<2 RK_PB6 RK_FUNC_GPIO &pcfg_pull_up>,
++				<3 RK_PB2 RK_FUNC_GPIO &pcfg_pull_up>,
++				<3 RK_PB3 RK_FUNC_GPIO &pcfg_pull_up>,
++				<3 RK_PB4 RK_FUNC_GPIO &pcfg_pull_up>,
++				<3 RK_PB5 RK_FUNC_GPIO &pcfg_pull_up>,
++				<3 RK_PB6 RK_FUNC_GPIO &pcfg_pull_up>,
++				<3 RK_PC0 RK_FUNC_GPIO &pcfg_pull_up>,
++				<3 RK_PC1 RK_FUNC_GPIO &pcfg_pull_up>,
++				<3 RK_PC2 RK_FUNC_GPIO &pcfg_pull_up>,
++				<3 RK_PC3 RK_FUNC_GPIO &pcfg_pull_up>,
++				<3 RK_PC4 RK_FUNC_GPIO &pcfg_pull_up>,
++				<3 RK_PC5 RK_FUNC_GPIO &pcfg_pull_up>,
++				<3 RK_PC6 RK_FUNC_GPIO &pcfg_pull_up>,
++				<3 RK_PC7 RK_FUNC_GPIO &pcfg_pull_up>,
++				<3 RK_PD0 RK_FUNC_GPIO &pcfg_pull_up>,
++				<3 RK_PD1 RK_FUNC_GPIO &pcfg_pull_up>;
++		};
++	};
++
++	joystick {
++		/* analog switch enable, active low: driven low = switch on */
++		mux_en_pins: mux-en-pins {
++			rockchip,pins = <2 RK_PB4 RK_FUNC_GPIO &pcfg_output_low>;
++		};
++	};
++
++	headphone {
++		hp_det: hp-det {
++			rockchip,pins = <2 RK_PC6 RK_FUNC_GPIO &pcfg_pull_up>;
++		};
++	};
++
++	gpio-lcd {
++		lcd_rst: lcd-rst {
++			rockchip,pins = <3 RK_PB7 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++	};
++
++	vcc18-lcd {
++		vcc18_lcd_n: vcc18-lcd-n {
++			rockchip,pins = <0 RK_PB5 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++	};
++
++	gpio-led {
++		led_pins: led-pins {
++			rockchip,pins =
++				<0 RK_PA0 RK_FUNC_GPIO &pcfg_pull_none>,
++				<0 RK_PC1 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++	};
++
++	pmic {
++		pmic_int: pmic-int {
++			rockchip,pins = <0 RK_PB2 RK_FUNC_GPIO &pcfg_pull_up>;
++		};
++	};
++
++	vcc5-usb {
++		vcc5_usb: vcc5-usb {
++			rockchip,pins = <3 RK_PA4 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++	};
++
++	speaker {
++		spk_amp_enable_h: spk-amp-enable-h {
++			rockchip,pins = <3 RK_PA7 RK_FUNC_GPIO &pcfg_pull_none>;
++		};
++	};
++};

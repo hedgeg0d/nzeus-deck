@@ -385,7 +385,7 @@ class Helpers(unittest.TestCase):
         self.assertEqual(listed["appstore/catalog.tsv"], hashlib.sha256(CATALOG_ROW).hexdigest())
         # its NZEUS apps list goes with it (the repository's own copy)
         nzapps = (helper_copy / "appstore/nzeus-apps.tsv").read_bytes()
-        self.assertTrue(nzapps.startswith(b"#nzeus-apps 1"))
+        self.assertTrue(nzapps.startswith(b"#nzeus-apps 2\n"))   # (one download per processor type)
         self.assertEqual(listed["appstore/nzeus-apps.tsv"], hashlib.sha256(nzapps).hexdigest())
         result = self.run_update("install")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

@@ -137,6 +137,30 @@ saves `reports/gui/modern-home.ppm`/`.png`).
 compiler (gcc 12, glibc 2.39) **for testing only**. For the console, build
 `nzeus-modern` with the buildroot toolchain on the PC.
 
+The RK3326 console (`ports/r36s-rk3326`): `NZ_ARCH=arm64 bash build_nzeus_modern.sh`
+-> `arm64/nzeus-modern` (Ubuntu's `aarch64-linux-gnu-gcc`, `-mcpu=cortex-a35`,
+static). With `test`, the self-test runs under `qemu-aarch64` and saves
+`reports/gui/modern-home-arm64.ppm`.
+
+## Other consoles: `/etc/nzeus/console.conf`
+
+One program for every console port: the device names come from
+`/etc/nzeus/console.conf` (`apps/nzeus-gui/console_conf.c`). **No file = the
+HiChip names above, exactly as before.** A port's Debian overlay ships its own
+file, e.g. `ports/r36s-rk3326/rootfs/debian/overlay/etc/nzeus/console.conf`:
+
+| Key | Meaning |
+|---|---|
+| `fb_name`, `fb_format` | the framebuffer's name; `argb8888` (alpha at bit 24) or `xrgb8888` |
+| `button_devices` | the console's own input devices, comma separated |
+| `capacity_file`, `charger_file`, `levels_file`, `power_driver`, `backlight_file`, `ctl_dev`, `pcm_dev`, `headphones_file` | the `hw_modern.c` paths; `none` = not on this console |
+
+The buttons also understand the standard gamepad codes mainline handhelds send
+(`BTN_DPAD_*`, `BTN_SOUTH/EAST/NORTH/WEST`, `BTN_TL/TR/TL2/TR2`, `BTN_SELECT`,
+`BTN_START`, `BTN_MODE` = FN, `BTN_THUMBL/R`). The volume is written to every
+channel of the "Master Playback Volume" control (stereo codecs need both).
+`NZ_CONSOLE_CONF=FILE` uses another file (tests).
+
 ## Run on the console
 
 Only on a `7.2.0-rc5-nzeus-gma-native-*` kernel (the scripts refuse

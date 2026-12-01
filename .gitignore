@@ -24,9 +24,13 @@ ports/r36s-hichip/upstream/*.tar.bz2
 ports/r36s-hichip/upstream/*.tar.gz
 __pycache__/
 apps/frontend-modern/mips/
+apps/frontend-modern/arm64/
+core/deck-modern/bt/nzeus-bt-arm64
 core/deck-modern/dropbearmulti
 
 # design-review notes (Impeccable)
 .impeccable/
 # the console board file install-new-card.bat copies off a user's own card (never shipped)
 installer/your-console/
+# arm64 build of nz-cdeject (ports/r36s-rk3326/usbhost/build-nz-cdeject.sh; checked by SHA256SUMS)
+ports/r36s-rk3326/usbhost/nz-cdeject-arm64

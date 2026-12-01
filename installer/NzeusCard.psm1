@@ -418,9 +418,9 @@ function Invoke-NzeusNewCard([int]$Number = -1, [string]$DiskImage, [string]$Rel
         Test-NzeusFiles -Root $Root -Release $Release
         if ((Get-Sha (Join-Path $Root "cubegm\Bubbles.scr")) -ne (Get-Sha $BoardFile)) { throw "Bubbles.scr did not read back correctly from the card. The card may be failing or fake: try another card." }
         if ($Rescue) {
-            $msg = "Done. Eject the new card, put it in the console and switch it on. NZEUS starts in about 30 seconds. This card is NZEUS only: there is no console system on it to go back to."
+            $msg = "Done. Eject the new card, put it in the console and switch it on. NZEUS starts in about 30 seconds. This card is NZEUS only: there is no console system on it to go back to. Windows shows this card as RAW or offers to format it: that is normal for this console, never format it (the console would no longer start from it)."
         } else {
-            $msg = "Done. Eject the new card, put it in the console and switch it on. NZEUS starts in about 30 seconds. Keep your original card: it still has the console's own system."
+            $msg = "Done. Eject the new card, put it in the console and switch it on. NZEUS starts in about 30 seconds. Keep your original card: it still has the console's own system. Windows shows this card as RAW or offers to format it: that is normal for this console, never format it (the console would no longer start from it)."
         }
     } catch {
         $msg = $_.Exception.Message
@@ -664,7 +664,7 @@ function Invoke-NzeusInstall([int]$Number = -1, [string]$DiskImage, [string]$Rel
             $Root = Open-R36sCard -Number $Number
         }
         Test-NzeusFiles -Root $Root -Release $Release
-        $msg = "Done. Eject the card, put it in the console and switch it on. NZEUS starts in about 30 seconds. If the screen stays black for 2 minutes, run uninstall.bat."
+        $msg = "Done. Eject the card, put it in the console and switch it on. NZEUS starts in about 30 seconds. If the screen stays black for 2 minutes, run uninstall.bat. Windows shows this card as RAW or offers to format it: that is normal for this console, never format it (the console would no longer start from it)."
     } catch {
         $msg = $_.Exception.Message
         if ($msg -notlike "Not enough free space*" -and $msg -notlike "*Nothing was changed*") {
@@ -699,7 +699,7 @@ function Invoke-NzeusUninstall([int]$Number = -1, [string]$DiskImage, [string]$R
         $drive = Open-R36sCard -Number $Number -DiskImage $DiskImage
         if (-not $Root) { $Root = $drive }
         Uninstall-NzeusFiles -Root $Root -DeleteData:$DeleteData
-        $msg = "Done. The console's own system is back. Eject the card and put it in the console."
+        $msg = "Done. The console's own system is back. Eject the card and put it in the console. Windows shows this card as RAW or offers to format it: that is normal for this console, never format it (the console would no longer start from it)."
     } catch {
         $msg = $_.Exception.Message
     } finally {
