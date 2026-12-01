@@ -52,7 +52,7 @@ int console_conf_list_has(const char *list, const char *name)
     return 0;
 }
 
-/* The hw_modern.c paths a console can change. "none" = this console has no
+/* The hardware paths a console can change. "none" = this console has no
  * such file: an empty path, which every hw_ function treats as "not there". */
 static const struct { const char *key; const char **target; } paths[] = {
     { "backlight_file",  &hw_backlight_file },
@@ -60,6 +60,7 @@ static const struct { const char *key; const char **target; } paths[] = {
     { "charger_file",    &hw_charger_file },
     { "levels_file",     &hw_levels_file },
     { "power_driver",    &hw_power_driver },
+    { "restart_property", &hw_restart_prop },
     { "ctl_dev",         &hw_ctl_dev },
     { "pcm_dev",         &hw_pcm_dev },
     { "headphones_file", &hw_headphones_file },

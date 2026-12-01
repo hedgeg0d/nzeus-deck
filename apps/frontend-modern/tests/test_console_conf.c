@@ -35,6 +35,8 @@ int main(void)
           "no console.conf: every hw_ path keeps its built-in default");
     check(!strcmp(console_conf_get("fb_name", "hc16xx-gma-argb"), "hc16xx-gma-argb"),
           "no console.conf: fb_name falls back to the HiChip name");
+    check(strstr(hw_restart_prop, "nzeus,restart-watchdog") != NULL,
+          "no console.conf: Reboot keeps the HiChip watchdog check");
 
     /* 2) an RK3326-style file, with comments, spaces and a bad line */
     put(DIR "/rk.conf",
@@ -45,16 +47,20 @@ int main(void)
         "this line has no equals sign\n"
         "capacity_file = " DIR "/bat/capacity\n"
         "charger_file = " DIR "/chg/online\n"
+        "restart_property = " DIR "/rockchip-psci\n"
         "levels_file = none\n"
         "\n");
     int n = console_conf_load(DIR "/rk.conf");
-    check(n == 6, "RK file: 6 settings read, the line without '=' skipped");
+    check(n == 7, "RK file: 7 settings read, the line without '=' skipped");
     check(!strcmp(console_conf_get("fb_name", "x"), "rockchipdrmfb"), "fb_name read (spaces trimmed)");
     check(!strcmp(console_conf_get("fb_format", "x"), "xrgb8888"), "fb_format read (trailing comment dropped)");
     check(!strcmp(hw_capacity_file, DIR "/bat/capacity") && !strcmp(hw_charger_file, DIR "/chg/online"),
           "capacity_file / charger_file point hw_modern.c at the new files");
     check(!strcmp(hw_levels_file, ""), "levels_file = none -> empty path (not on this console)");
     check(hw_ctl_dev == hichip_ctl, "a key the file does not set (ctl_dev) keeps its default");
+    check(!hw_can_reboot(), "RK reboot is refused until the console's restart property exists");
+    put(DIR "/rockchip-psci", "arm,psci-1.0");
+    check(hw_can_reboot(), "RK reboot accepts the configured firmware property without a HiChip watchdog");
 
     /* 3) hw_modern.c really reads through the new paths */
     put(DIR "/bat/capacity", "73\n");

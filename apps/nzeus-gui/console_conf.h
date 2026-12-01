@@ -17,6 +17,7 @@
  *   backlight_file, capacity_file, charger_file, levels_file, power_driver,
  *   ctl_dev, pcm_dev, headphones_file
  *                    the hw_modern.c paths (see hw.h); "none" = not on this console
+ *   restart_property the kernel's board-specific restart capability (see hw.c)
  */
 
 #define CONSOLE_CONF_FILE "/etc/nzeus/console.conf"

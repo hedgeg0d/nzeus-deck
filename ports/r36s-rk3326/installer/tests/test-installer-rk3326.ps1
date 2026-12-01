@@ -33,6 +33,20 @@ function Gzip([string]$from, [string]$to) {
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ("nzrk-installer-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
 New-Item -ItemType Directory $tmp | Out-Null
 try {
+    # A failed Windows preparation must stop before the writer can run.
+    $preparation = & (Get-Module NzeusRk3326) {
+        function Get-Disk {
+            [CmdletBinding()] param([int]$Number)
+            [pscustomobject]@{ Number = $Number; BusType = 'USB'; PartitionStyle = 'MBR'; Size = 16GB }
+        }
+        function Clear-Disk {
+            [CmdletBinding(SupportsShouldProcess)] param([int]$Number, [switch]$RemoveData, [switch]$RemoveOEM)
+            Write-Error 'simulated storage access denied'
+        }
+        try { Initialize-RkTargetDisk -Number 999 -SizeBytes 16GB } catch { $_.Exception.Message }
+    }
+    Check "target_prepare_propagates_clear_disk_error" ($preparation -like '*Clearing partitions on disk 999*simulated storage access denied*') $preparation
+
     # ---- 1) the partition table
     $cardSectors = [long](15931539456 / 512)                       # a typical "16 GB" card
     $g = New-RkGpt $cardSectors
@@ -122,7 +136,7 @@ try {
     (Get-Content "$bad\card\SHA256SUMS") -replace '^[0-9a-f]{64}(  card/data.img)$', ('0' * 64 + '$1') | Set-Content "$bad\card\SHA256SUMS" -Encoding ASCII
     $card2 = Join-Path $tmp "card2.img"; New-SparseFile $card2 ($cardSectors * 512)
     $m = ""; try { Write-RkNewCard -Path $card2 -ConsoleDir $console -Release $bad } catch { $m = $_.Exception.Message }
-    Check "new_card_bad_data_refused_no_table" ($m -like "data.img.gz read back differently*" -and (Get-RkCardKind $card2) -eq "") $m
+    Check "new_card_bad_data_refused_no_table" ($m -like "Checking the data area:*data.img.gz read back differently*" -and (Get-RkCardKind $card2) -eq "") $m
     # no console files saved yet
     $m = ""; try { Write-RkNewCard -Path $card2 -ConsoleDir (Join-Path $tmp "none") -Release $rel } catch { $m = $_.Exception.Message }
     Check "new_card_needs_console_files" ($m -like "*not saved yet*") $m
@@ -204,6 +218,21 @@ try {
     $v = Install-RkBootFiles -Root $lroot -Release $rel -BootIni
     Check "loader_only_boot_ini_added" ([IO.File]::ReadAllText("$lroot\boot.ini") -eq $iniText -and -not (Test-Path "$lroot\extlinux\extlinux.conf.arkos") -and
         [IO.File]::ReadAllText("$lroot\extlinux\extlinux.conf") -eq "nzeus conf")
+    # The real Windows boot mount is a drive root. It already exists.
+    $mountFolder = Join-Path $tmp "boot-drive"
+    New-Item -ItemType Directory $mountFolder | Out-Null
+    $freeLetter = 'Z', 'Y', 'X', 'W', 'V' | Where-Object { -not (Get-PSDrive -Name $_ -ErrorAction SilentlyContinue) } | Select-Object -First 1
+    if (-not $freeLetter) { throw "no free fixture drive letter" }
+    $mountDrive = "${freeLetter}:"
+    & subst.exe $mountDrive $mountFolder
+    if ($LASTEXITCODE -ne 0) { throw "could not map fixture boot drive $mountDrive" }
+    try {
+        $message = ""
+        try { $v = Install-RkBootFiles -Root "$mountDrive\" -Release $rel -BootIni }
+        catch { $message = $_.Exception.Message }
+        Check "loader_only_boot_ini_at_windows_drive_root" (-not $message -and $v -eq "v1.0-test" -and
+            (Test-Path -LiteralPath "$mountFolder\boot.ini") -and [IO.File]::ReadAllText("$mountFolder\boot.ini") -eq $iniText) $message
+    } finally { & subst.exe $mountDrive /D }
     [IO.File]::WriteAllText("$lroot\boot.ini", "odroidgoa-uboot-config`n# NZEUS Deck v0.9-old`n")
     $v = Install-RkBootFiles -Root $lroot -Release $rel                # an update (install.bat): no switch
     Check "loader_only_update_replaces_our_boot_ini" ([IO.File]::ReadAllText("$lroot\boot.ini") -eq $iniText)

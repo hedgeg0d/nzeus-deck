@@ -67,6 +67,8 @@ extern int (*hw_fullscreen_run)(const char *const argv[]);
 /* Things that leave NZEUS. They write nothing on the PC (tests). */
 void hw_sync(void);
 int  hw_reboot(void);
+int  hw_can_reboot(void);            /* the console's restart property is present */
+extern const char *hw_restart_prop;
 int  hw_can_sleep(void);             /* driver, Power wake IRQ and writable s2idle state present */
 int  hw_sleep(void);
 int  hw_power_off(void);

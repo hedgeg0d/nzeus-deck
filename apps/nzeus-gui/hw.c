@@ -34,6 +34,12 @@ int hw_battery_from_adc(int b)
 
 const char *hw_sleep_state_file = "/sys/power/state";
 const char *hw_wake_irqs_file = "/proc/interrupts";
+const char *hw_restart_prop = "/sys/bus/platform/devices/188184d0.power/of_node/nzeus,restart-watchdog";
+
+int hw_can_reboot(void)
+{
+    return access(hw_restart_prop, F_OK) == 0;
+}
 
 /* Only offer sleep when the console can enter s2idle and wake with Power. */
 int hw_can_sleep(void)
@@ -76,19 +82,15 @@ int hw_sleep(void)
     if (fclose(f) != 0) ok = 0;
     return ok ? 0 : -1;
 }
-/* The SD Debian: restart and power off go through Debian's own shutdown.
- * Restart only with a kernel whose power driver has the watchdog restart
- * (nzeus,restart-watchdog, ports/r36s-hichip/power/nzeus-r36s-power.c): without it
- * "reboot" just stops with the screen on. The Settings app then says
- * "Reboot is not possible here". */
+/* Debian stops services and unmounts data before requesting a restart. The
+ * HiChip default requires its watchdog. The RK3326 profile uses PSCI. */
 static int going_down;      /* switching off: no more clock saves */
-const char *hw_restart_prop = "/sys/bus/platform/devices/188184d0.power/of_node/nzeus,restart-watchdog";
 int hw_reboot(void)
 {
-    if (access(hw_restart_prop, F_OK) != 0 || access("/etc/debian_version", F_OK) != 0) return -1;
+    if (!hw_can_reboot() || access("/etc/debian_version", F_OK) != 0) return -1;
     hw_clock_save();
     going_down = 1;
-    if (system("/sbin/reboot") == 0) return 0;     /* Debian's own shutdown, then the watchdog restart */
+    if (system("/sbin/reboot") == 0) return 0;
     going_down = 0;
     return -1;
 }

@@ -257,16 +257,14 @@ $jobScript = {
         if ($job.Kind -eq "save-original") { $sync.What = "Reading the console's card (about 500 MB)"; $sync.Result = Save-RkConsoleFiles $job.Path $job.Console }
         elseif ($job.Kind -eq "save-loader") { $sync.What = "Reading the card's start-up loader"; $sync.Result = Save-RkLoaderOnly $job.Path $job.Console }
         else {
-            if (-not $job.Fake) {
-                $sync.What = "Erasing the card"
-                # Windows' own partitions on it go first, so nothing of it is in use
-                Clear-Disk -Number $job.Number -RemoveData -RemoveOEM -Confirm:$false -ErrorAction SilentlyContinue
-            }
-            Write-RkNewCard -Path $job.Path -SizeBytes $job.Size -ConsoleDir $job.Console -Release $job.Release
-            $sync.What = "Copying the NZEUS start-up files"; $sync.Fraction = 1
+            $diskNumber = if ($job.Fake) { -1 } else { $job.Number }
+            Write-RkNewCard -Path $job.Path -SizeBytes $job.Size -ConsoleDir $job.Console -Release $job.Release -DiskNumber $diskNumber
+            $sync.What = "Waiting for Windows to mount the boot partition"; $sync.Fraction = 1
             $root = if ($job.Fake) { $job.BootRoot } else { Get-RkBootRoot $job.Number }
             if (-not $root) { throw "the card was written, but Windows did not show its boot partition. Take the card out, put it back and run install.bat." }
-            $sync.Result = Install-RkBootFiles -Root $root -Release $job.Release -BootIni:($job.Mode -eq "loader-only")
+            $sync.What = "Copying the NZEUS start-up files"
+            try { $sync.Result = Install-RkBootFiles -Root $root -Release $job.Release -BootIni:($job.Mode -eq "loader-only") }
+            catch { throw "Copying the NZEUS start-up files: $($_.Exception.Message)" }
         }
     } catch { $sync.Error = $_.Exception.Message }
     finally { $sync.Done = $true }
@@ -298,7 +296,9 @@ function Show-End([string]$title, [string]$text, [string]$backTo) {
 }
 function Show-Error([string]$message, [string]$backTo) {
     if ($message) { $message = $message.Substring(0, 1).ToUpper() + $message.Substring(1) }   # (a sentence starts with a capital)
-    Show-End "Something went wrong" ("$message`n`nNothing else was changed. If you ask for help, send a photo of this window.") $backTo
+    $note = if ($backTo -eq "target") { "The target card may be partially written. Keep your original card aside." }
+            else { "This step only reads the source card." }
+    Show-End "Something went wrong" ("$message`n`n$note If you ask for help, send a photo of this window.") $backTo
 }
 
 # ---------------------------------------------------------------- what the buttons do

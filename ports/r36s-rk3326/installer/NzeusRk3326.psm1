@@ -86,6 +86,23 @@ function Get-DiskBytes([string]$Path, [long]$SizeBytes = -1) {
     throw "give the card's size for $Path."
 }
 
+# Only the selected physical target is prepared. A RAW disk has no old table to clear.
+function Initialize-RkTargetDisk([int]$Number, [long]$SizeBytes) {
+    try { $disk = Get-Disk -Number $Number -ErrorAction Stop }
+    catch { throw "Finding disk ${Number}: $($_.Exception.Message)" }
+    if (-not $disk -or $disk.IsBoot -or $disk.IsSystem -or
+        -not (Test-RkCardBus ([string]$disk.BusType)) -or $disk.Size -ne $SizeBytes) {
+        throw "Preparing disk ${Number}: the selected SD card changed or is no longer present. Refresh the card list."
+    }
+    if ($disk.IsOffline -or $disk.IsReadOnly) {
+        throw "Preparing disk ${Number}: Windows lists the selected SD card as offline or read-only."
+    }
+    if ($disk.PartitionStyle -ne "RAW") {
+        try { Clear-Disk -Number $Number -RemoveData -RemoveOEM -Confirm:$false -ErrorAction Stop }
+        catch { throw "Clearing partitions on disk ${Number}: $($_.Exception.Message)" }
+    }
+}
+
 # ---------------------------------------------------------------- the partition table
 
 # The GPT entries on a card (number, type, first, last, attributes, name), or $null.
@@ -300,11 +317,15 @@ function Send-RkProgress([string]$What, [double]$Fraction) { if ($Script:Progres
 # written sectors against $Sha (the release's SHA256SUMS). Returns the byte count.
 # $Label names the part for the progress hook ("the system"...).
 function Write-ImageChecked($fs, [long]$sector, [string]$File, [string]$Sha, [long]$MaxBytes, [string]$Label = "") {
-    $src = [IO.File]::OpenRead($File)
-    $in = if ($File -like "*.gz") { New-Object IO.Compression.GZipStream($src, [IO.Compression.CompressionMode]::Decompress) } else { $src }
-    $buf = New-Object byte[] 4MB
+    $src = $in = $hasher = $null
     [long]$total = 0
+    $what = if ($Label) { $Label } else { Split-Path $File -Leaf }
+    $stage = "Opening $what"
     try {
+        $src = [IO.File]::OpenRead($File)
+        $in = if ($File -like "*.gz") { New-Object IO.Compression.GZipStream($src, [IO.Compression.CompressionMode]::Decompress) } else { $src }
+        $buf = New-Object byte[] 4MB
+        $stage = "Writing $what"
         $fs.Position = $sector * 512
         while ($true) {
             $fill = 0
@@ -318,24 +339,32 @@ function Write-ImageChecked($fs, [long]$sector, [string]$File, [string]$Sha, [lo
             if ($Label) { Send-RkProgress "Writing $Label" ([double]$src.Position / [math]::Max([double]1, [double]$src.Length)) }
             if ($fill -lt $buf.Length) { break }
         }
+        $stage = "Flushing $what"
+        Send-RkProgress $stage 0
         $fs.Flush()
-    } finally { $in.Close() }
-    # read it back from the card and compare with the release's number
-    $hasher = [Security.Cryptography.SHA256]::Create()
-    $fs.Position = $sector * 512
-    [long]$left = $total
-    while ($left -gt 0) {
-        $want = [int][math]::Min([long]$buf.Length, $left)
-        $got = 0
-        while ($got -lt $want) { $n = $fs.Read($buf, $got, $want - $got); if ($n -le 0) { throw "the card ended early." }; $got += $n }
-        [void]$hasher.TransformBlock($buf, 0, $want, $null, 0)
-        $left -= $want
-        if ($Label) { Send-RkProgress "Checking $Label" (1 - [double]$left / [math]::Max([double]1, [double]$total)) }
+        $stage = "Checking $what"
+        Send-RkProgress $stage 0
+        $hasher = [Security.Cryptography.SHA256]::Create()
+        $fs.Position = $sector * 512
+        [long]$left = $total
+        while ($left -gt 0) {
+            $want = [int][math]::Min([long]$buf.Length, $left)
+            $got = 0
+            while ($got -lt $want) { $n = $fs.Read($buf, $got, $want - $got); if ($n -le 0) { throw "the card ended early." }; $got += $n }
+            [void]$hasher.TransformBlock($buf, 0, $want, $null, 0)
+            $left -= $want
+            if ($Label) { Send-RkProgress $stage (1 - [double]$left / [math]::Max([double]1, [double]$total)) }
+        }
+        [void]$hasher.TransformFinalBlock($buf, 0, 0)
+        $hex = ($hasher.Hash | ForEach-Object { $_.ToString("x2") }) -join ""
+        if ($hex -ne $Sha) { throw "$(Split-Path -Leaf $File) read back differently from the card: it may be failing or fake. Try another card." }
+        return $total
+    } catch { throw "${stage}: $($_.Exception.Message)" }
+    finally {
+        if ($hasher) { $hasher.Dispose() }
+        if ($in) { $in.Dispose() }
+        if ($src -and $src -ne $in) { $src.Dispose() }
     }
-    [void]$hasher.TransformFinalBlock($buf, 0, 0)
-    $hex = ($hasher.Hash | ForEach-Object { $_.ToString("x2") }) -join ""
-    if ($hex -ne $Sha) { throw "$(Split-Path -Leaf $File) read back differently from the card: it may be failing or fake. Try another card." }
-    return $total
 }
 
 # Writes the whole NZEUS card at $Path (a disk with NO partitions left, or an image file
@@ -343,7 +372,7 @@ function Write-ImageChecked($fs, [long]$sector, [string]$File, [string]$Sha, [lo
 # release's system and data area, then the partition table (last, so Windows only
 # sees partitions once everything else is in place). The NZEUS boot files go into p1
 # afterwards (Install-RkBootFiles), through Windows' own FAT driver.
-function Write-RkNewCard([string]$Path, [long]$SizeBytes = -1, [string]$ConsoleDir, [string]$Release) {
+function Write-RkNewCard([string]$Path, [long]$SizeBytes = -1, [string]$ConsoleDir, [string]$Release, [int]$DiskNumber = -1) {
     $why = Test-RkConsoleFiles $ConsoleDir
     if ($why) { throw "the console's start-up files: $why." }
     $bytes = Get-DiskBytes $Path $SizeBytes
@@ -357,19 +386,31 @@ function Write-RkNewCard([string]$Path, [long]$SizeBytes = -1, [string]$ConsoleD
     } else {
         $bootFile = Join-Path $ConsoleDir "boot.img"; $bootSha = Get-Sha $bootFile
     }
-    $fs = Open-Disk $Path $true
+    if ($DiskNumber -ge 0) {
+        if ($Path -ne "\\.\PhysicalDrive$DiskNumber") { throw "The selected disk path does not match disk $DiskNumber. Refresh the card list." }
+        Send-RkProgress "Preparing disk $DiskNumber" 0
+        Initialize-RkTargetDisk -Number $DiskNumber -SizeBytes $bytes
+    }
+    try { $fs = Open-Disk $Path $true }
+    catch { throw "Opening the card for writing: $($_.Exception.Message)" }
     try {
         # an old partition table must not survive half way: wipe both ends first
-        Write-Checked $fs 0 (New-Object byte[] (34 * 512))
-        Write-Checked $fs $gpt.BackAt (New-Object byte[] (33 * 512))
+        Send-RkProgress "Clearing the old partition tables" 0
+        try {
+            Write-Checked $fs 0 (New-Object byte[] (34 * 512))
+            Write-Checked $fs $gpt.BackAt (New-Object byte[] (33 * 512))
+        } catch { throw "Clearing the old partition tables: $($_.Exception.Message)" }
         Send-RkProgress "Writing the start-up loader" 0
-        Write-Checked $fs $Script:BootAreaFirst ([IO.File]::ReadAllBytes((Join-Path $ConsoleDir "bootarea.bin")))
+        try { Write-Checked $fs $Script:BootAreaFirst ([IO.File]::ReadAllBytes((Join-Path $ConsoleDir "bootarea.bin"))) }
+        catch { throw "Writing the start-up loader: $($_.Exception.Message)" }
         [void](Write-ImageChecked $fs $Script:P1Start $bootFile $bootSha ([long]$Script:P1Sectors * 512) "the boot partition")
         [void](Write-ImageChecked $fs $Script:P2Start (Join-Path $Release "card/system.img.gz") $sums["card/system.img"] ([long]$Script:P2Sectors * 512) "the system")
         [void](Write-ImageChecked $fs $Script:P3Start (Join-Path $Release "card/data.img.gz") $sums["card/data.img"] ([long]$Script:MinDataSectors * 512) "the data area")
         Send-RkProgress "Writing the partition table" 1
-        Write-Checked $fs $gpt.BackAt $gpt.Back
-        Write-Checked $fs 0 $gpt.Front
+        try {
+            Write-Checked $fs $gpt.BackAt $gpt.Back
+            Write-Checked $fs 0 $gpt.Front
+        } catch { throw "Writing the partition table: $($_.Exception.Message)" }
     } finally { $fs.Close() }
 }
 
@@ -398,7 +439,11 @@ function Install-RkBootFiles([string]$Root, [string]$Release, [switch]$BootIni) 
     if ((Test-Path -LiteralPath $stockConf) -and -not (Test-Path -LiteralPath $keep)) { Copy-Item -LiteralPath $stockConf $keep }
     foreach ($c in $copy) {
         $to = Join-Path $Root $c.To
-        New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
+        $parent = Split-Path -Parent $to
+        # Windows PowerShell 5.1 rejects New-Item on an existing drive root.
+        if (-not (Test-Path -LiteralPath $parent -PathType Container)) {
+            New-Item -ItemType Directory -Force -Path $parent | Out-Null
+        }
         Copy-Item -LiteralPath (Join-Path $Release $c.From) ($to + ".new") -Force
         if ((Get-Sha ($to + ".new")) -ne $c.Sha) { Remove-Item -LiteralPath ($to + ".new"); throw "$($c.To) was not copied correctly. Try again." }
     }

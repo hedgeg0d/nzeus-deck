@@ -91,14 +91,12 @@ elseif (-not (Test-RkLoaderCard $disk.Path)) { Write-Host "WARNING: this card ha
 $ok = Read-Host "Type ERASE and press Enter to continue"
 if ($ok -cne "ERASE") { Finish "Nothing was changed." }
 
-Write-Host "Erasing the card..."
-# Windows' own partitions on it go first, so nothing of it is in use while NZEUS is written
-Clear-Disk -Number $disk.Number -RemoveData -RemoveOEM -Confirm:$false -ErrorAction SilentlyContinue
-Write-Host "Writing NZEUS (about 9 GB: a few minutes, then it is all read back and checked). Don't take the card out..."
-Write-RkNewCard -Path $disk.Path -SizeBytes $disk.SizeBytes -ConsoleDir $console -Release $release
+Write-Host "Preparing and writing NZEUS (about 9 GB, then it is all read back and checked). Don't take the card out..."
+Write-RkNewCard -Path $disk.Path -SizeBytes $disk.SizeBytes -ConsoleDir $console -Release $release -DiskNumber $disk.Number
 $root = Get-RkBootRoot $disk.Number
 if (-not $root) { Finish "The card was written, but Windows did not show its boot partition, so the last step was not done. Take the card out, put it back and run install.bat." }
-$v = Install-RkBootFiles -Root $root -Release $release -BootIni:($mode -eq "loader-only")
+try { $v = Install-RkBootFiles -Root $root -Release $release -BootIni:($mode -eq "loader-only") }
+catch { throw "Copying the NZEUS start-up files: $($_.Exception.Message)" }
 if ($mode -eq "loader-only") { Finish "Done: NZEUS Deck $v is on the new card (TEST: with a borrowed start-up loader). Put it in the console and switch it on. The first start takes about a minute longer. If the screen stays black or shows an error, take a photo, and put your other card back: it was not changed." }
 Finish "Done: NZEUS Deck $v is on the new card. Put it in the console and switch it on. The first start takes about a minute longer (the card's free space is set up then)."
 } catch {
