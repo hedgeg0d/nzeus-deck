@@ -54,3 +54,22 @@ changed) and a **spare microSD card of 16 GB or more** (erased).
 Updating later: **install.bat** with the NZEUS card in the reader. Your files stay.
 
 Back to the console's own system: put the original card back in.
+
+Good to know:
+
+- A USB card reader and a laptop's own card slot both work.
+- When a card goes in, Windows may say **"You need to format the disk"**: click
+  **Cancel**. Those parts of the card are Linux, which Windows can't read. Formatting
+  would erase them.
+
+### Original card lost, or written over? (test)
+
+If the console's original card is gone but you have a card that starts the console
+with another system made for these clones, such as **ArkOS4Clone**
+(github.com/lcdyk0517/arkos4clone), the installer can borrow that card's start-up
+loader instead. It only reads that card. In step 3 put that card in. The installer says
+it is not the original and asks you to type **YES**. The new card then gets an empty boot
+partition and a `boot.ini` that starts NZEUS.
+
+This has been checked on a PC, **not yet on a console**. If the new card doesn't start,
+take a photo of the screen and put your other card back: it was not changed.

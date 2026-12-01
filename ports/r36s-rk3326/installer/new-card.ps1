@@ -38,16 +38,35 @@ Write-Host ""
 if (Test-RkConsoleFiles $console) {
     Write-Host "Step 1 of 2: put your console's ORIGINAL SD card (the one it came with) in the card reader."
     Read-Host "Press Enter when it's in" | Out-Null
-    $cards = @(Get-RkCardDisks | Where-Object { $_.Kind -eq "original" })
-    if ($cards.Count -eq 0) { Finish "No R36S RK3326 card found. Put the console's original card in the card reader (or take it out and put it back) and run me again." }
-    $card = Pick $cards "console card"
-    Write-Host "Copying the console's start-up files (about 500 MB, only reading the card)..."
-    Write-Host (Save-RkConsoleFiles $card.Path $console)
-    Write-Host ""
-    Write-Host "Now take the original card OUT of the card reader and keep it safe."
+    $all = @(Get-RkCardDisks)
+    $cards = @($all | Where-Object { $_.Kind -eq "original" })
+    if ($cards.Count -gt 0) {
+        $card = Pick $cards "console card"
+        Write-Host "Copying the console's start-up files (about 500 MB, only reading the card)..."
+        Write-Host (Save-RkConsoleFiles $card.Path $console)
+        Write-Host ""
+        Write-Host "Now take the original card OUT of the card reader and keep it safe."
+    } else {
+        # No original card. A card that starts this console with another system (e.g.
+        # ArkOS4Clone) has a start-up loader NZEUS can borrow: only reading it.
+        $others = @($all | Where-Object { $_.Kind -ne "nzeus" -and -not (Test-RkLoaderCard $_.Path) })
+        if ($others.Count -eq 0) { Finish "No R36S RK3326 card found. Put the console's original card in the card reader (or take it out and put it back) and run me again. Original card gone? A card that starts this console with ArkOS4Clone works too." }
+        $card = Pick $others "card that starts the console"
+        Write-Host ""
+        Write-Host ("This is not the console's original card ({0}, {1:N1} GB), but it has a start-up loader for this" -f $card.FriendlyName, ($card.SizeBytes / 1GB))
+        Write-Host "console (for example ArkOS4Clone). NZEUS can borrow that loader: the card is only read."
+        Write-Host "TEST: a card made this way has not been tried on a console yet. If the new card does not start,"
+        Write-Host "put this card back in the console: it is not changed."
+        $ok = Read-Host "Type YES and press Enter to use this card's loader"
+        if ($ok -cne "YES") { Finish "Nothing was changed." }
+        Write-Host (Save-RkLoaderOnly $card.Path $console)
+        Write-Host ""
+        Write-Host "Now take that card OUT of the card reader and keep it safe."
+    }
 } else {
     Write-Host "Step 1 of 2: done before (the console's start-up files are in installer\your-console)."
 }
+$mode = Get-RkConsoleMode $console
 
 # Step 2: the new card
 Write-Host ""
@@ -59,7 +78,8 @@ $disk = Pick $disks "card"
 Write-Host ""
 Write-Host ("This card will be ERASED: {0}, {1:N1} GB. Everything on it is deleted." -f $disk.FriendlyName, ($disk.SizeBytes / 1GB))
 if ($disk.Kind -eq "original") { Write-Host "WARNING: this card has the console's own system on it. If it is your ORIGINAL card, stop now (just press Enter)." }
-if ($disk.Kind -eq "nzeus") { Write-Host "(This card already has NZEUS on it. To keep your files and only update NZEUS, use install.bat instead.)" }
+elseif ($disk.Kind -eq "nzeus") { Write-Host "(This card already has NZEUS on it. To keep your files and only update NZEUS, use install.bat instead.)" }
+elseif (-not (Test-RkLoaderCard $disk.Path)) { Write-Host "WARNING: this card has a system that starts the console (ArkOS or similar). If it is the card you use in the console, stop now (just press Enter)." }
 $ok = Read-Host "Type ERASE and press Enter to continue"
 if ($ok -cne "ERASE") { Finish "Nothing was changed." }
 
@@ -70,7 +90,8 @@ Write-Host "Writing NZEUS (about 9 GB: a few minutes, then it is all read back a
 Write-RkNewCard -Path $disk.Path -SizeBytes $disk.SizeBytes -ConsoleDir $console -Release $release
 $root = Get-RkBootRoot $disk.Number
 if (-not $root) { Finish "The card was written, but Windows did not show its boot partition, so the last step was not done. Take the card out, put it back and run install.bat." }
-$v = Install-RkBootFiles -Root $root -Release $release
+$v = Install-RkBootFiles -Root $root -Release $release -BootIni:($mode -eq "loader-only")
+if ($mode -eq "loader-only") { Finish "Done: NZEUS Deck $v is on the new card (TEST: with a borrowed start-up loader). Put it in the console and switch it on. The first start takes about a minute longer. If the screen stays black or shows an error, take a photo, and put your other card back: it was not changed." }
 Finish "Done: NZEUS Deck $v is on the new card. Put it in the console and switch it on. The first start takes about a minute longer (the card's free space is set up then)."
 } catch {
     Finish "Something went wrong: $($_.Exception.Message) Put the card back in the card reader (if it was taken out) and run install-new-card.bat again."

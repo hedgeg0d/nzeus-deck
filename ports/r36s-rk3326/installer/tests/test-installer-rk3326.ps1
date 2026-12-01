@@ -88,12 +88,18 @@ try {
     [IO.File]::WriteAllBytes("$rel\card\boot\nzeus\rk3326-r36s-v12.dtb", [Text.Encoding]::ASCII.GetBytes("dtb"))
     [IO.File]::WriteAllBytes("$rel\card\boot\nzeus\VERSION", [Text.Encoding]::ASCII.GetBytes("v1.0-test`n"))
     [IO.File]::WriteAllBytes("$rel\card\boot\extlinux\extlinux.conf", [Text.Encoding]::ASCII.GetBytes("nzeus conf"))
+    # the loader-only parts: an empty boot partition (a small stand-in) and boot.ini
+    New-Item -ItemType Directory -Force "$rel\card\loader-only" | Out-Null
+    $bempty = New-Object byte[] (1MB); [Array]::Copy([Text.Encoding]::ASCII.GetBytes("FAT32   "), 0, $bempty, 82, 8); $bempty[510] = 0x55; $bempty[511] = 0xAA
+    [IO.File]::WriteAllBytes("$rel\card\loader-only\boot-empty.img", $bempty); Gzip "$rel\card\loader-only\boot-empty.img" "$rel\card\loader-only\boot-empty.img.gz"
+    $iniText = "odroidgoa-uboot-config`n`n# NZEUS Deck v1.0-test`nbooti`n"
+    [IO.File]::WriteAllBytes("$rel\card\loader-only\boot.ini", [Text.Encoding]::ASCII.GetBytes($iniText))
     $lines = @()
-    foreach ($f in @("system.img", "data.img", "boot/nzeus/Image", "boot/nzeus/rk3326-r36s-v12.dtb", "boot/nzeus/VERSION", "boot/extlinux/extlinux.conf")) {
+    foreach ($f in @("system.img", "data.img", "loader-only/boot-empty.img", "boot/nzeus/Image", "boot/nzeus/rk3326-r36s-v12.dtb", "boot/nzeus/VERSION", "boot/extlinux/extlinux.conf", "loader-only/boot.ini")) {
         $lines += "$(Get-Sha "$rel\card\$f")  card/$f"
     }
     Set-Content -LiteralPath "$rel\card\SHA256SUMS" -Value $lines -Encoding ASCII
-    Remove-Item "$rel\card\system.img", "$rel\card\data.img"          # (only the .gz ship)
+    Remove-Item "$rel\card\system.img", "$rel\card\data.img", "$rel\card\loader-only\boot-empty.img"   # (only the .gz ship)
 
     # ---- 4) the new card
     $card = Join-Path $tmp "newcard.img"; New-SparseFile $card ($cardSectors * 512)
@@ -119,13 +125,75 @@ try {
     $m = ""; try { Write-RkNewCard -Path $card2 -ConsoleDir (Join-Path $tmp "none") -Release $rel } catch { $m = $_.Exception.Message }
     Check "new_card_needs_console_files" ($m -like "*not saved yet*") $m
 
+    # ---- 4b) original card gone: borrow the start-up loader of a card that starts the
+    # console (an ArkOS4Clone-style card: old MBR table, loader at the usual sectors)
+    $ark = Join-Path $tmp "arkos.img"; New-SparseFile $ark ([long]16GB)
+    $fs = [IO.File]::Open($ark, "Open", "ReadWrite")
+    $mbr = New-Object byte[] 512; $mbr[450] = 0x0C; $mbr[454] = 0x00; $mbr[455] = 0x80; $mbr[510] = 0x55; $mbr[511] = 0xAA   # one FAT32 partition at sector 32768
+    $fs.Position = 0; $fs.Write($mbr, 0, 512)
+    foreach ($s in @(@(64, [byte[]](0x3b, 0x8c, 0xdc, 0xfc, 0xbe, 0x9f)), @(16384, [Text.Encoding]::ASCII.GetBytes("LOADER  ark")), @(24576, [Text.Encoding]::ASCII.GetBytes("BL3Xark")))) {
+        $fs.Position = [long]$s[0] * 512; $fs.Write($s[1], 0, $s[1].Length)
+    }
+    $fs.Close()
+    $arkSha = Get-Sha $ark
+    Check "arkos_card_not_original_or_nzeus" ((Get-RkCardKind $ark) -eq "")
+    Check "arkos_card_has_loader" ((Test-RkLoaderCard $ark) -eq "")
+    Check "plain_disk_has_no_loader" ((Test-RkLoaderCard $notcard) -like "no Rockchip start-up loader*")
+    $lo = Join-Path $tmp "loader-only"
+    $m = Save-RkLoaderOnly $ark $lo
+    Check "loader_only_saved" ((Test-RkConsoleFiles $lo) -eq "" -and (Get-RkConsoleMode $lo) -eq "loader-only" -and -not (Test-Path "$lo\boot.img")) $m
+    Check "loader_only_card_only_read" ((Get-Sha $ark) -eq $arkSha)
+    Check "loader_only_bootarea_is_the_cards" ([Convert]::ToBase64String([IO.File]::ReadAllBytes("$lo\bootarea.bin")) -eq [Convert]::ToBase64String((Bytes $ark (34 * 512) (32734 * 512))))
+    $m = ""; try { Save-RkLoaderOnly $orig (Join-Path $tmp "lo2") | Out-Null } catch { $m = $_.Exception.Message }
+    Check "loader_only_refuses_original_card" ($m -like "this is the console's original card*" -and -not (Test-Path (Join-Path $tmp "lo2"))) $m
+    $m = ""; try { Save-RkLoaderOnly $notcard (Join-Path $tmp "lo3") | Out-Null } catch { $m = $_.Exception.Message }
+    Check "loader_only_refuses_card_without_loader" ($m -like "*can't start an R36S RK3326*" -and -not (Test-Path (Join-Path $tmp "lo3"))) $m
+    $m = ""; try { Save-RkLoaderOnly $card (Join-Path $tmp "lo4") | Out-Null } catch { $m = $_.Exception.Message }
+    Check "loader_only_refuses_nzeus_card" ($m -like "*use install.bat*") $m
+    # the new card: the borrowed loader + the release's empty boot partition
+    $card3 = Join-Path $tmp "card3.img"; New-SparseFile $card3 ($cardSectors * 512)
+    Write-RkNewCard -Path $card3 -ConsoleDir $lo -Release $rel
+    Check "loader_only_new_card_is_nzeus_kind" ((Get-RkCardKind $card3) -eq "nzeus")
+    Check "loader_only_new_card_loader" ([Convert]::ToBase64String((Bytes $card3 (34 * 512) (32734L * 512))) -eq [Convert]::ToBase64String([IO.File]::ReadAllBytes("$lo\bootarea.bin")))
+    Check "loader_only_new_card_empty_boot_partition" ([Convert]::ToBase64String((Bytes $card3 (32768L * 512) $bempty.Length)) -eq [Convert]::ToBase64String($bempty))
+    Check "loader_only_new_card_system" ([Convert]::ToBase64String((Bytes $card3 (1056768L * 512) $sys.Length)) -eq [Convert]::ToBase64String($sys))
+    # an older release without the loader-only files says so, and writes nothing
+    $old = Join-Path $tmp "oldrel"; Copy-Item $rel $old -Recurse
+    (Get-Content "$old\card\SHA256SUMS") | Where-Object { $_ -notlike "*loader-only*" } | Set-Content "$old\card\SHA256SUMS" -Encoding ASCII
+    $card4 = Join-Path $tmp "card4.img"; New-SparseFile $card4 ($cardSectors * 512)
+    $m = ""; try { Write-RkNewCard -Path $card4 -ConsoleDir $lo -Release $old } catch { $m = $_.Exception.Message }
+    Check "loader_only_old_release_refused" ($m -like "*without the console's original card*" -and (Get-RkCardKind $card4) -eq "") $m
+    # the original card later found: it takes over again
+    $sw = Join-Path $tmp "switch"; [void](Save-RkLoaderOnly $ark $sw); [void](Save-RkConsoleFiles $orig $sw)
+    Check "original_card_replaces_loader_only" ((Get-RkConsoleMode $sw) -eq "maker" -and (Test-RkConsoleFiles $sw) -eq "")
+
+    # ---- 4c) card slots: a USB card reader and a laptop's own SD slot, never the PC's disks
+    Check "bus_usb_sd_mmc_are_card_slots" ((Test-RkCardBus "USB") -and (Test-RkCardBus "SD") -and (Test-RkCardBus "MMC"))
+    Check "bus_pc_disks_are_not" (-not (Test-RkCardBus "NVMe") -and -not (Test-RkCardBus "SATA") -and -not (Test-RkCardBus "RAID") -and -not (Test-RkCardBus ""))
+
     # ---- 5) the boot files (a folder stands in for the mounted boot partition)
     $root = Join-Path $tmp "bootroot"; New-Item -ItemType Directory "$root\extlinux" -Force | Out-Null
     [IO.File]::WriteAllBytes("$root\extlinux\extlinux.conf", [Text.Encoding]::ASCII.GetBytes("stock conf"))
     $v = Install-RkBootFiles -Root $root -Release $rel
     Check "boot_files_version" ($v -eq "v1.0-test")
+    Check "boot_files_no_boot_ini_on_maker_card" (-not (Test-Path "$root\boot.ini"))
     Check "boot_files_stock_conf_kept" ([IO.File]::ReadAllText("$root\extlinux\extlinux.conf.arkos") -eq "stock conf" -and
         [IO.File]::ReadAllText("$root\extlinux\extlinux.conf") -eq "nzeus conf")
+    # a loader-only card (empty boot partition): boot.ini goes in, and an update replaces it
+    $lroot = Join-Path $tmp "loaderroot"; New-Item -ItemType Directory $lroot | Out-Null
+    $v = Install-RkBootFiles -Root $lroot -Release $rel -BootIni
+    Check "loader_only_boot_ini_added" ([IO.File]::ReadAllText("$lroot\boot.ini") -eq $iniText -and -not (Test-Path "$lroot\extlinux\extlinux.conf.arkos") -and
+        [IO.File]::ReadAllText("$lroot\extlinux\extlinux.conf") -eq "nzeus conf")
+    [IO.File]::WriteAllText("$lroot\boot.ini", "odroidgoa-uboot-config`n# NZEUS Deck v0.9-old`n")
+    $v = Install-RkBootFiles -Root $lroot -Release $rel                # an update (install.bat): no switch
+    Check "loader_only_update_replaces_our_boot_ini" ([IO.File]::ReadAllText("$lroot\boot.ini") -eq $iniText)
+    # someone else's boot.ini: an update leaves it, and -BootIni refuses to overwrite it
+    $froot = Join-Path $tmp "foreignroot"; New-Item -ItemType Directory $froot | Out-Null
+    [IO.File]::WriteAllText("$froot\boot.ini", "odroidgoa-uboot-config`n# ArkOS`n")
+    [void](Install-RkBootFiles -Root $froot -Release $rel)
+    Check "foreign_boot_ini_left_alone" ([IO.File]::ReadAllText("$froot\boot.ini") -like "*# ArkOS*")
+    $m = ""; try { Install-RkBootFiles -Root $froot -Release $rel -BootIni | Out-Null } catch { $m = $_.Exception.Message }
+    Check "foreign_boot_ini_not_overwritten" ($m -like "*not NZEUS's*" -and [IO.File]::ReadAllText("$froot\boot.ini") -like "*# ArkOS*") $m
     $v = Install-RkBootFiles -Root $root -Release $rel                # again (an update): .arkos stays the stock one
     Check "boot_files_again_keeps_stock" ([IO.File]::ReadAllText("$root\extlinux\extlinux.conf.arkos") -eq "stock conf" -and
         -not (Get-ChildItem $root -Recurse -Filter "*.new"))

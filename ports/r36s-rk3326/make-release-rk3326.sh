@@ -12,6 +12,9 @@
 #   install-new-card.bat, install.bat              what people double-click
 #   card/boot/nzeus/Image, rk3326-r36s-v12.dtb, VERSION, card/boot/extlinux/extlinux.conf
 #   card/system.img.gz (the system, ext4), card/data.img.gz (16 MiB ext4 "nzgrow")
+#   card/loader-only/boot.ini, boot-empty.img.gz   for a console whose original card is gone:
+#       the installer borrows the start-up loader of a card that starts the console (e.g.
+#       ArkOS4Clone, whose loader runs boot.ini) and uses this empty boot partition
 #   card/SHA256SUMS (of the UNPACKED files: the installer checks the card against them)
 #   more/installer/ (NzeusRk3326.psm1, new-card.ps1, install.ps1)
 # Nothing of the console's maker is in it: the installer copies the start-up loader and
@@ -58,6 +61,29 @@ sed -e 's#^  LINUX /Image$#  LINUX /nzeus/Image#' -e 's#^  FDT /rk3326-r36s-v12.
 grep -qx '  LINUX /nzeus/Image' "$OUT/card/boot/extlinux/extlinux.conf"
 grep -qx '  FDT /nzeus/rk3326-r36s-v12.dtb' "$OUT/card/boot/extlinux/extlinux.conf"
 grep -q 'root=/dev/mmcblk0p2 ro ' "$OUT/card/boot/extlinux/extlinux.conf"
+# For a card made WITHOUT the original card (installer "loader-only"): the borrowed loader
+# (ArkOS4Clone's U-Boot, lcdyk0517/Clone-u-boot) runs boot.ini from partition 1. A text
+# boot.ini must start with "odroidgoa-uboot-config" (its cmd/source.c). Same kernel, board
+# file and kernel command line as extlinux.conf (taken from it, so the two never differ);
+# load addresses as in ArkOS4Clone's own boot.ini files.
+mkdir -p "$OUT/card/loader-only"
+APPEND=$(sed -n 's/^  APPEND //p' "$OUT/card/boot/extlinux/extlinux.conf")
+test -n "$APPEND"
+cat > "$OUT/card/loader-only/boot.ini" <<EOF
+odroidgoa-uboot-config
+
+# NZEUS Deck $VER (R36S with a Rockchip RK3326): this card was made without the
+# console's original card. The start-up loader is another system's (e.g. ArkOS4Clone);
+# it runs this file. install.bat replaces it with the new one on every update.
+setenv bootargs "$APPEND"
+setenv loadaddr "0x02000000"
+setenv dtb_loadaddr "0x01f00000"
+load mmc 1:1 \${loadaddr} nzeus/Image
+load mmc 1:1 \${dtb_loadaddr} nzeus/rk3326-r36s-v12.dtb
+booti \${loadaddr} - \${dtb_loadaddr}
+EOF
+head -1 "$OUT/card/loader-only/boot.ini" | grep -qx 'odroidgoa-uboot-config'
+grep -qxF "setenv bootargs \"$APPEND\"" "$OUT/card/loader-only/boot.ini"
 # the system and a small data area the console makes new over the whole partition on its first start (nzeus-datamount)
 TMPI=$(mktemp -d /tmp/rk-release.XXXXXX)
 sudo -n cp --sparse=always "$WORK/out/rootfs.ext4" "$TMPI/system.img"; sudo -n chown "$(id -u)" "$TMPI/system.img"
@@ -68,10 +94,16 @@ test "$(stat -c %s "$TMPI/system.img")" -le $((16777216 * 512))
 truncate -s 16M "$TMPI/data.img"
 mke2fs -q -t ext4 -b 4096 -L nzgrow "$TMPI/data.img"
 e2fsck -fn "$TMPI/data.img" > /dev/null
+# the empty boot partition for a loader-only card: exactly partition 1's size (500 MiB), FAT32
+truncate -s $((1024000 * 512)) "$TMPI/boot-empty.img"
+mkfs.fat -F 32 -n NZEUS_BOOT -i 4e5a4555 "$TMPI/boot-empty.img" > /dev/null
+fsck.fat -n "$TMPI/boot-empty.img" > /dev/null
 (cd "$TMPI" && sha256sum system.img data.img | sed 's#  #  card/#') > "$OUT/card/SHA256SUMS"
-(cd "$OUT/card" && sha256sum boot/nzeus/Image boot/nzeus/rk3326-r36s-v12.dtb boot/nzeus/VERSION boot/extlinux/extlinux.conf | sed 's#  #  card/#') >> "$OUT/card/SHA256SUMS"
+(cd "$TMPI" && sha256sum boot-empty.img | sed 's#  #  card/loader-only/#') >> "$OUT/card/SHA256SUMS"
+(cd "$OUT/card" && sha256sum boot/nzeus/Image boot/nzeus/rk3326-r36s-v12.dtb boot/nzeus/VERSION boot/extlinux/extlinux.conf loader-only/boot.ini | sed 's#  #  card/#') >> "$OUT/card/SHA256SUMS"
 gzip -6 -c "$TMPI/system.img" > "$OUT/card/system.img.gz"
 gzip -9 -c "$TMPI/data.img" > "$OUT/card/data.img.gz"
+gzip -9 -c "$TMPI/boot-empty.img" > "$OUT/card/loader-only/boot-empty.img.gz"
 rm -rf --one-file-system "$TMPI"
 cp "$P/installer/install-new-card.bat" "$P/installer/install.bat" "$OUT/"
 cp "$P/installer/NzeusRk3326.psm1" "$P/installer/new-card.ps1" "$P/installer/install.ps1" "$OUT/more/installer/"
