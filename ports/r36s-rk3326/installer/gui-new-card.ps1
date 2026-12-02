@@ -204,7 +204,8 @@ $bar = New-Object Windows.Forms.Panel
 $bar.Location = New-Object Drawing.Point(0, 0); $bar.Size = New-Object Drawing.Size(0, 14); $bar.BackColor = $C.Cyan
 $track.Controls.Add($bar)
 $workNote = New-Label "Don't take the card out. This takes a few minutes: every part is read back and checked." 36 192 748 50 (Font 10) $C.Muted
-$pWork.Controls.AddRange(@($workWhat, $track, $workNote))
+$workLog = New-Label "" 36 244 748 72 (Font 9) $C.Muted
+$pWork.Controls.AddRange(@($workWhat, $track, $workNote, $workLog))
 
 # ---- page: done / something went wrong (the same page, other words)
 $pEnd = New-Page "end" "" ""
@@ -251,7 +252,7 @@ function Update-TargetList {
 
 # ---------------------------------------------------------------- the slow parts
 # They run in a second PowerShell; the window reads $sync every 150 ms (what, how far, done).
-$sync = [hashtable]::Synchronized(@{ What = ""; Fraction = 0.0; Done = $true; Error = ""; Result = "" })
+$sync = [hashtable]::Synchronized(@{ What = ""; Fraction = 0.0; Done = $true; Error = ""; Result = ""; Log = ""; LogTried = $false })
 $script:worker = $null; $script:afterWork = $null; $script:busy = $false
 $jobScript = {
     param($sync, $module, $job)
@@ -264,12 +265,17 @@ $jobScript = {
         else {
             $diskNumber = if ($job.Fake) { -1 } else { $job.Number }
             $standalone = $job.Mode -eq "standalone"
+            if (-not $job.Fake) {
+                $sync.Log = Start-RkInstallLog -DiskNumber $diskNumber -Mode $job.Mode -Version $job.Version
+                $sync.LogTried = $true
+            }
             Write-RkNewCard -Path $job.Path -SizeBytes $job.Size -ConsoleDir $job.Console -Release $job.Release -DiskNumber $diskNumber -Standalone:$standalone
             if ($standalone) {
                 $sync.Result = (Get-Content (Join-Path $job.Release "card/boot/nzeus/VERSION") -Raw).Trim()
+                Write-RkInstallLog "Done. New card written and verified."
                 return
             }
-            $sync.What = "Waiting for Windows to mount the boot partition"; $sync.Fraction = 1
+            Send-RkProgress "Waiting for Windows to mount the boot partition" 1
             $mountError = ""
             $root = if ($job.Fake) { $job.BootRoot } else { Get-RkBootRoot $job.Number -MountError ([ref]$mountError) }
             if (-not $root) {
@@ -278,15 +284,20 @@ $jobScript = {
                          else { "Take the card out, put it back and run install.bat." }
                 throw "the card was written, but Windows did not show its boot partition$details. $retry"
             }
-            $sync.What = "Copying the NZEUS start-up files"
+            Send-RkProgress "Copying the NZEUS start-up files" 1
             try { $sync.Result = Install-RkBootFiles -Root $root -Release $job.Release -BootIni:($job.Mode -eq "loader-only") }
             catch { throw "Copying the NZEUS start-up files: $($_.Exception.Message)" }
+            Write-RkInstallLog "Done. New card written and verified."
         }
-    } catch { $sync.Error = $_.Exception.Message }
+    } catch {
+        $sync.Error = $_.Exception.Message
+        if ($sync.Log) { Write-RkInstallLog "Failed: $($sync.Error)" }
+    }
     finally { $sync.Done = $true }
 }
 function Start-Work($job, [scriptblock]$after) {
     $sync.What = ""; $sync.Fraction = 0.0; $sync.Error = ""; $sync.Result = ""; $sync.Done = $false
+    $sync.Log = ""; $sync.LogTried = $false; $workLog.Text = ""
     $script:afterWork = $after; $script:busy = $true
     $ps = [PowerShell]::Create()
     [void]$ps.AddScript($jobScript).AddArgument($sync).AddArgument($module).AddArgument($job)
@@ -299,6 +310,9 @@ $timer.Add_Tick({
     $f = [math]::Max([double]0, [math]::Min([double]1, [double]$sync.Fraction))
     $workWhat.Text = if (-not $sync.What) { "Starting..." } elseif ($f -gt 0 -and $f -lt 1) { "{0}...  {1:P0}" -f $sync.What, $f } else { "$($sync.What)..." }
     $bar.Width = [int]($f * $track.Width)
+    if ($sync.LogTried) {
+        $workLog.Text = if ($sync.Log) { "Installer log saved on this PC`n$($sync.Log)" } else { "Could not save a local installer log." }
+    }
     if ($sync.Done) {
         $timer.Stop(); $script:busy = $false
         try { $script:worker.PS.EndInvoke($script:worker.Handle) | Out-Null; $script:worker.PS.Dispose() } catch { }
@@ -314,7 +328,8 @@ function Show-Error([string]$message, [string]$backTo) {
     if ($message) { $message = $message.Substring(0, 1).ToUpper() + $message.Substring(1) }   # (a sentence starts with a capital)
     $note = if ($backTo -eq "target") { "The target card may be partially written. Keep your original card aside." }
             else { "This step only reads the source card." }
-    Show-End "Something went wrong" ("$message`n`n$note If you ask for help, send a photo of this window.") $backTo
+    $logNote = if ($sync.Log) { "`n`nInstaller log saved at $($sync.Log)" } else { "" }
+    Show-End "Something went wrong" ("$message`n`n$note If you ask for help, send a photo of this window.$logNote") $backTo
 }
 
 # ---------------------------------------------------------------- what the buttons do
@@ -361,7 +376,7 @@ $bWrite.Add_Click({
     $mode = if ($script:useStandalone) { "standalone" } else { Get-RkConsoleMode $console }
     Show-Page "work"; $workTitle.Text = "Writing NZEUS"; $workNote.Text = "Don't take the card out. This takes a few minutes: every part is read back and checked."
     Start-Work @{ Kind = "write"; Path = $row.Disk.Path; Number = $row.Disk.Number; Size = $row.Disk.SizeBytes; Fake = $fake
-                  BootRoot = $row.Disk.BootRoot; Console = $console; Release = $release; Mode = $mode } {
+                  BootRoot = $row.Disk.BootRoot; Console = $console; Release = $release; Mode = $mode; Version = $version } {
         if ($sync.Error) { Show-Error $sync.Error "target"; return }
         $text = "NZEUS Deck $($sync.Result) is on the new card.`n`nPut it in the console's OS slot (TF1) and switch it on. The first start takes about a minute longer: the card's free space is set up then."
         if (-not $script:useStandalone -and (Get-RkConsoleMode $console) -eq "loader-only") { $text += "`n`nTEST: made with a borrowed start-up loader. If the screen stays black or shows an error, take a photo and put your other card back: it was not changed." }

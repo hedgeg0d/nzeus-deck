@@ -88,6 +88,7 @@ function Get-DiskBytes([string]$Path, [long]$SizeBytes = -1) {
 
 # Only the selected physical target is prepared. A RAW disk has no old table to clear.
 function Initialize-RkTargetDisk([int]$Number, [long]$SizeBytes) {
+    Send-RkProgress "Checking disk $Number before erasing" 0
     try { $disk = Get-Disk -Number $Number -ErrorAction Stop }
     catch { throw "Finding disk ${Number}: $($_.Exception.Message)" }
     if (-not $disk -or $disk.IsBoot -or $disk.IsSystem -or
@@ -98,8 +99,12 @@ function Initialize-RkTargetDisk([int]$Number, [long]$SizeBytes) {
         throw "Preparing disk ${Number}: Windows lists the selected SD card as offline or read-only."
     }
     if ($disk.PartitionStyle -ne "RAW") {
+        Send-RkProgress "Running Windows Clear-Disk on disk $Number" 0
         try { Clear-Disk -Number $Number -RemoveData -RemoveOEM -Confirm:$false -ErrorAction Stop }
         catch { throw "Clearing partitions on disk ${Number}: $($_.Exception.Message)" }
+        Write-RkInstallLog "Windows Clear-Disk returned successfully."
+    } else {
+        Write-RkInstallLog "Disk $Number is RAW. Skipping Clear-Disk."
     }
 }
 
@@ -341,12 +346,50 @@ function Write-Checked($fs, [long]$sector, [byte[]]$data) {
     }
 }
 
-# Progress for a window (the GUI installer): Set-RkProgress { param($what, $fraction) ... }
+# Write only local stage checkpoints. A stopped process cannot catch a Windows bugcheck.
+function Write-RkInstallLog([string]$Entry) {
+    if (-not $Script:InstallLogPath) { return }
+    try {
+        $line = "$(Get-Date -Format o)  $($Entry -replace '[\r\n]+', ' ')`r`n"
+        $data = [Text.Encoding]::UTF8.GetBytes($line)
+        $stream = [IO.FileStream]::new($Script:InstallLogPath, [IO.FileMode]::Append, [IO.FileAccess]::Write,
+            [IO.FileShare]::Read, 4096, [IO.FileOptions]::WriteThrough)
+        try {
+            $stream.Write($data, 0, $data.Length)
+            $stream.Flush($true)
+        } finally { $stream.Dispose() }
+    } catch { $Script:InstallLogPath = "" }     # a log error must not cover a storage failure
+}
+
+function Start-RkInstallLog([int]$DiskNumber, [string]$Mode, [string]$Version, [string]$Directory = "") {
+    $Script:InstallLogPath = ""
+    $Script:LastInstallStage = ""
+    try {
+        if (-not $Directory) {
+            $local = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+            if (-not $local) { return "" }
+            $Directory = Join-Path $local "NZEUS Deck/Installer"
+        }
+        [void][IO.Directory]::CreateDirectory($Directory)
+        $name = "rk3326-$(Get-Date -Format yyyyMMdd-HHmmss)-$([guid]::NewGuid().ToString('N').Substring(0, 8)).log"
+        $Script:InstallLogPath = Join-Path $Directory $name
+        Write-RkInstallLog "NZEUS Deck $Version. New card install on disk $DiskNumber ($Mode). ERASE confirmed."
+    } catch { $Script:InstallLogPath = "" }
+    return $Script:InstallLogPath
+}
+
+# Progress used by the GUI and terminal. The journal keeps stage changes, not every percentage.
 # is called as each part is written ("writing the system", 0.0 .. 1.0) and read back.
 # No hook (the text installer, the tests): nothing happens.
 $Script:ProgressHook = $null
 function Set-RkProgress([scriptblock]$Hook) { $Script:ProgressHook = $Hook }
-function Send-RkProgress([string]$What, [double]$Fraction) { if ($Script:ProgressHook) { & $Script:ProgressHook $What $Fraction } }
+function Send-RkProgress([string]$What, [double]$Fraction) {
+    if ($What -ne $Script:LastInstallStage) {
+        Write-RkInstallLog $What
+        $Script:LastInstallStage = $What
+    }
+    if ($Script:ProgressHook) { & $Script:ProgressHook $What $Fraction }
+}
 
 # Copies a file (or the unpacked .gz) to $sector, 4 MB at a time, and checks the
 # written sectors against $Sha (the release's SHA256SUMS). Returns the byte count.
@@ -357,10 +400,12 @@ function Write-ImageChecked($fs, [long]$sector, [string]$File, [string]$Sha, [lo
     $what = if ($Label) { $Label } else { Split-Path $File -Leaf }
     $stage = "Opening $what"
     try {
+        Send-RkProgress $stage 0
         $src = [IO.File]::OpenRead($File)
         $in = if ($File -like "*.gz") { New-Object IO.Compression.GZipStream($src, [IO.Compression.CompressionMode]::Decompress) } else { $src }
         $buf = New-Object byte[] 4MB
         $stage = "Writing $what"
+        Send-RkProgress $stage 0
         $fs.Position = $sector * 512
         while ($true) {
             $fill = 0
@@ -408,6 +453,7 @@ function Write-ImageChecked($fs, [long]$sector, [string]$File, [string]$Sha, [lo
 # sees partitions once everything else is in place). The NZEUS boot files go into p1
 # afterwards (Install-RkBootFiles) for copied loaders. Standalone p1 already has them.
 function Write-RkNewCard([string]$Path, [long]$SizeBytes = -1, [string]$ConsoleDir, [string]$Release, [int]$DiskNumber = -1, [switch]$Standalone) {
+    Send-RkProgress "Checking the installation files" 0
     if (-not $Standalone) {
         $why = Test-RkConsoleFiles $ConsoleDir
         if ($why) { throw "the console's start-up files: $why." }
@@ -433,9 +479,9 @@ function Write-RkNewCard([string]$Path, [long]$SizeBytes = -1, [string]$ConsoleD
     }
     if ($DiskNumber -ge 0) {
         if ($Path -ne "\\.\PhysicalDrive$DiskNumber") { throw "The selected disk path does not match disk $DiskNumber. Refresh the card list." }
-        Send-RkProgress "Preparing disk $DiskNumber" 0
         Initialize-RkTargetDisk -Number $DiskNumber -SizeBytes $bytes
     }
+    Send-RkProgress "Opening the card for writing" 0
     try { $fs = Open-Disk $Path $true }
     catch { throw "Opening the card for writing: $($_.Exception.Message)" }
     try {
@@ -602,4 +648,5 @@ function Get-RkBootRoot([int]$Number, [ref]$MountError) {
 
 Export-ModuleMember -Function Get-Crc32, Get-RkPartitions, Get-RkCardKind, New-RkGpt, Test-RkBootArea, Save-RkConsoleFiles,
     Test-RkConsoleFiles, Get-RkConsoleMode, Test-RkLoaderCard, Save-RkLoaderOnly, Get-ReleaseSums, Test-RkStandaloneRelease, Write-RkNewCard,
-    Install-RkBootFiles, Write-RkSystem, Test-RkCardBus, Get-RkCardDisks, Get-RkCardRole, Get-RkDiskReport, Get-RkBootRoot, Set-RkProgress, Test-RkCardSize
+    Install-RkBootFiles, Write-RkSystem, Test-RkCardBus, Get-RkCardDisks, Get-RkCardRole, Get-RkDiskReport, Get-RkBootRoot,
+    Set-RkProgress, Send-RkProgress, Start-RkInstallLog, Write-RkInstallLog, Test-RkCardSize

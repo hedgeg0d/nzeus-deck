@@ -31,6 +31,7 @@ function Pick($list, [string]$what) {
     if (-not ($n -match '^[0-9]+$') -or [int]$n -lt 1 -or [int]$n -gt $list.Count) { Finish "Nothing chosen. Nothing was changed." }
     return $list[[int]$n - 1]
 }
+$installLog = ""
 try {
 
 $version = (Get-Content (Join-Path $release "card/boot/nzeus/VERSION") -Raw).Trim()
@@ -96,20 +97,37 @@ $ok = Read-Host "Type ERASE and press Enter to continue"
 if ($ok -cne "ERASE") { Finish "Nothing was changed." }
 
 Write-Host "Preparing and writing NZEUS (about 9 GB, then it is all read back and checked). Don't take the card out..."
+$installLog = Start-RkInstallLog -DiskNumber $disk.Number -Mode $mode -Version $version
+if ($installLog) { Write-Host "Installer log saved at $installLog" }
+else { Write-Host "Could not save a local installer log." }
+$progress = @{ Stage = "" }
+Set-RkProgress ({
+    param($what, $fraction)
+    if ($what -ne $progress.Stage) { Write-Host "  $what"; $progress.Stage = $what }
+}.GetNewClosure())
 Write-RkNewCard -Path $disk.Path -SizeBytes $disk.SizeBytes -ConsoleDir $console -Release $release -DiskNumber $disk.Number -Standalone:$standalone
-if ($standalone) { Finish "Done: NZEUS Deck $version is on the new card. Put it in the console's OS slot (TF1) and switch it on. The first start takes about a minute longer." }
+if ($standalone) {
+    Write-RkInstallLog "Done. New card written and verified."
+    Finish "Done: NZEUS Deck $version is on the new card. Put it in the console's OS slot (TF1) and switch it on. The first start takes about a minute longer."
+}
+Send-RkProgress "Waiting for Windows to mount the boot partition" 1
 $mountError = ""
 $root = Get-RkBootRoot $disk.Number -MountError ([ref]$mountError)
 if (-not $root) {
     $details = if ($mountError) { " ($mountError)" } else { "" }
     $retry = if ($mode -eq "loader-only") { "Keep ArkOS aside. Reinsert only the spare and run install-new-card.bat. Type ERASE only for that spare." }
              else { "Take the card out, put it back and run install.bat." }
-    Finish "The card was written, but Windows did not show its boot partition$details. $retry"
+    $message = "The card was written, but Windows did not show its boot partition$details. $retry"
+    Write-RkInstallLog "Failed: $message"
+    Finish $message
 }
+Send-RkProgress "Copying the NZEUS start-up files" 1
 try { $v = Install-RkBootFiles -Root $root -Release $release -BootIni:($mode -eq "loader-only") }
 catch { throw "Copying the NZEUS start-up files: $($_.Exception.Message)" }
+Write-RkInstallLog "Done. New card written and verified."
 if ($mode -eq "loader-only") { Finish "Done: NZEUS Deck $v is on the new card (TEST: with a borrowed start-up loader). Put it in the console and switch it on. The first start takes about a minute longer. If the screen stays black or shows an error, take a photo, and put your other card back: it was not changed." }
 Finish "Done: NZEUS Deck $v is on the new card. Put it in the console and switch it on. The first start takes about a minute longer (the card's free space is set up then)."
 } catch {
+    if ($installLog) { Write-RkInstallLog "Failed: $($_.Exception.Message)" }
     Finish "Something went wrong: $($_.Exception.Message) Put the card back in the card reader (if it was taken out) and run install-new-card.bat again."
 }
