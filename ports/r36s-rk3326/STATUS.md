@@ -49,8 +49,6 @@ changed) and a **spare microSD card of 16 GB or more** (erased).
 
 1. Download and unzip `NZEUS-Deck-v1.0-beta.5-rk3326-R36S-RK3326.zip`.
 2. Double-click **install-new-card.bat** (Windows asks once for administrator rights).
-   The installer window opens and walks you through it: pick the card from a list.
-   (The same in a text window: `more\installer\new-card.ps1`.)
 3. Put the console's **original** card in the card reader when asked. The installer
    copies the console's own start-up files off it (only reading), then asks you to
    take it out. Keep it safe: it is your way back to the console's own system.

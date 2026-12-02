@@ -57,9 +57,22 @@ function Wait-Until([scriptblock]$cond, [int]$seconds, [scriptblock]$during = $n
 }
 try {
     Shot "welcome"
-    $bStart.PerformClick(); [Windows.Forms.Application]::DoEvents()
-    Check "start_goes_to_console_card" ($script:current -eq "source")
+    if ($standaloneRelease) {
+        Check "standalone_offers_working_card_option" $bSourceOption.Visible
+        $bStart.PerformClick(); [Windows.Forms.Application]::DoEvents()
+        Check "standalone_start_goes_straight_to_target" ($script:current -eq "target" -and $script:useStandalone)
+        Check "standalone_target_includes_blank_card" ([bool]($listTarget.Items | Where-Object { $_.Disk.Number -eq 8 }))
+        Check "standalone_target_needs_confirmation" (-not $bWrite.Enabled)
+        Shot "standalone-target"
+        Show-Page "welcome"
+        $bSourceOption.PerformClick()
+    } else {
+        $bStart.PerformClick()
+    }
+    [Windows.Forms.Application]::DoEvents()
+    Check "working_card_route_goes_to_console_card" ($script:current -eq "source" -and -not $script:useStandalone)
     Check "source_lists_both_cards" ($listSource.Items.Count -eq 2)
+    if ($script:current -ne "source" -or $listSource.Items.Count -ne 2) { throw "The expected source cards were not shown." }
     $i = 0; for ($k = 0; $k -lt $listSource.Items.Count; $k++) { if ($listSource.Items[$k].Good) { $i = $k } }
     $listSource.SelectedIndex = $i; [Windows.Forms.Application]::DoEvents()
     Check "arkos_card_marked_usable" ($listSource.Items[$i].Note -like "*starts the console*")
