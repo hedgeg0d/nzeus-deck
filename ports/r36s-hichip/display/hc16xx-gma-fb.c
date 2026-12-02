@@ -201,6 +201,28 @@ static int hc_wait_vblank(struct hc_gma *g)
 	}
 }
 
+static struct hc_gma *hc_vsync_dev;	/* the one display, once its timing is known */
+
+/*
+ * For the 2D engine driver (hc16xx-ge), which starts picture queues at the
+ * blank: the line being scanned out now and the timing it is measured in.
+ * Only reads a register, so it may be called from any context.
+ */
+int hc16xx_gma_scan(u32 *line, u32 *vtotal, u32 *vend, u32 *line_ns);	/* (its user hc16xx-ge.c declares it too) */
+int hc16xx_gma_scan(u32 *line, u32 *vtotal, u32 *vend, u32 *line_ns)
+{
+	struct hc_gma *g = READ_ONCE(hc_vsync_dev);
+
+	if (!g)
+		return -ENODEV;
+	*line = hc_line(g);
+	*vtotal = g->vtotal;
+	*vend = g->vend;
+	*line_ns = g->line_ns;
+	return 0;
+}
+EXPORT_SYMBOL_GPL(hc16xx_gma_scan);
+
 static int hc_ioctl(struct fb_info *info, unsigned int cmd, unsigned long arg)
 {
 	struct hc_gma *g = info->par;
@@ -562,6 +584,8 @@ static int hc_probe(struct platform_device *pdev)
 		goto fail_dma;
 	}
 	platform_set_drvdata(pdev, info);
+	if (g->vtotal)
+		WRITE_ONCE(hc_vsync_dev, g);
 	dev_info(g->dev, "fb%d ready, 640x480 ARGB8888, native CSC, INACTIVE until explicit unblank\n", info->node);
 	return 0;
 fail_dma:
