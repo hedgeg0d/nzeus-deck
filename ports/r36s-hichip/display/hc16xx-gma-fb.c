@@ -55,6 +55,12 @@
 #define HEIGHT 480
 #define STRIDE (WIDTH * 4)		/* the 32-bit stride; 16 bits uses half */
 #define PIXEL_BYTES (STRIDE * HEIGHT)	/* enough for either format */
+/* Memory after the picture for the emulators' 2D engine code (hw_ge: source pictures, overlays,
+ * the command queue, above a 16-bit picture). smem_len stays PIXEL_BYTES, so programs that check
+ * it are unaffected; a program that knows may mmap up to FB_BYTES (an older kernel refuses, and
+ * it falls back to smem_len). 2 MiB holds two 640x480 source pictures: a player can keep one
+ * queued for the next vertical blank. */
+#define FB_BYTES (2U << 20)
 #define FMT_ARGB8888 1			/* hcfb.c HCFB_FMT_* (descriptor bits 7:4) */
 #define FMT_RGB565 6
 #define HEADER_BYTES 640
@@ -470,7 +476,7 @@ static int hc_mmap(struct fb_info *info, struct vm_area_struct *vma)
 	 * for the MIPS 74K (PRID_IMP_74K) on purpose, so DMA_ATTR_WRITE_COMBINE
 	 * would change nothing here, and forcing the accelerated mode past that
 	 * decision is not worth the risk. The 16-bit mode is the speed-up. */
-	return dma_mmap_coherent(g->dev, vma, g->pixels, g->pixels_dma, PIXEL_BYTES);
+	return dma_mmap_coherent(g->dev, vma, g->pixels, g->pixels_dma, FB_BYTES);
 }
 
 static const struct fb_ops hc_ops = {
@@ -514,7 +520,7 @@ static int hc_probe(struct platform_device *pdev)
 		ret = PTR_ERR(g->regs);
 		goto fail_info;
 	}
-	g->pixels = dma_alloc_coherent(g->dev, PIXEL_BYTES, &g->pixels_dma, GFP_KERNEL);
+	g->pixels = dma_alloc_coherent(g->dev, FB_BYTES, &g->pixels_dma, GFP_KERNEL);
 	g->header = dma_alloc_coherent(g->dev, HEADER_BYTES, &g->header_dma, GFP_KERNEL);
 	if (!g->pixels || !g->header) {
 		ret = -ENOMEM;
@@ -524,7 +530,7 @@ static int hc_probe(struct platform_device *pdev)
 		ret = -EINVAL;
 		goto fail_dma;
 	}
-	memset(g->pixels, 0, PIXEL_BYTES);
+	memset(g->pixels, 0, FB_BYTES);
 	hc_vsync_init(g);
 	g->bpp = 32;				/* ARGB8888 until a program asks for 16 */
 	hc_header(g);
@@ -562,7 +568,7 @@ fail_dma:
 	if (g->header)
 		dma_free_coherent(g->dev, HEADER_BYTES, g->header, g->header_dma);
 	if (g->pixels)
-		dma_free_coherent(g->dev, PIXEL_BYTES, g->pixels, g->pixels_dma);
+		dma_free_coherent(g->dev, FB_BYTES, g->pixels, g->pixels_dma);
 fail_info:
 	framebuffer_release(info);
 	return ret;
