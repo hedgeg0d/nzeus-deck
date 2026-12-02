@@ -38,7 +38,10 @@
  *
  * 60 pictures a second with a sleep between them. Only the rows of the
  * picture that changed are converted and copied (nzeus_dirty_rows), so an
- * idle screen costs almost nothing.
+ * idle screen costs almost nothing. When the display driver can wait for the
+ * vertical blank (FBIO_WAITFORVSYNC), that wait paces the pictures instead,
+ * and the changed rows are copied right after it: the copy runs ahead of the
+ * scan-out, so a picture never shows half old, half new (no tearing).
  *
  * Log lines (stdout): NZEUS_MODERN_ACTIVE, KEY <name>, ALIVE (every minute),
  * NZEUS_MODERN_END, FIRMWARE_LAYER_RESTORE_REQUESTED.
@@ -112,6 +115,22 @@ static int fb16;
  * video() has nothing to copy. Switched back to the internal picture BEFORE
  * the screen is given back (nothing may draw into unmapped memory). */
 static int direct;
+/* Vertical blank (2026-12-02): the driver's FBIO_WAITFORVSYNC works. LVGL
+ * then draws into its own picture (normal fast memory) and the changed rows
+ * are copied into the screen just after the blank starts; the copy of a row
+ * is faster than its scan-out, so it stays ahead of the beam. Replaces direct
+ * drawing (which drew while the screen was being scanned out: tearing). The
+ * file below turns it off (emergency way back, as before). */
+static int vsync;
+#define NO_VSYNC_FLAG NZ_DIR "/no-vsync"
+static const uint16_t *pending_src;              /* the picture to copy at the next blank */
+static int pending_top = -1, pending_bottom;
+
+static int wait_vsync(void)
+{
+    __u32 crtc = 0;
+    return ioctl(fb_fd, FBIO_WAITFORVSYNC, &crtc);
+}
 
 /* ask the driver for 16 or 32 bits a pixel; 0 = it took it and says so */
 static int set_depth(int fd, unsigned bpp)
@@ -200,6 +219,8 @@ static int open_screen(void)
     printf("SCREEN %s\n", fb16 ? "RGB565 (fast)" : "ARGB8888");
     if (fb16) memset(screen, 0, (size_t)W * H * 2);                 /* black, before it is shown */
     else for (int i = 0; i < W * H; i++) screen[i] = 0xff000000u;
+    if (access(NO_VSYNC_FLAG, F_OK) != 0 && wait_vsync() == 0) vsync = 1;   /* (older kernels: ENOTTY) */
+    printf("SCREEN vsync %s\n", vsync ? "on" : "off");
     return 0;                                         /* (not shown yet: show_screen) */
 }
 
@@ -228,18 +249,8 @@ static inline uint32_t argb(uint16_t p)
     return 0xff000000u | (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2);
 }
 
-static void video(const void *data, unsigned w, unsigned h, size_t pitch)
+static void copy_rows(const uint16_t *src, int top, int bottom)
 {
-    if (!data || !screen || w != W || h != H || pitch != W * 2) return;
-    int top = 0, bottom = H - 1;
-    nzeus_dirty_rows(&top, &bottom);                 /* the rows that changed since last time */
-    if (first_picture) { top = 0; bottom = H - 1; first_picture = 0; }
-    if (top < 0) return;                             /* nothing changed: nothing to copy */
-    const uint16_t *src = data;
-    if (direct) {                                    /* LVGL already drew into the screen: nothing to copy */
-        rows_copied += bottom - top + 1;
-        return;
-    }
     if (fb16) {                                      /* same format: one straight copy of the changed rows */
         memcpy((uint16_t *)screen + top * W, src + top * W, (size_t)(bottom - top + 1) * W * 2);
         rows_copied += bottom - top + 1;
@@ -251,6 +262,37 @@ static void video(const void *data, unsigned w, unsigned h, size_t pitch)
         for (int x = 0; x < W; x++) d[x] = argb(s[x]);
     }
     rows_copied += bottom - top + 1;
+}
+
+static void video(const void *data, unsigned w, unsigned h, size_t pitch)
+{
+    if (!data || !screen || w != W || h != H || pitch != W * 2) return;
+    int top = 0, bottom = H - 1;
+    nzeus_dirty_rows(&top, &bottom);                 /* the rows that changed since last time */
+    if (first_picture) { top = 0; bottom = H - 1; first_picture = 0; }
+    if (top < 0) return;                             /* nothing changed: nothing to copy */
+    if (direct) {                                    /* LVGL already drew into the screen: nothing to copy */
+        rows_copied += bottom - top + 1;
+        return;
+    }
+    if (vsync) {                                     /* copied at the next blank (present) */
+        if (pending_top < 0) { pending_top = top; pending_bottom = bottom; }
+        else {
+            if (top < pending_top) pending_top = top;
+            if (bottom > pending_bottom) pending_bottom = bottom;
+        }
+        pending_src = data;
+        return;
+    }
+    copy_rows(data, top, bottom);
+}
+
+/* copy what video() left for the blank */
+static void present(void)
+{
+    if (pending_top < 0 || !screen) return;
+    copy_rows(pending_src, pending_top, pending_bottom);
+    pending_top = -1;
 }
 
 /* ---------------- the buttons ---------------- */
@@ -812,7 +854,7 @@ int main(int argc, char **argv)
     hw_fullscreen_run = run_fullscreen;               /* (the Web app's NetSurf) */
     printf("NZEUS_MODERN_ACTIVE limit=%ld s, %d button devices\n", seconds, dev_count);
     start_core();
-    if (fb16 && access(NZ_DIR "/no-direct", F_OK) != 0) {   /* draw straight into the 16-bit screen (debug opt-out) */
+    if (fb16 && !vsync && access(NZ_DIR "/no-direct", F_OK) != 0) {   /* draw straight into the 16-bit screen (debug opt-out) */
         nzeus_display_target((uint16_t *)screen);
         direct = 1;
         puts("SCREEN direct drawing");
@@ -822,6 +864,7 @@ int main(int argc, char **argv)
      * the logo changes straight to Home with no black in between. */
     nzeus_display_refresh_now();                      /* (all of it now, not at LVGL's next turn) */
     retro_run();                                      /* (+ the copy, in the 32-bit mode) */
+    present();                                        /* (vsync: the copy; not shown yet, no wait) */
     frames_run++;
     if (show_screen() != 0) { stop_core(); close_buttons(); return 3; }
     struct timespec due;
@@ -836,6 +879,13 @@ int main(int argc, char **argv)
         }
         retro_run();
         frames_run++;
+        if (vsync && wait_vsync() == 0) { present(); continue; }
+        if (vsync) {                                  /* the wait failed: back to the timer */
+            perror("nzeus-modern: wait for vsync");
+            vsync = 0;
+            present();
+            clock_gettime(CLOCK_MONOTONIC, &due);
+        }
         next_frame(&due);
     }
     stop_core();
