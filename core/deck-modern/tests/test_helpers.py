@@ -87,6 +87,47 @@ class Helpers(unittest.TestCase):
             else:
                 subprocess.run(["dash", "-n", str(path)], check=True)
 
+    def test_wifi_autojoin_switches_driver_cd_before_waiting_for_interface(self):
+        # The USB dongle starts as a CD drive. It has no wlan0 until switched.
+        role = self.root / "roles/ff300000.usb-role-switch/role"
+        dongle = self.root / "usb/1-1"
+        net = self.root / "net"
+        commands = self.root / "wifi-commands"
+        for folder in (role.parent, dongle, net, commands):
+            folder.mkdir(parents=True)
+        role.write_text("host\n")
+        (dongle / "idVendor").write_text("0bda\n")
+        (dongle / "idProduct").write_text("1a2b\n")
+        console = self.root / "console.conf"
+        console.write_text("usb_role_switch = ff300000.usb-role-switch\n")
+        events = self.root / "wifi-events"
+
+        programs = {
+            commands / "sleep": "exit 0",
+            commands / "ip": 'echo "ip $*" >> "$WIFI_EVENTS"',
+            commands / "nz-cdeject": 'echo eject >> "$WIFI_EVENTS"\nmkdir "$NZ_SYSNET/wlan0"',
+            self.deckbin / "wifi-join.sh":
+                'echo "join $1" >> "$WIFI_EVENTS"\nif test "$1" = status; then echo state=NOT_RUNNING; fi',
+            self.deckbin / "nzeus-net-up.sh": 'echo net-up >> "$WIFI_EVENTS"',
+        }
+        for path, script in programs.items():
+            path.write_text("#!/bin/sh\n" + script + "\n")
+            path.chmod(0o755)
+        for name in ("wifi-auto.sh", "wifi-on.sh"):
+            shutil.copyfile(HELPERS / name, self.deckbin / name)
+
+        env = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", WIFI_EVENTS=str(events),
+                   NZ_CONSOLE_CONF=str(console), NZ_ROLEDIR=str(role.parent.parent),
+                   NZ_SYSNET=str(net), NZ_USBDEV=str(dongle.parent),
+                   NZ_CDEJECT=str(commands / "nz-cdeject"), NZ_DECK_DIR=str(self.root / "deck"),
+                   NZ_OWNER_WIFI=str(self.root / "absent-owner-network"))
+        result = subprocess.run(["dash", str(self.deckbin / "wifi-auto.sh")],
+                                env=env, capture_output=True, text=True, timeout=8)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(events.exists(), result.stdout + result.stderr)
+        self.assertEqual(events.read_text().splitlines(),
+                         ["eject", "ip link set wlan0 up", "join status", "join auto", "net-up"])
+
     def test_install_and_rollback_preserve_originals(self):
         (self.deckbin / "python").write_text("old helper")
         self.manifest({"nzeus-modern": ELF + b"new", "deck-bin/python": b"new helper",

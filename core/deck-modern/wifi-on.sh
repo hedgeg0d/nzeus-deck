@@ -25,14 +25,23 @@ usb_has() {
     return 1
 }
 
-test "$(cat "$SW/role" 2>/dev/null)" = host ||
-    { echo "error: switch Settings > USB to Devices first (the dongle needs the USB port)"; exit 1; }
-if usb_has 0bda:1a2b; then
-    echo "the dongle is in 'driver CD' mode: switching it to Wi-Fi"
-    /usr/local/sbin/nz-cdeject > /dev/null 2>&1
-fi
 n=0
-while ! test -e "$NET/$IFACE" && test "$n" -lt "${NZ_WAIT_WLAN:-20}"; do sleep 1; n=$((n + 1)); done
+switched=no
+while :; do
+    test "$(cat "$SW/role" 2>/dev/null)" = host ||
+        { echo "error: switch Settings > USB to Devices first (the dongle needs the USB port)"; exit 1; }
+
+    # A CD-mode dongle does not expose wlan0 until it switches modes.
+    if test "$switched" = no && usb_has 0bda:1a2b; then
+        echo "the dongle is in 'driver CD' mode: switching it to Wi-Fi"
+        "${NZ_CDEJECT:-/usr/local/sbin/nz-cdeject}" > /dev/null 2>&1
+        switched=yes
+    fi
+    test -e "$NET/$IFACE" && break
+    test "$n" -lt "${NZ_WAIT_WLAN:-20}" || break
+    sleep 1
+    n=$((n + 1))
+done
 test -e "$NET/$IFACE" || { echo "error: no Wi-Fi interface: is the dongle plugged in?"; exit 1; }
 ip link set "$IFACE" up || { echo "error: could not switch $IFACE on"; exit 1; }
 
