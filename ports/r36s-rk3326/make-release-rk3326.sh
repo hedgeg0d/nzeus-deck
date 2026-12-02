@@ -4,6 +4,7 @@
 # PC. Builds files only: never touches a card, the console or anything online.
 #
 #   NZ_PRIVATE_WORDS_DIR=/path/to/word-lists bash ports/r36s-rk3326/make-release-rk3326.sh
+# Set NZ_STANDALONE_LOADER_DIR to include support for an entirely blank card.
 #
 # Steps: the Deck program (arm64) -> the public system (no owner SSH key) -> privacy scan
 # -> the card files -> zip. The kernel + board file are the ones in the build folder
@@ -12,8 +13,8 @@
 #   install-new-card.bat, install.bat              what people double-click
 #   card/boot/nzeus/Image, rk3326-r36s-v12.dtb, VERSION, card/boot/extlinux/extlinux.conf
 #   card/system.img.gz (the system, ext4), card/data.img.gz (16 MiB ext4 "nzgrow")
-#   card/standalone/ (the source-built bootloader and populated FAT boot partition)
-#   more/bootloader-source.tar.gz (the standalone bootloader's corresponding source)
+#   card/standalone/ (optional source-built bootloader and populated FAT boot partition)
+#   more/bootloader-source.tar.gz (included with the optional standalone bootloader)
 #   card/loader-only/boot.ini, boot-empty.img.gz   for a console whose original card is gone:
 #       the installer borrows the start-up loader of a card that starts the console (e.g.
 #       ArkOS4Clone, whose loader runs boot.ini) and uses this empty boot partition
@@ -27,9 +28,11 @@ R=$(cd "$(dirname "$0")/../.." && pwd)
 P=$R/ports/r36s-rk3326
 WORK=${NZ_ROOTFS_WORK:-/home/nzeus/nzeus-rootfs-rk3326}
 : "${NZ_PRIVATE_WORDS_DIR:?set NZ_PRIVATE_WORDS_DIR: a release is never made without the privacy scan}"
-: "${NZ_STANDALONE_LOADER_DIR:?set NZ_STANDALONE_LOADER_DIR to the output of build-standalone-loader.sh}"
-test -s "$NZ_STANDALONE_LOADER_DIR/u-boot-rockchip.bin"
-test -s "$NZ_STANDALONE_LOADER_DIR/bootloader-source.tar.gz"
+LOADER=${NZ_STANDALONE_LOADER_DIR:-}
+if [ -n "$LOADER" ] && { [ ! -s "$LOADER/u-boot-rockchip.bin" ] || [ ! -s "$LOADER/bootloader-source.tar.gz" ]; }; then
+    echo 'The standalone loader directory must contain u-boot-rockchip.bin and bootloader-source.tar.gz.' >&2
+    exit 1
+fi
 git -C "$R" diff --quiet HEAD || { echo "STOP: the repo has uncommitted changes - a release must match a commit"; exit 1; }
 VER=$(git -C "$R" describe --always --tags)
 NAME=NZEUS-Deck-$VER-R36S-RK3326
@@ -111,8 +114,10 @@ gzip -6 -c "$TMPI/system.img" > "$OUT/card/system.img.gz"
 gzip -9 -c "$TMPI/data.img" > "$OUT/card/data.img.gz"
 gzip -9 -c "$TMPI/boot-empty.img" > "$OUT/card/loader-only/boot-empty.img.gz"
 rm -rf --one-file-system "$TMPI"
-bash "$P/stage-standalone-card.sh" "$OUT/card" "$NZ_STANDALONE_LOADER_DIR"
-cp "$NZ_STANDALONE_LOADER_DIR/bootloader-source.tar.gz" "$OUT/more/"
+if [ -n "$LOADER" ]; then
+    bash "$P/stage-standalone-card.sh" "$OUT/card" "$LOADER"
+    cp "$LOADER/bootloader-source.tar.gz" "$OUT/more/"
+fi
 cp "$P/installer/install-new-card.bat" "$P/installer/install.bat" "$OUT/"
 cp "$P/installer/NzeusRk3326.psm1" "$P/installer/new-card.ps1" "$P/installer/gui-new-card.ps1" "$P/installer/install.ps1" "$OUT/more/installer/"
 # the installer window's look: the approved NZEUS LAB bolt + wordmark, JetBrains Mono (+ its OFL licence)
