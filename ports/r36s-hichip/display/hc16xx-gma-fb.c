@@ -17,7 +17,19 @@
  * data: the console's memory is slow (a full 32-bit frame took 17.9 ms to
  * write), and NZEUS Deck draws in RGB565 anyway, so no conversion is needed.
  * RGB565 has no alpha: the layer is drawn fully opaque (global alpha 255).
+ *
+ * Vertical blank (2026-12-02): FBIO_WAITFORVSYNC and FBIOGET_VBLANK. The
+ * display engine has the same register layout as the DE in HiChip's DRM
+ * driver (hichip_crtc.c): +0x008 bits 31:16 is the line being scanned out
+ * (1..vtotal), +0x00c bits 31:16 is vtotal, +0x024 holds the first active
+ * line (bits 15:0) and the first blank line after the picture (bits 31:16).
+ * Firmware timing on the E3100: 518 lines, active 16..495, 60.05 Hz, so the
+ * blank is lines 496..518 and 1..15 (about 1.2 ms). These registers are only
+ * read; no interrupt is used, because the factory AVP firmware may own the
+ * display interrupt. A wait sleeps on a high-resolution timer until shortly
+ * before the blank, then polls the line register.
  */
+#include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/fb.h>
 #include <linux/io.h>
@@ -27,8 +39,12 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm.h>
+#include <linux/uaccess.h>
 #include <linux/workqueue.h>
 
+#define DE_LINE 0x008	/* bits 31:16: line being scanned out, 1..vtotal */
+#define DE_HVTOTAL 0x00c	/* bits 31:16: vtotal */
+#define DE_VACTIVE 0x024	/* bits 15:0 first active line, 31:16 first blank line */
 #define GMA_OUT2 0x080	/* output config; bit 0 set = AVP blank/tint mode */
 #define GMA_CTL 0x300
 #define GMA_DMBA 0x304
@@ -45,6 +61,8 @@
 #define WATCH_MS 200
 #define WATCH_RETRY_MS 5000
 #define WATCH_MAX_FAILURES 20
+#define VSYNC_POLL_NS 200000		/* wake this long before the blank, then poll */
+#define VSYNC_CAL_NS 4000000		/* line period measured over this long at probe */
 
 #if IS_ENABLED(CONFIG_NZEUS_AVP_RPC)
 int nzeus_avp_reapply_tvsys_hd(void);	/* drivers/misc/nzeus-avp-rpc.c */
@@ -67,7 +85,149 @@ struct hc_gma {
 	struct delayed_work watch;	/* AVP blank recovery, only while active */
 	unsigned int recoveries, failures;
 	unsigned int bpp;		/* 32 (ARGB8888, default) or 16 (RGB565) */
+	unsigned int vtotal;		/* 0: vertical blank not available */
+	unsigned int vstart, vend;	/* first active line, first blank line */
+	unsigned int line_ns;		/* time of one line, measured at probe */
 };
+
+static unsigned int hc_line(struct hc_gma *g)
+{
+	return readl(g->regs + DE_LINE) >> 16;
+}
+
+static bool hc_in_vblank(struct hc_gma *g, unsigned int line)
+{
+	return line >= g->vend || line < g->vstart;
+}
+
+/* lines from @line to the first blank line, 0 when @line is that line */
+static unsigned int hc_lines_to_vblank(struct hc_gma *g, unsigned int line)
+{
+	return (g->vend + g->vtotal - line % g->vtotal) % g->vtotal;
+}
+
+/*
+ * Read the firmware's vertical timing and measure the line period. Leaves
+ * vtotal at 0 (vertical blank ioctls answer -ENODEV) if anything looks wrong.
+ */
+static void hc_vsync_init(struct hc_gma *g)
+{
+	u32 vact = readl(g->regs + DE_VACTIVE);
+	unsigned int vtotal = (readl(g->regs + DE_HVTOTAL) >> 16) & 0xfff;
+	unsigned int vstart = vact & 0xfff, vend = (vact >> 16) & 0xfff;
+	unsigned int line = 0, prev, lines = 0;
+	ktime_t t0, t1, now;
+	u64 ns;
+
+	if (vtotal < HEIGHT || vstart >= vend || vend > vtotal ||
+	    vend - vstart != HEIGHT) {
+		dev_warn(g->dev, "unexpected vertical timing %u/%u/%u, no vsync\n",
+			 vtotal, vstart, vend);
+		return;
+	}
+	/* Count line changes for a few ms, timed from the first to the last. */
+	preempt_disable();
+	prev = hc_line(g);
+	t0 = t1 = now = ktime_get();
+	while (ktime_to_ns(ktime_sub(now, t0)) < 1000000) {
+		now = ktime_get();
+		line = hc_line(g);
+		if (line != prev)
+			break;
+	}
+	t0 = now;
+	prev = line;
+	while (ktime_to_ns(ktime_sub(now, t0)) < VSYNC_CAL_NS) {
+		now = ktime_get();
+		line = hc_line(g);
+		if (line != prev) {
+			lines += (line + vtotal - prev) % vtotal;
+			prev = line;
+			t1 = now;
+		}
+	}
+	preempt_enable();
+	ns = ktime_to_ns(ktime_sub(t1, t0));
+	if (lines < 16 || line > vtotal || ns < 10000ULL * lines ||
+	    ns > 100000ULL * lines) {
+		dev_warn(g->dev, "line counter not running (%u lines in %llu ns), no vsync\n",
+			 lines, ns);
+		return;
+	}
+	g->line_ns = div_u64(ns, lines);
+	g->vstart = vstart;
+	g->vend = vend;
+	g->vtotal = vtotal;
+	dev_info(g->dev, "vsync: %u lines, active %u..%u, %u ns per line (%u mHz)\n",
+		 vtotal, vstart, vend - 1, g->line_ns,
+		 (unsigned int)div_u64(1000000000000ULL, (u64)g->line_ns * vtotal));
+}
+
+/*
+ * Wait for the start of the next vertical blank; on the first blank line
+ * itself that is the one a frame later, so back-to-back calls are paced one
+ * frame apart. Sleeps until VSYNC_POLL_NS before it, then polls; a late
+ * wake-up that already passed the start returns at once.
+ */
+static int hc_wait_vblank(struct hc_gma *g)
+{
+	unsigned int left = hc_lines_to_vblank(g, hc_line(g)), now_left;
+	u64 sleep_ns = (u64)left * g->line_ns;
+	ktime_t end;
+
+	if (!left) {
+		left = g->vtotal;
+		sleep_ns = (u64)left * g->line_ns;
+	}
+	if (sleep_ns > VSYNC_POLL_NS) {
+		sleep_ns -= VSYNC_POLL_NS;
+		usleep_range(div_u64(sleep_ns, 1000), div_u64(sleep_ns, 1000) + 20);
+	}
+	end = ktime_add_ns(ktime_get(), 2ULL * g->vtotal * g->line_ns);
+	for (;;) {
+		now_left = hc_lines_to_vblank(g, hc_line(g));
+		if (!now_left || now_left > left)	/* reached or just passed */
+			return 0;
+		left = now_left;
+		if (ktime_after(ktime_get(), end))
+			return -ETIMEDOUT;
+		udelay(2);
+	}
+}
+
+static int hc_ioctl(struct fb_info *info, unsigned int cmd, unsigned long arg)
+{
+	struct hc_gma *g = info->par;
+	void __user *argp = (void __user *)arg;
+
+	switch (cmd) {
+	case FBIO_WAITFORVSYNC: {
+		u32 crtc;
+
+		if (get_user(crtc, (u32 __user *)argp))
+			return -EFAULT;
+		if (crtc)
+			return -ENODEV;
+		if (!g->vtotal)
+			return -ENODEV;
+		return hc_wait_vblank(g);
+	}
+	case FBIOGET_VBLANK: {
+		struct fb_vblank vb = { };
+		unsigned int line;
+
+		if (g->vtotal) {
+			line = hc_line(g);
+			vb.flags = FB_VBLANK_HAVE_VBLANK | FB_VBLANK_HAVE_VCOUNT;
+			if (hc_in_vblank(g, line))
+				vb.flags |= FB_VBLANK_VBLANKING;
+			vb.vcount = line;
+		}
+		return copy_to_user(argp, &vb, sizeof(vb)) ? -EFAULT : 0;
+	}
+	}
+	return -ENOTTY;
+}
 
 /* Keep the hardware descriptor independent of compiler bitfield layout. */
 static void hc_header(struct hc_gma *g)
@@ -322,6 +482,7 @@ static const struct fb_ops hc_ops = {
 	.fb_setcolreg = hc_setcolreg,
 	.fb_blank = hc_blank,
 	.fb_mmap = hc_mmap,
+	.fb_ioctl = hc_ioctl,
 };
 
 static int hc_probe(struct platform_device *pdev)
@@ -364,6 +525,7 @@ static int hc_probe(struct platform_device *pdev)
 		goto fail_dma;
 	}
 	memset(g->pixels, 0, PIXEL_BYTES);
+	hc_vsync_init(g);
 	g->bpp = 32;				/* ARGB8888 until a program asks for 16 */
 	hc_header(g);
 	info->fix = (struct fb_fix_screeninfo) {
