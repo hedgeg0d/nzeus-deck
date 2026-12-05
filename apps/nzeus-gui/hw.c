@@ -68,7 +68,6 @@ const char *hw_turbo_reverted_file = "/run/nzeus/reverted";
 /* Restart is possible only with the watchdog restart and the Debian system (see hw_reboot). */
 static int can_reboot(void);
 #ifndef NZ_TESTING
-const char *hw_restart_prop = "/sys/bus/platform/devices/188184d0.power/of_node/nzeus,restart-watchdog";
 static int can_reboot(void) { return access(hw_restart_prop, F_OK) == 0 && access("/etc/debian_version", F_OK) == 0; }
 #else
 static int can_reboot(void) { return 1; }               /* the PC tests pretend, and count the switches */
