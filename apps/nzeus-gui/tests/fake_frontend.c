@@ -3440,10 +3440,32 @@ int main(int argc, char **argv)
         }
         unlink(FAKE_LEVELS);                             /* (no battery again for the other tests) */
         ui_set_charging(1); ui_set_status("12:00", 48, 1); frames(1);
-        check(strstr(home_status_text(), "48%") && strstr(home_status_text(), LV_SYMBOL_CHARGE),
-              "Status bar: battery 48 % with the charging sign");
+        check(strstr(home_battery_number(), "48%") && strstr(home_battery_number(), LV_SYMBOL_CHARGE) && home_battery_icon_shown(),
+              "Status bar: battery picture with 48 % and the charging sign");
+        check(!strstr(home_status_text(), "%") && strstr(home_status_text(), "12:00"),
+              "Status bar: the text keeps only Wi-Fi and the clock (the battery is a picture)");
         ui_set_charging(0); ui_set_status("12:00", -1, 1); frames(1);
-        check(!strstr(home_status_text(), "%"), "Status bar: unknown battery = no number");
+        check(!home_battery_icon_shown() && !home_battery_number()[0], "Status bar: unknown battery = no picture, no number");
+        settings_set("battery_display", "percent");
+        ui_set_status("12:00", 73, 1); frames(1);
+        save("home_battery_percent");
+        settings_set("battery_display", "bars");
+        ui_set_status("12:00", 73, 1); frames(1);
+        save("home_battery_bars");
+        /* (the checks below read what ui_set_status set at once: a frame between would let the core's own status
+         * update, which runs every second, overwrite it) */
+        ui_set_status("12:00", 48, 1);
+        check(home_battery_icon_shown() && !home_battery_number()[0] && home_battery_icon_bars() == 2,
+              "Status bar: bars mode = the picture with 2 of 4 bars at 48 %, no number");
+        ui_set_status("12:00", 90, 1);
+        check(home_battery_icon_bars() == 4, "Status bar: bars mode, 90 % = 4 bars");
+        ui_set_status("12:00", 5, 1);
+        check(home_battery_icon_bars() == 0 && home_battery_icon_shown(), "Status bar: bars mode, 5 % = frame only");
+        settings_set("battery_display", "percent");
+        ui_set_status("12:00", 48, 1);
+        check(home_battery_icon_bars() == 1 && !strcmp(home_battery_number(), "48%"),
+              "Status bar: percent mode = one proportional bar and the number");
+        settings_set("battery_display", "auto");
     }
 
     /* ---- Settings > Bluetooth (fake nzeus-bt and nzeus-bt-up.sh; their state in /tmp/fake_bt) ---- */

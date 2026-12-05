@@ -71,6 +71,9 @@ static lv_obj_t *dots;              /* the row of page dots */
 static lv_obj_t *hint_bar;          /* the bar at the bottom (button hints) */
 static lv_obj_t *bar_name;          /* "NZEUS Deck" on the status bar */
 static lv_obj_t *status_right;      /* Wi-Fi, battery, clock */
+static lv_obj_t *batt_icon;         /* the battery picture (frame, nub, bars), left of the status text */
+static lv_obj_t *batt_fill[4];      /* its fill: 4 bars, or (percent mode) only [0] as one proportional bar */
+static lv_obj_t *batt_pct;          /* "78%", left of the status text in percent mode */
 static lv_obj_t *rocket;            /* Turbo mode's rocket, left of the status text (hidden in Normal mode) */
 static int turbo_state = -1;
 static lv_obj_t *badge;             /* e.g. "CLAUDE" while Claude can reach the console */
@@ -456,7 +459,7 @@ int home_battery_level(int battery_percent)
 }
 
 /* "<battery sign> 48%" (+ a lightning sign while charging), or the sign alone when the
- * battery is shown as bars; "" when unknown. Shared with the desktop's tray. */
+ * battery is shown as bars; "" when unknown. The desktop's tray uses it as it is. */
 void home_battery_text(char *out, size_t n, int battery_percent, int is_charging)
 {
     /* battery symbol: empty / 1 quarter / half / 3 quarters / full */
@@ -468,14 +471,91 @@ void home_battery_text(char *out, size_t n, int battery_percent, int is_charging
     else snprintf(out, n, "%s%s %d%%", is_charging ? LV_SYMBOL_CHARGE " " : "", bat, battery_percent);
 }
 
+/* The Home bar draws the battery as a picture (set_battery_icon) and keeps only the number as
+ * text: "48%" (+ a lightning sign while charging), "" in bars mode or when unknown. */
+static void battery_number_text(char *out, size_t n, int battery_percent, int is_charging)
+{
+    if (battery_percent < 0 || home_battery_bars()) { out[0] = 0; return; }
+    snprintf(out, n, "%s%d%%", is_charging ? LV_SYMBOL_CHARGE " " : "", battery_percent);
+}
+
+#define BATT_W 26
+#define BATT_H 14
+
+static lv_obj_t *plain_box(lv_obj_t *parent, int w, int h)
+{
+    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_set_size(o, w, h);
+    lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    return o;
+}
+
+static void make_battery_icon(lv_obj_t *bar)
+{
+    batt_icon = plain_box(bar, BATT_W + 3, BATT_H);
+    lv_obj_t *body = plain_box(batt_icon, BATT_W, BATT_H);
+    lv_obj_set_style_border_width(body, 2, 0);
+    lv_obj_set_style_radius(body, 3, 0);
+    lv_obj_t *nub = plain_box(batt_icon, 3, BATT_H - 8);
+    lv_obj_set_pos(nub, BATT_W, 4);
+    lv_obj_set_style_bg_opa(nub, LV_OPA_COVER, 0);
+    for (int i = 0; i < 4; i++) {
+        batt_fill[i] = plain_box(batt_icon, 4, BATT_H - 8);
+        lv_obj_set_pos(batt_fill[i], 4 + i * 5, 4);
+        lv_obj_set_style_bg_opa(batt_fill[i], LV_OPA_COVER, 0);
+    }
+    batt_pct = th_label(bar, "", TS_TEXT);
+    lv_obj_add_flag(batt_icon, LV_OBJ_FLAG_HIDDEN);
+}
+
+/* frame, nub and fill in one colour: the text colour; green while charging, red when nearly empty */
+static void set_battery_icon(int battery_percent, int is_charging)
+{
+    if (!batt_icon) return;
+    if (battery_percent < 0) { lv_obj_add_flag(batt_icon, LV_OBJ_FLAG_HIDDEN); return; }
+    lv_color_t c = is_charging ? th_color(0x3ddc84) : battery_percent <= 15 ? th_color(0xff5252)
+                                                      : lv_obj_get_style_text_color(status_right, LV_PART_MAIN);
+    lv_obj_set_style_border_color(lv_obj_get_child(batt_icon, 0), c, 0);
+    lv_obj_set_style_bg_color(lv_obj_get_child(batt_icon, 1), c, 0);
+    int bars = home_battery_bars(), n = home_battery_level(battery_percent);
+    for (int i = 0; i < 4; i++) {
+        lv_obj_set_style_bg_color(batt_fill[i], c, 0);
+        if (bars) { lv_obj_set_width(batt_fill[i], 4); lv_obj_set_x(batt_fill[i], 4 + i * 5); }
+        if (bars ? i < n : i == 0) lv_obj_clear_flag(batt_fill[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(batt_fill[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    if (!bars) {                                       /* percent mode: one bar, as long as the charge */
+        int w = (BATT_W - 8) * battery_percent / 100;
+        lv_obj_set_width(batt_fill[0], w < 1 && battery_percent > 0 ? 1 : w);
+        lv_obj_set_x(batt_fill[0], 4);
+        if (w < 1 && battery_percent == 0) lv_obj_add_flag(batt_fill[0], LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_clear_flag(batt_icon, LV_OBJ_FLAG_HIDDEN);
+}
+
 /* The rocket sits next to the status text, on the side the text starts (Arabic: mirrored). Its
  * place depends on how wide the text is, so it is set again after every text change. */
 static void place_rocket(void)
 {
     if (!rocket || !status_right) return;
+    int rtl = i18n_rtl();
+    lv_align_t out = rtl ? LV_ALIGN_OUT_RIGHT_MID : LV_ALIGN_OUT_LEFT_MID;
+    int gap = rtl ? 10 : -10;
+    lv_obj_t *last = status_right;                    /* the leftmost item so far (Arabic: rightmost) */
     lv_obj_update_layout(status_right);
-    if (i18n_rtl()) lv_obj_align_to(rocket, status_right, LV_ALIGN_OUT_RIGHT_MID, 10, 0);
-    else lv_obj_align_to(rocket, status_right, LV_ALIGN_OUT_LEFT_MID, -10, 0);
+    if (batt_pct && batt_icon && !lv_obj_has_flag(batt_icon, LV_OBJ_FLAG_HIDDEN)) {
+        const char *t = lv_label_get_text(batt_pct);
+        if (t && t[0]) {
+            lv_obj_clear_flag(batt_pct, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_update_layout(batt_pct);
+            lv_obj_align_to(batt_pct, last, out, gap, 0);
+            last = batt_pct;
+        } else lv_obj_add_flag(batt_pct, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_align_to(batt_icon, last, out, gap < 0 ? -8 : 8, 0);
+        last = batt_icon;
+    } else if (batt_pct) lv_obj_add_flag(batt_pct, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_align_to(rocket, last, out, gap, 0);
 }
 
 /* green = ready, red = needs a restart: the same on every theme (a status, not decoration) */
@@ -497,14 +577,22 @@ lv_obj_t *home_turbo_obj(void) { return rocket; }
 void home_set_status(const char *clock, int battery_percent, int wifi_on)
 {
     char text[80], batt[32];
-    home_battery_text(batt, sizeof batt, battery_percent, charging);
-    if (batt[0])
-        snprintf(text, sizeof text, "%s   %s   %s", wifi_on ? LV_SYMBOL_WIFI : "", batt, clock);
-    else
-        snprintf(text, sizeof text, "%s   %s", wifi_on ? LV_SYMBOL_WIFI : "", clock);
+    battery_number_text(batt, sizeof batt, battery_percent, charging);
+    snprintf(text, sizeof text, "%s   %s", wifi_on ? LV_SYMBOL_WIFI : "", clock);
     lv_label_set_text(status_right, text);
+    if (batt_pct) lv_label_set_text(batt_pct, batt);
+    set_battery_icon(battery_percent, charging);
     place_rocket();
 }
+/* (tests) the battery picture: shown?, how many of its bars are lit, and the number next to it */
+int home_battery_icon_shown(void) { return batt_icon && !lv_obj_has_flag(batt_icon, LV_OBJ_FLAG_HIDDEN); }
+int home_battery_icon_bars(void)
+{
+    int n = 0;
+    for (int i = 0; i < 4; i++) if (batt_fill[i] && !lv_obj_has_flag(batt_fill[i], LV_OBJ_FLAG_HIDDEN)) n++;
+    return n;
+}
+const char *home_battery_number(void) { return batt_pct ? lv_label_get_text(batt_pct) : ""; }
 const char *home_status_text(void) { return status_right ? lv_label_get_text(status_right) : ""; }
 
 void home_set_badge(const char *text)
@@ -601,6 +689,7 @@ void home_create(void)
     lv_obj_set_size(bar, 640, BAR_H);
     bar_name = th_label(bar, "NZEUS Deck", TS_TITLE);
     status_right = th_label(bar, "", TS_TEXT);
+    make_battery_icon(bar);
     rocket = lv_img_create(bar);                          /* (Turbo mode; shown by home_set_turbo) */
     lv_img_set_src(rocket, icon_get(ICON_ROCKET, 20));
     lv_obj_add_flag(rocket, LV_OBJ_FLAG_HIDDEN);

@@ -66,4 +66,8 @@ struct _lv_obj_t *home_hint_row(void);           /* the hint bar's row of button
 struct _lv_obj_t *home_tile_obj(int i);          /* tile i of the page shown: its icon, then its name (tests) */
 void home_dots(int *count, int *lit);            /* the page dots: how many, which one is lit (tests) */
 
+int home_battery_icon_shown(void);            /* (tests) the Home bar's battery picture */
+int home_battery_icon_bars(void);             /* (tests) how many of its 4 bars are lit */
+const char *home_battery_number(void);        /* (tests) the number next to it ("48%", "" in bars mode) */
+
 #endif
