@@ -332,6 +332,13 @@ void ui_set_status(const char *clock, int battery_percent, int wifi_on)
     desktop_set_status(clock, battery_percent, wifi_on);
 }
 
+/* Turbo mode's rocket in the status bar / tray */
+void ui_set_turbo(int state)
+{
+    home_set_turbo(state);
+    desktop_set_turbo(state);
+}
+
 /* the charger is plugged in: a lightning sign next to the battery */
 void ui_set_charging(int on)
 {

@@ -1069,7 +1069,7 @@ int desktop_kbd(const KbEvent *ev)
 }
 
 /* ================= the tray: Wi-Fi, Bluetooth, volume, battery, clock ================= */
-static int tray_charging, tray_battery = -1, tray_wifi;
+static int tray_charging, tray_battery = -1, tray_wifi, tray_turbo = -1;
 static int vol_muted, vol_muted_at;               /* muted from the tray (at this Settings volume) */
 static int status_calls;
 
@@ -1122,6 +1122,10 @@ static void tray_clicked(lv_event_t *e)
             snprintf(msg, sizeof msg, "Battery: %d of 4 bars%s", home_battery_level(tray_battery), tray_charging ? ", charging" : "");
         else snprintf(msg, sizeof msg, "Battery: %d %%%s", tray_battery, tray_charging ? ", charging" : "");
         break;
+    case TRAY_TURBO:
+        if (tray_turbo > 0) snprintf(msg, sizeof msg, "Turbo mode: the second processor (AVP) is ready");
+        else snprintf(msg, sizeof msg, "Turbo mode: the second processor (AVP) does not answer, restart the console");
+        break;
     default: {                                     /* the clock: today's date */
         time_t now = hw_now();
         struct tm tm = *localtime(&now);
@@ -1133,6 +1137,16 @@ static void tray_clicked(lv_event_t *e)
 }
 
 void desktop_set_charging(int on) { tray_charging = on; }
+
+void desktop_set_turbo(int state)
+{
+    tray_turbo = state;
+    if (!tray[TRAY_TURBO]) return;
+    if (state < 0) { lv_obj_add_flag(tray[TRAY_TURBO], LV_OBJ_FLAG_HIDDEN); return; }
+    lv_obj_set_style_img_recolor(tray[TRAY_TURBO], home_turbo_color(state), 0);
+    lv_obj_set_style_img_recolor_opa(tray[TRAY_TURBO], LV_OPA_COVER, 0);
+    lv_obj_clear_flag(tray[TRAY_TURBO], LV_OBJ_FLAG_HIDDEN);
+}
 
 void desktop_set_status(const char *clock, int battery_percent, int wifi_on)
 {
@@ -1584,6 +1598,13 @@ lv_obj_t *desktop_create(void)
     badge = th_label(tray_box, "", TS_KEYCAP);       /* e.g. "CLAUDE" */
     th_add(badge, TS_BTN_ACCENT);
     lv_obj_add_flag(badge, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_t *rocket = lv_img_create(tray_box);       /* Turbo mode (hidden in Normal mode) */
+    lv_img_set_src(rocket, icon_get(ICON_ROCKET, 20));
+    lv_obj_add_flag(rocket, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(rocket, 5);
+    lv_obj_add_event_cb(rocket, tray_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)TRAY_TURBO);
+    tray[TRAY_TURBO] = rocket;
+    desktop_set_turbo(tray_turbo);
     tray_label(TRAY_WIFI, LV_SYMBOL_WIFI);
     tray_label(TRAY_BT, LV_SYMBOL_BLUETOOTH);
     tray_label(TRAY_VOLUME, LV_SYMBOL_VOLUME_MAX);

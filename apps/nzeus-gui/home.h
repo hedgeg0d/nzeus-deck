@@ -1,5 +1,6 @@
 #ifndef NZEUS_HOME_H
 #define NZEUS_HOME_H
+#include "lvgl.h"
 #include <stddef.h>
 
 /* Private environment query shared by the modern frontend and core. */
@@ -41,6 +42,12 @@ void home_battery_text(char *out, size_t n, int battery_percent, int is_charging
 int home_battery_bars(void);                  /* 1 = the battery is shown as bars only (Settings > Appearance > Battery) */
 int home_battery_level(int battery_percent);  /* the battery sign: 0 (empty) to 4 (full) */
 const char *home_status_text(void);             /* the status bar's text (for tests) */
+/* Turbo mode's rocket on the status bar: -1 = hidden (Normal mode), 1 = green (the second CPU
+ * is ready), 0 = red (it does not answer: restart the console). */
+void home_set_turbo(int state);
+lv_color_t home_turbo_color(int state);          /* the rocket's colour for a state (shared with the desktop's tray) */
+int home_turbo_state(void);                      /* (tests) */
+lv_obj_t *home_turbo_obj(void);                  /* (tests) */
 void home_set_badge(const char *text);           /* NULL hides it */
 const char *home_badge_text(void);               /* its text, "" when hidden (tests) */
 const char *home_app_name(int app);

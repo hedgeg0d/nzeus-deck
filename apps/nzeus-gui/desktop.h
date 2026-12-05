@@ -46,7 +46,7 @@ extern void (*desktop_sysinfo_fn)(char *buf, size_t size);
 extern void (*desktop_screenshot_fn)(void);         /* the start menu's Screenshot item */
 
 /* for tests */
-enum { TRAY_WIFI, TRAY_BT, TRAY_VOLUME, TRAY_BATTERY, TRAY_CLOCK, TRAY_COUNT };
+enum { TRAY_WIFI, TRAY_BT, TRAY_VOLUME, TRAY_BATTERY, TRAY_CLOCK, TRAY_TURBO, TRAY_COUNT };
 enum { WS_NORMAL, WS_MAX, WS_LEFT, WS_RIGHT };       /* a window's size: its own, full, left / right half */
 int desktop_start_menu_is_open(void);
 int desktop_desk_menu_is_open(void);                 /* the right-click menu */
@@ -57,6 +57,7 @@ int  desktop_window_state(lv_obj_t *win);            /* WS_*, -1 = not a window 
 int  desktop_window_minimized(lv_obj_t *win);
 lv_obj_t *desktop_task_button(lv_obj_t *win);        /* its button on the taskbar */
 lv_obj_t *desktop_tray_item(int which);              /* TRAY_* */
+void desktop_set_turbo(int state);                   /* Turbo mode's rocket: -1 hidden, 1 green, 0 red (see home_set_turbo) */
 const char *desktop_menu_selected_text(void);
 const char *desktop_wallpaper_shown(void);           /* "hills", "picture", "glow", "sky", "plain" */
 int desktop_wallpaper_has_image(void);               /* Hills / Picture: an image buffer is in use */

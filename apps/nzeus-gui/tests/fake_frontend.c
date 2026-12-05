@@ -2135,13 +2135,15 @@ int main(int argc, char **argv)
         check(!nzui_active(), "Power: A cancels when B is the accept button");
         settings_set("accept_button", "a");
         {   /* Turbo mode: the tile, the "X Info" hint, the info window and the switch */
+            time_t clock_before = hw_now();           /* (the rocket tests move the pretend clock) */
             file_put("/tmp/fake_power/console.conf", "turbo = yes\n");
             console_conf_clear(); console_conf_load("/tmp/fake_power/console.conf");
-            file_put("/tmp/fake_power/turbo-tool", "#!/bin/sh\necho \"$*\" >> /tmp/fake_power/turbo-calls\nexit ${FAKE_TURBO_RC:-0}\n");
+            file_put("/tmp/fake_power/turbo-tool", "#!/bin/sh\nif [ \"$1\" = status ]; then [ -n \"$FAKE_STATUS_WRITES\" ] && echo \"mode = turbo\" > /tmp/fake_power/mode.conf; echo mode=turbo; echo avp=$(cat /tmp/fake_power/avp 2>/dev/null); exit 0; fi\necho \"$*\" >> /tmp/fake_power/turbo-calls\nexit ${FAKE_TURBO_RC:-0}\n");
             chmod("/tmp/fake_power/turbo-tool", 0755);
             unlink("/tmp/fake_power/turbo-calls");
             hw_turbo_tool = "/tmp/fake_power/turbo-tool";
             hw_turbo_mode_file = "/tmp/fake_power/mode.conf";
+            hw_turbo_reverted_file = "/tmp/fake_power/reverted";
             file_put(hw_turbo_mode_file, "mode = normal\n");
             check(hw_turbo_supported() && !hw_turbo_active(), "Turbo: supported (console.conf turbo = yes, the tool is there), running Normal");
             nz_power_menu(); frames(2);
@@ -2185,6 +2187,47 @@ int main(int argc, char **argv)
             check(hw_test_turbo_switches == 2 && !strcmp(ui_toast_text(), "Could not switch the mode, nothing was changed"),
                   "Turbo: a failing tool leaves the mode and says so");
             unsetenv("FAKE_TURBO_RC");
+            /* the rocket in the top bar: asked from the tool every 10 s, green / red / hidden */
+            file_put(hw_turbo_mode_file, "mode = turbo\n");
+            file_put("/tmp/fake_power/avp", "ready\n");
+            hw_test_set_now(time(NULL) + 1000); frames(3);
+            check(home_turbo_state() == 1 && !lv_obj_has_flag(home_turbo_obj(), LV_OBJ_FLAG_HIDDEN) &&
+                  !lv_obj_has_flag(desktop_tray_item(TRAY_TURBO), LV_OBJ_FLAG_HIDDEN),
+                  "Rocket: Turbo + AVP ready -> shown (Home and desktop tray)");
+            lv_color_t green = lv_obj_get_style_img_recolor(home_turbo_obj(), 0);
+            save("home_rocket_green");
+            file_put("/tmp/fake_power/avp", "stuck\n");
+            hw_test_set_now(time(NULL) + 1005); frames(3);
+            check(home_turbo_state() == 1, "Rocket: the tool is asked only every 10 s");
+            hw_test_set_now(time(NULL) + 1020); frames(3);
+            lv_color_t red = lv_obj_get_style_img_recolor(home_turbo_obj(), 0);
+            check(home_turbo_state() == 0 && red.full != green.full &&
+                  lv_obj_get_style_img_recolor(desktop_tray_item(TRAY_TURBO), 0).full == red.full,
+                  "Rocket: AVP not answering -> red (a different colour, both places)");
+            save("home_rocket_red");
+            lv_event_send(desktop_tray_item(TRAY_TURBO), LV_EVENT_CLICKED, NULL);
+            check(strstr(ui_toast_text(), "does not answer") != NULL, "Rocket: clicking the red tray rocket says why");
+            file_put("/tmp/fake_power/avp", "ready\n");
+            hw_test_set_now(time(NULL) + 1040); frames(3);
+            lv_event_send(desktop_tray_item(TRAY_TURBO), LV_EVENT_CLICKED, NULL);
+            check(home_turbo_state() == 1 && strstr(ui_toast_text(), "is ready") != NULL, "Rocket: back to green and the tray says ready");
+            file_put(hw_turbo_mode_file, "mode = normal\n");
+            hw_test_set_now(time(NULL) + 1060); frames(3);
+            check(home_turbo_state() == -1 && lv_obj_has_flag(home_turbo_obj(), LV_OBJ_FLAG_HIDDEN) &&
+                  lv_obj_has_flag(desktop_tray_item(TRAY_TURBO), LV_OBJ_FLAG_HIDDEN),
+                  "Rocket: Normal mode -> hidden");
+            /* no mode.conf (the boot step did not run): the tool is asked to write it */
+            unlink(hw_turbo_mode_file);
+            check(!hw_turbo_active(), "Turbo: no mode.conf and a tool that does not write one -> Normal");
+            setenv("FAKE_STATUS_WRITES", "1", 1);
+            hw_test_set_now(hw_now() + 30);                  /* (it is asked at most every 10 s) */
+            check(hw_turbo_active(), "Turbo: no mode.conf -> the tool's status writes it, then it is read");
+            unsetenv("FAKE_STATUS_WRITES");
+            unlink(hw_turbo_mode_file);
+            file_put(hw_turbo_reverted_file, "");
+            check(hw_turbo_reverted() == 1 && hw_turbo_reverted() == 0, "Turbo: the fall-back note is reported once and deleted");
+            unlink("/tmp/fake_power/avp");
+            hw_test_set_now(clock_before);           /* (the clock as it was: a later test checks it) */
             file_put("/tmp/fake_power/console.conf", "turbo = no\n");
             console_conf_clear(); console_conf_load("/tmp/fake_power/console.conf");
             check(!hw_turbo_supported(), "Turbo: console.conf turbo = no -> not supported");
@@ -6929,13 +6972,13 @@ int main(int argc, char **argv)
               "Desktop menu: Wallpaper style goes through the 5 looks and back (saved by name)");
 
         /* the tray: Wi-Fi, Bluetooth, volume, battery, clock */
-        static const char *const tray_says[TRAY_COUNT] = { "Wi-Fi: ", "Bluetooth: ", "Volume: no sound device here", "Battery: ", "" };
+        static const char *const tray_says[TRAY_TURBO] = { "Wi-Fi: ", "Bluetooth: ", "Volume: no sound device here", "Battery: ", "" };   /* (the Turbo rocket: its own tests) */
         int tray_ok = 1;
         batt_clock = hw_now(); battery_reading(151, 0);     /* a battery (48 %): its tray item is shown only when known */
         frames(70);                                         /* (the status bar is redrawn once a second) */
         lv_area_t tb;
         lv_obj_get_coords(desktop_tray_item(TRAY_WIFI), &tb);
-        for (int i = 0; i < TRAY_COUNT; i++) {
+        for (int i = 0; i < TRAY_TURBO; i++) {
             lv_obj_get_coords(desktop_tray_item(i), &a);
             int on_bar = a.y1 >= NZ_H - 34 && a.y2 < NZ_H && a.x1 >= tb.x1 && a.x2 < NZ_W;
             CLICK_ON(desktop_tray_item(i));

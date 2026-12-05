@@ -87,6 +87,18 @@ static int mode_conf_get(const char *key, char *value, size_t size)
     FILE *f = fopen(hw_turbo_mode_file, "r");
     char line[128], k[32], v[64];
     int found = 0;
+    if (!f && *hw_turbo_tool && access(hw_turbo_tool, X_OK) == 0) {
+        /* no mode.conf (the tool's boot step did not run, or /run was cleared): ask the tool to
+         * write it, at most every 10 s */
+        static time_t asked_at;
+        time_t now = hw_now();
+        if (!asked_at || now - asked_at >= 10 || now < asked_at) {
+            char cmd[256];
+            asked_at = now ? now : 1;
+            snprintf(cmd, sizeof cmd, "'%s' status >/dev/null 2>&1", hw_turbo_tool);
+            if (system(cmd) == 0) f = fopen(hw_turbo_mode_file, "r");
+        }
+    }
     if (!f) return 0;
     while (!found && fgets(line, sizeof line, f))
         if (line[0] != '#' && sscanf(line, " %31[a-z_] = %63s", k, v) == 2 && !strcmp(k, key)) {

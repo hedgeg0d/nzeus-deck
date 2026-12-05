@@ -71,6 +71,8 @@ static lv_obj_t *dots;              /* the row of page dots */
 static lv_obj_t *hint_bar;          /* the bar at the bottom (button hints) */
 static lv_obj_t *bar_name;          /* "NZEUS Deck" on the status bar */
 static lv_obj_t *status_right;      /* Wi-Fi, battery, clock */
+static lv_obj_t *rocket;            /* Turbo mode's rocket, left of the status text (hidden in Normal mode) */
+static int turbo_state = -1;
 static lv_obj_t *badge;             /* e.g. "CLAUDE" while Claude can reach the console */
 static int page;                    /* the page shown: 0 = page 1 */
 static int selected;                /* index of the selected tile on that page */
@@ -466,6 +468,32 @@ void home_battery_text(char *out, size_t n, int battery_percent, int is_charging
     else snprintf(out, n, "%s%s %d%%", is_charging ? LV_SYMBOL_CHARGE " " : "", bat, battery_percent);
 }
 
+/* The rocket sits next to the status text, on the side the text starts (Arabic: mirrored). Its
+ * place depends on how wide the text is, so it is set again after every text change. */
+static void place_rocket(void)
+{
+    if (!rocket || !status_right) return;
+    lv_obj_update_layout(status_right);
+    if (i18n_rtl()) lv_obj_align_to(rocket, status_right, LV_ALIGN_OUT_RIGHT_MID, 10, 0);
+    else lv_obj_align_to(rocket, status_right, LV_ALIGN_OUT_LEFT_MID, -10, 0);
+}
+
+/* green = ready, red = needs a restart: the same on every theme (a status, not decoration) */
+lv_color_t home_turbo_color(int state) { return th_color(state > 0 ? 0x3ddc84 : 0xff5252); }
+
+void home_set_turbo(int state)
+{
+    turbo_state = state;
+    if (!rocket) return;
+    if (state < 0) { lv_obj_add_flag(rocket, LV_OBJ_FLAG_HIDDEN); return; }
+    lv_obj_set_style_img_recolor(rocket, home_turbo_color(state), 0);
+    lv_obj_set_style_img_recolor_opa(rocket, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(rocket, LV_OBJ_FLAG_HIDDEN);
+    place_rocket();
+}
+int home_turbo_state(void) { return turbo_state; }
+lv_obj_t *home_turbo_obj(void) { return rocket; }
+
 void home_set_status(const char *clock, int battery_percent, int wifi_on)
 {
     char text[80], batt[32];
@@ -475,6 +503,7 @@ void home_set_status(const char *clock, int battery_percent, int wifi_on)
     else
         snprintf(text, sizeof text, "%s   %s", wifi_on ? LV_SYMBOL_WIFI : "", clock);
     lv_label_set_text(status_right, text);
+    place_rocket();
 }
 const char *home_status_text(void) { return status_right ? lv_label_get_text(status_right) : ""; }
 
@@ -509,6 +538,7 @@ static void place_status_bar(void)
     lv_obj_align(bar_name, rtl ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, rtl ? -12 : 12, 0);
     lv_obj_align(status_right, rtl ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, rtl ? 12 : -12, 0);
     lv_obj_align(badge, rtl ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, rtl ? -80 : 80, 0);
+    place_rocket();
 }
 
 /* The language changed (or, in Arabic, the theme): the tiles' names and the hints
@@ -571,11 +601,15 @@ void home_create(void)
     lv_obj_set_size(bar, 640, BAR_H);
     bar_name = th_label(bar, "NZEUS Deck", TS_TITLE);
     status_right = th_label(bar, "", TS_TEXT);
+    rocket = lv_img_create(bar);                          /* (Turbo mode; shown by home_set_turbo) */
+    lv_img_set_src(rocket, icon_get(ICON_ROCKET, 20));
+    lv_obj_add_flag(rocket, LV_OBJ_FLAG_HIDDEN);
     home_set_status("--:--", -1, 0);
     badge = th_label(bar, "", TS_KEYCAP);
     th_add(badge, TS_BTN_ACCENT);
     lv_obj_add_flag(badge, LV_OBJ_FLAG_HIDDEN);
     place_status_bar();                       /* (Arabic: mirrored) */
+    home_set_turbo(turbo_state);              /* (the screen was built again: show the state we have) */
 
     /* the page dots, in the gap between the grid and the hint bar */
     dots = lv_obj_create(scr);
