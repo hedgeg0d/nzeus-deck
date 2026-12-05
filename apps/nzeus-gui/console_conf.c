@@ -64,6 +64,7 @@ static const struct { const char *key; const char **target; } paths[] = {
     { "ctl_dev",         &hw_ctl_dev },
     { "pcm_dev",         &hw_pcm_dev },
     { "headphones_file", &hw_headphones_file },
+    { "turbo_tool",      &hw_turbo_tool },
 };
 
 int console_conf_load(const char *path)

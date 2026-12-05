@@ -579,6 +579,15 @@ def i_sleep(p):
     p.arc(18.5, 12, 7.14, 103, 257)
 
 
+def i_rocket(p):
+    # Turbo mode: an upright rocket (pointed body, a window, two fins, a short flame)
+    p.line((12, 2.5), (15.5, 8), (15.5, 16), (8.5, 16), (8.5, 8), closed=True, r=[1.2, 4, 1, 1, 4])
+    p.circle(12, 9.5, 1.6)
+    p.line((8.5, 12), (5.5, 16.5), (8.5, 16))
+    p.line((15.5, 12), (18.5, 16.5), (15.5, 16))
+    p.line((10.5, 18.5), (12, 21.5), (13.5, 18.5))
+
+
 def i_keyboard(p):
     p.rect(2.5, 5, 21.5, 19, r=2.5)
     cols = (7, 12, 17) if p.small else (6.5, 10.17, 13.83, 17.5)
@@ -651,6 +660,7 @@ ICONS = [
     ("MUSIC", i_music), ("THEME", i_theme), ("POWER", i_power), ("KEYBOARD", i_keyboard),
     ("SERIAL", i_serial), ("GAUGE", i_gauge), ("LOCK", i_lock), ("CHAT", i_chat),
     ("GAME", i_game), ("STORE", i_store), ("RESTART", i_restart), ("SLEEP", i_sleep),
+    ("ROCKET", i_rocket),
 ]
 
 
@@ -675,7 +685,7 @@ def centring_offset(fn):
 # Icons with a line or dot straight through their middle (see Pen.__init__):
 # "x" = a vertical line on the centre, "y" = a horizontal one.
 CENTRE_LINES = {"WEB": "xy", "WIFI": "x", "CLOCK": "x", "ABOUT": "x", "DESKTOP": "x",
-                "USB": "x", "POWER": "x", "GAUGE": "x", "LOCK": "x"}
+                "USB": "x", "POWER": "x", "GAUGE": "x", "LOCK": "x", "ROCKET": "x"}
 
 
 def recentre(img):

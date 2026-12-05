@@ -120,12 +120,12 @@ if [ "$1" = test ]; then
     bash "$WIN/apps/nzeus-gui/tests/test_obd_identity.sh"
     echo "== hw_modern.c on the PC (fake battery / charger / backlight files)"
     gcc -O1 -Wall -Wextra -DNZ_TESTING '-DNZ_SDCARD="/tmp/nzhwtest"' -I$S/gui \
-        -o $NZ_BUILD/nzeus-modern/test_hw_modern $S/front/tests/test_hw_modern.c $S/gui/hw.c $S/gui/hw_modern.c $S/gui/btcopy.c
+        -o $NZ_BUILD/nzeus-modern/test_hw_modern $S/front/tests/test_hw_modern.c $S/gui/console_conf.c $S/gui/hw.c $S/gui/hw_modern.c $S/gui/btcopy.c
     $NZ_BUILD/nzeus-modern/test_hw_modern
     echo "== ALSA partial writes and recovery (fake PCM device)"
     gcc -O1 -Wall -Wextra -DNZ_TESTING '-DNZ_SDCARD="/tmp/nzhwtest"' -I$S/gui \
         -Wl,--wrap=open,--wrap=close,--wrap=ioctl -o $NZ_BUILD/nzeus-modern/test_pcm \
-        $S/front/tests/test_pcm.c $S/gui/hw.c $S/gui/hw_modern.c $S/gui/btcopy.c
+        $S/front/tests/test_pcm.c $S/gui/console_conf.c $S/gui/hw.c $S/gui/hw_modern.c $S/gui/btcopy.c
     $NZ_BUILD/nzeus-modern/test_pcm
     echo "== console.conf: per-console settings (fake files)"
     gcc -O1 -Wall -Wextra -DNZ_TESTING '-DNZ_SDCARD="/tmp/nzhwtest"' -I$S/gui \

@@ -53,5 +53,8 @@ int  nzui_active(void);                 /* a pop-up is open */
 int  nzui_key(int key);                 /* 1 = the pop-up used the button */
 void nzui_kbd(const KbEvent *ev);
 int  nzui_selected(void);               /* highlighted menu row (for tests) */
+int  nz_power_menu_turbo_hint(void);    /* tests: the power menu's hint row offers "X Info" */
+int  nz_turbo_info_open(void);          /* tests: Turbo's info window is open */
+lv_obj_t *nz_turbo_info_body(void);     /* tests: its scrolling text */
 
 #endif

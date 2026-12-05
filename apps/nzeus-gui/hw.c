@@ -9,6 +9,7 @@
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
+#include "console_conf.h"
 #include "hw.h"
 #include "settings.h"
 
@@ -57,6 +58,86 @@ int hw_can_sleep(void)
     while (!freeze && fscanf(f, "%31s", state) == 1) freeze = !strcmp(state, "freeze");
     fclose(f);
     return freeze;
+}
+
+/* ---- Turbo mode ---- */
+const char *hw_turbo_tool = "/usr/local/sbin/nzeus-turbo";
+const char *hw_turbo_mode_file = "/run/nzeus/mode.conf";
+const char *hw_turbo_reverted_file = "/run/nzeus/reverted";
+
+/* Restart is possible only with the watchdog restart and the Debian system (see hw_reboot). */
+static int can_reboot(void);
+#ifndef NZ_TESTING
+const char *hw_restart_prop = "/sys/bus/platform/devices/188184d0.power/of_node/nzeus,restart-watchdog";
+static int can_reboot(void) { return access(hw_restart_prop, F_OK) == 0 && access("/etc/debian_version", F_OK) == 0; }
+#else
+static int can_reboot(void) { return 1; }               /* the PC tests pretend, and count the switches */
+int hw_test_turbo_switches;                              /* how often a switch + restart was done */
+#endif
+
+int hw_turbo_supported(void)
+{
+    return !strcmp(console_conf_get("turbo", "no"), "yes") && *hw_turbo_tool &&
+           access(hw_turbo_tool, X_OK) == 0 && can_reboot();
+}
+
+/* one "key = value" of /run/nzeus/mode.conf: 1 and VALUE filled when found */
+static int mode_conf_get(const char *key, char *value, size_t size)
+{
+    FILE *f = fopen(hw_turbo_mode_file, "r");
+    char line[128], k[32], v[64];
+    int found = 0;
+    if (!f) return 0;
+    while (!found && fgets(line, sizeof line, f))
+        if (line[0] != '#' && sscanf(line, " %31[a-z_] = %63s", k, v) == 2 && !strcmp(k, key)) {
+            snprintf(value, size, "%s", v);
+            found = 1;
+        }
+    fclose(f);
+    return found;
+}
+
+int hw_turbo_active(void)
+{
+    char v[64];
+    return mode_conf_get("mode", v, sizeof v) && !strcmp(v, "turbo");
+}
+
+int hw_turbo_avp(void)
+{
+    char cmd[256], line[64];
+    int result = -1;
+    if (!hw_turbo_active() || !*hw_turbo_tool) return -1;
+    snprintf(cmd, sizeof cmd, "'%s' status 2>/dev/null", hw_turbo_tool);
+    FILE *p = popen(cmd, "r");
+    if (!p) return -1;
+    while (fgets(line, sizeof line, p)) {
+        if (!strncmp(line, "avp=ready", 9)) result = 1;
+        else if (!strncmp(line, "avp=stuck", 9)) result = 0;
+    }
+    pclose(p);
+    return result;
+}
+
+int hw_turbo_reverted(void)
+{
+    if (access(hw_turbo_reverted_file, F_OK) != 0) return 0;
+    unlink(hw_turbo_reverted_file);
+    return 1;
+}
+
+int hw_turbo_switch(int on)
+{
+    char cmd[256];
+    if (!hw_turbo_supported()) return -1;
+    snprintf(cmd, sizeof cmd, "'%s' set %s >/dev/null 2>&1", hw_turbo_tool, on ? "turbo" : "normal");
+    if (system(cmd) != 0) return -1;                      /* the tool left the old kernel in place */
+#ifdef NZ_TESTING
+    hw_test_turbo_switches++;
+    return 0;
+#else
+    return hw_reboot();
+#endif
 }
 
 #ifdef NZ_TESTING                   /* PC tests: never touch the PC's own power or clock */

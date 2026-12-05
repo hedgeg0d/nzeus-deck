@@ -1839,14 +1839,14 @@ static void test_arabic(const char *pics)
           !strcmp(i18n_label_text(nz_menu_row_label(1)), "إعادة التشغيل") &&
           area_of(nz_menu_row_label(0)).x2 <= area_of(lv_obj_get_parent(nz_menu_row_label(0))).x2,
           "Power menu in Arabic: Shutdown and Reboot in Arabic, inside their tiles");
-    {                                                 /* mirrored: Shutdown the rightmost tile, RIGHT moves towards it */
+    {                                                 /* mirrored: Shutdown the rightmost tile, LEFT (on screen) moves to Reboot */
         lv_area_t P0 = area_of(lv_obj_get_parent(nz_menu_row_label(0))), P1 = area_of(lv_obj_get_parent(nz_menu_row_label(1)));
         int sel = nzui_selected();
-        nzui_key(NZ_KEY_RIGHT);
-        int after = nzui_selected();
         nzui_key(NZ_KEY_LEFT);
-        check(P0.x1 > P1.x2 && sel >= 1 && after == sel - 1 && nzui_selected() == sel,
-              "Mirrored in Arabic: the power menu from the right (Shutdown rightmost), RIGHT moves towards it");
+        int after = nzui_selected();
+        nzui_key(NZ_KEY_RIGHT);
+        check(P0.x1 > P1.x2 && sel == 0 && after == 1 && nzui_selected() == 0,
+              "Mirrored in Arabic: the power menu from the right (Shutdown rightmost), LEFT moves to Reboot");
     }
     save("arabic_power_menu");
     tap(14); frames(2);
@@ -2017,31 +2017,41 @@ int main(int argc, char **argv)
     frames(5);
     {
         nz_power_menu(); frames(2);
-        check(nzui_active() && nzui_selected() == 1, "Power: Sleep is hidden without kernel wake support");
-        tap(5); check(nzui_selected() == 1, "Power: RIGHT stays on Reboot (no Sleep tile)");
+        check(nzui_active() && nzui_selected() == 0, "Power: opens with Shutdown selected");
+        tap(5); check(nzui_selected() == 1, "Power: RIGHT selects Reboot");
+        tap(5); check(nzui_selected() == 1, "Power: RIGHT stays on Reboot (2 columns)");
+        tap(3); check(nzui_selected() == 1, "Power: DOWN stays on Reboot (no Sleep tile without kernel wake support)");
+        tap(7); check(nzui_selected() == 0, "Power: LEFT selects Shutdown");
+        check(!nz_power_menu_turbo_hint(), "Power: no X Info hint on the Shutdown tile");
         tap(14); frames(2);
         file_put(hw_sleep_state_file, "freeze mem\n");
         file_put(hw_wake_irqs_file, "14: 0 hc16xx-gpio 14 r36s-power-wake\n");
         check(!hw_can_sleep(), "Power: wake support also requires the power driver");
         file_put(hw_power_driver, "");
         nz_power_menu(); frames(2);
-        check(hw_can_sleep() && nzui_selected() == 2,
+        check(hw_can_sleep() && nzui_selected() == 0,
               "Power: Sleep is offered by default with a driver, wake IRQ and s2idle");
+        tap(3); check(nzui_selected() == 2, "Power: DOWN from Shutdown selects Sleep (second line)");
+        tap(5); check(nzui_selected() == 2, "Power: RIGHT stays on Sleep (no Turbo tile)");
+        tap(2); check(nzui_selected() == 0, "Power: UP goes back to Shutdown");
+        tap(5); tap(3); check(nzui_selected() == 2, "Power: DOWN from Reboot selects Sleep (the only tile below)");
         tap(14);
         settings_set("power_sleep", "off");
         nz_power_menu(); frames(2);
-        check(nzui_selected() == 1, "Power: power_sleep=off hides Sleep on a supported console");
+        tap(3); check(nzui_selected() == 0, "Power: power_sleep=off hides Sleep on a supported console");
         tap(14);
         settings_set("power_sleep", "on");
         file_put(hw_wake_irqs_file, "14: 0 hc16xx-gpio 14 other-irq\n");
         nz_power_menu(); frames(2);
-        check(!hw_can_sleep() && nzui_selected() == 1,
+        tap(3);
+        check(!hw_can_sleep() && nzui_selected() == 0,
               "Power: power_sleep=on cannot offer Sleep without the wake IRQ");
         tap(14);
         file_put(hw_wake_irqs_file, "14: 0 hc16xx-gpio 14 r36s-power-wake\n");
         file_put(hw_sleep_state_file, "mem\n");
         nz_power_menu(); frames(2);
-        check(!hw_can_sleep() && nzui_selected() == 1, "Power: Sleep needs the freeze state, not just mem");
+        tap(3);
+        check(!hw_can_sleep() && nzui_selected() == 0, "Power: Sleep needs the freeze state, not just mem");
         tap(14);
         file_put(hw_sleep_state_file, "freezer mem\n");
         check(!hw_can_sleep(), "Power: the s2idle state is a whole token");
@@ -2050,20 +2060,17 @@ int main(int argc, char **argv)
         check(!nzui_active(), "Power: a single press does not open the menu");
         frames(12);
         fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
-        check(nzui_active() && nzui_selected() == 2, "Power: a double press within 350 ms opens with Sleep selected");
+        check(nzui_active() && nzui_selected() == 0, "Power: a double press within 350 ms opens with Shutdown selected");
         save("power_menu");
-        tap(7); check(nzui_selected() == 1, "Power: LEFT selects Reboot");
-        tap(7); check(nzui_selected() == 0, "Power: LEFT selects Shutdown");
-        tap(5); check(nzui_selected() == 1, "Power: RIGHT selects Reboot");
         tap(14); check(!nzui_active(), "Power: B cancels");
-        nz_power_menu(); tap(13);
+        nz_power_menu(); tap(3); tap(13);
         check(!nzui_active() && !strcmp(ui_toast_text(), "Sleep is not available here"),
               "Power: selecting Sleep calls the hardware layer");
-        nz_power_menu(); tap(7); tap(13);
+        nz_power_menu(); tap(5); tap(13);
         check(!nzui_active() && !strcmp(ui_toast_text(), "Reboot is not possible here"),
               "Power: selecting Reboot calls the hardware layer");
         int power_offs = hw_test_power_offs;
-        nz_power_menu(); tap(7); tap(7); tap(13);
+        nz_power_menu(); tap(13);
         check(!nzui_active() && hw_test_power_offs == power_offs + 1,
               "Power: selecting Shutdown calls the hardware layer");
         fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
@@ -2102,7 +2109,7 @@ int main(int argc, char **argv)
         check(!nzui_active() && strstr(ui_toast_text(), "Please wait"),
               "Power: a helper lock blocks the menu even when the store is closed");
         unlink("/tmp/fake_power/store-lock/pid"); rmdir("/tmp/fake_power/store-lock");
-        nz_power_menu(); tap(7); tap(7);
+        nz_power_menu();
         mkdir("/tmp/fake_power/store-lock", 0755);
         file_put("/tmp/fake_power/store-lock/pid", owner);
         power_offs = hw_test_power_offs;
@@ -2127,6 +2134,74 @@ int main(int argc, char **argv)
         nz_power_menu(); tap(13);
         check(!nzui_active(), "Power: A cancels when B is the accept button");
         settings_set("accept_button", "a");
+        {   /* Turbo mode: the tile, the "X Info" hint, the info window and the switch */
+            file_put("/tmp/fake_power/console.conf", "turbo = yes\n");
+            console_conf_clear(); console_conf_load("/tmp/fake_power/console.conf");
+            file_put("/tmp/fake_power/turbo-tool", "#!/bin/sh\necho \"$*\" >> /tmp/fake_power/turbo-calls\nexit ${FAKE_TURBO_RC:-0}\n");
+            chmod("/tmp/fake_power/turbo-tool", 0755);
+            unlink("/tmp/fake_power/turbo-calls");
+            hw_turbo_tool = "/tmp/fake_power/turbo-tool";
+            hw_turbo_mode_file = "/tmp/fake_power/mode.conf";
+            file_put(hw_turbo_mode_file, "mode = normal\n");
+            check(hw_turbo_supported() && !hw_turbo_active(), "Turbo: supported (console.conf turbo = yes, the tool is there), running Normal");
+            nz_power_menu(); frames(2);
+            tap(3); tap(5);
+            check(nzui_selected() == 3 && nz_power_menu_turbo_hint() &&
+                  !strcmp(i18n_label_text(nz_menu_row_label(3)), "Reboot to Turbo"),
+                  "Turbo: the fourth tile (second line, right) is 'Reboot to Turbo' and the hint row offers X Info");
+            save("power_menu_turbo");
+            tap(7); check(nzui_selected() == 2 && !nz_power_menu_turbo_hint(), "Turbo: leaving the tile takes the X Info hint away");
+            tap(12); check(!nz_turbo_info_open(), "Turbo: X does nothing on the Sleep tile");
+            tap(5); tap(12); frames(2);
+            check(nz_turbo_info_open() && lv_obj_get_child_cnt(nz_turbo_info_body()) == 5,
+                  "Turbo: X on the Turbo tile opens the info window (5 paragraphs)");
+            save("power_menu_turbo_info");
+            tap(3); tap(2); tap(5); tap(7);
+            check(nz_turbo_info_open() && nzui_selected() == 3, "Turbo: while the info is open the D-pad only scrolls it");
+            tap(13); check(nz_turbo_info_open(), "Turbo: A does not close the info window");
+            tap(14); frames(2);
+            check(!nz_turbo_info_open() && nzui_active() && nzui_selected() == 3 && nz_power_menu_turbo_hint(),
+                  "Turbo: B closes the info and returns to the power menu on the Turbo tile");
+            tap(13); frames(2);
+            FILE *calls = fopen("/tmp/fake_power/turbo-calls", "r");
+            char call[64] = "";
+            if (calls) { if (!fgets(call, sizeof call, calls)) call[0] = 0; fclose(calls); }
+            check(!nzui_active() && hw_test_turbo_switches == 1 && !strcmp(call, "set turbo\n"),
+                  "Turbo: A on the tile runs the tool's 'set turbo' and restarts");
+            file_put(hw_turbo_mode_file, "mode = turbo\n");
+            check(hw_turbo_active(), "Turbo: mode.conf says turbo -> active");
+            nz_power_menu(); frames(2);
+            tap(3); tap(5);
+            check(!strcmp(i18n_label_text(nz_menu_row_label(3)), "Reboot to Normal"), "Turbo: in Turbo the tile says 'Reboot to Normal'");
+            tap(13); frames(2);
+            calls = fopen("/tmp/fake_power/turbo-calls", "r");
+            char last[64] = "";
+            while (calls && fgets(call, sizeof call, calls)) snprintf(last, sizeof last, "%s", call);
+            if (calls) fclose(calls);
+            check(hw_test_turbo_switches == 2 && !strcmp(last, "set normal\n"), "Turbo: A on 'Reboot to Normal' runs 'set normal'");
+            setenv("FAKE_TURBO_RC", "1", 1);
+            nz_power_menu(); frames(2);
+            tap(3); tap(5); tap(13); frames(2);
+            check(hw_test_turbo_switches == 2 && !strcmp(ui_toast_text(), "Could not switch the mode, nothing was changed"),
+                  "Turbo: a failing tool leaves the mode and says so");
+            unsetenv("FAKE_TURBO_RC");
+            file_put("/tmp/fake_power/console.conf", "turbo = no\n");
+            console_conf_clear(); console_conf_load("/tmp/fake_power/console.conf");
+            check(!hw_turbo_supported(), "Turbo: console.conf turbo = no -> not supported");
+            nz_power_menu(); frames(2);
+            tap(3); tap(5);
+            check(nzui_selected() == 2 && !nz_power_menu_turbo_hint(), "Turbo: no Turbo tile on a console without it (the grid has 3 tiles)");
+            tap(14); frames(2);
+            file_put("/tmp/fake_power/console.conf", "turbo = yes\n");
+            console_conf_clear(); console_conf_load("/tmp/fake_power/console.conf");
+            unlink("/tmp/fake_power/turbo-tool");
+            check(!hw_turbo_supported(), "Turbo: no tool -> not supported");
+            console_conf_clear();
+            hw_turbo_tool = "";
+            unlink(hw_turbo_mode_file);
+            unlink("/tmp/fake_power/console.conf");
+            unlink("/tmp/fake_power/turbo-calls");
+        }
         settings_set("power_sleep", "off");
         unlink(hw_power_driver);
         unlink(hw_sleep_state_file);

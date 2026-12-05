@@ -42,6 +42,13 @@ static struct {
     nz_confirm_cb confirm_cb;
 } saved_dialog;
 
+/* the power menu's tiles, in a grid of 2 columns: which action each tile does */
+enum { ACT_SHUTDOWN, ACT_REBOOT, ACT_SLEEP, ACT_TURBO };
+static int tile_action[4];
+static lv_obj_t *power_hint;              /* the power menu's hint row (rebuilt when Turbo is selected or left) */
+static int power_hint_turbo = -1;         /* what that row shows now: 1 = with "X Info", 0 = without */
+static lv_obj_t *info_backdrop, *info_body;   /* Turbo's info window on top of the power menu (NULL = closed) */
+
 int nzui_active(void) { return kind != NONE; }
 int nzui_selected(void) { return selected; }
 
@@ -244,6 +251,8 @@ static void close_box(void)
     /* async: we are often inside an event of one of the pop-up's own buttons */
     if (backdrop) lv_obj_del_async(backdrop);
     backdrop = box = ta = kb = menu_list = NULL;
+    power_hint = NULL;
+    power_hint_turbo = -1;
     row_count = 0;
     kind = NONE;
     if (saved_dialog.active) {
@@ -374,9 +383,12 @@ static void power_choice(int choice, void *ctx)
     (void)ctx;
     /* A job may have started from a timer after this menu was opened. */
     if (choice >= 0 && power_blocked()) return;
-    if (choice == 0 && hw_power_off() != 0) ui_toast("Shutdown is not possible here");
-    else if (choice == 1 && hw_reboot() != 0) ui_toast("Reboot is not possible here");
-    else if (choice == 2 && hw_sleep() != 0) ui_toast("Sleep is not available here");
+    int action = choice >= 0 && choice < 4 ? tile_action[choice] : -1;
+    if (action == ACT_SHUTDOWN && hw_power_off() != 0) ui_toast("Shutdown is not possible here");
+    else if (action == ACT_REBOOT && hw_reboot() != 0) ui_toast("Reboot is not possible here");
+    else if (action == ACT_SLEEP && hw_sleep() != 0) ui_toast("Sleep is not available here");
+    else if (action == ACT_TURBO && hw_turbo_switch(!hw_turbo_active()) != 0)
+        ui_toast("Could not switch the mode, nothing was changed");
 }
 
 /* Supported consoles offer Sleep by default; a board can opt out in settings.ini. */
@@ -385,11 +397,84 @@ static int sleep_offered(void)
     return !strcmp(settings_get("power_sleep", "on"), "on") && hw_can_sleep();
 }
 
+/* The hint row under the tiles: "X Info" is offered on the Turbo tile only. */
+static void power_hints(void)
+{
+    static const char *const base[] = { "A", "Select", "B", "Cancel" };
+    static const char *const turbo[] = { "A", "Select", "X", "Info", "B", "Cancel" };
+    int on_turbo = row_count > 0 && tile_action[selected] == ACT_TURBO;
+    if (!box || on_turbo == power_hint_turbo) return;
+    if (power_hint) lv_obj_del(power_hint);
+    power_hint = nz_hints(box, on_turbo ? turbo : base, on_turbo ? 3 : 2);
+    power_hint_turbo = on_turbo;
+    lv_obj_set_width(power_hint, LV_PCT(100));
+    lv_obj_set_flex_align(power_hint, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+}
+
+/* What Turbo mode is, for the user who is about to pick it (X on the Turbo tile). Scrolls with Up/Down, B closes. */
+static void turbo_info_open(void)
+{
+    static const char *const hints[] = { "B", "Close" };
+    const char *const text[] = {
+        tr("Turbo mode runs the console faster: the processor works at 1188 MHz instead of 900 MHz, and the second processor (AVP) helps to draw the picture in emulators that support it."),
+        tr("What it is for: games that are too slow in Normal mode, for example PlayStation games, run smoother, often at full speed."),
+        tr("Floating-point math is done in software in this mode, so some programs can be slower than in Normal mode."),
+        tr("Warning: the chip runs faster than it was tested. The console can freeze or restart. The battery drains faster and the console gets warmer."),
+        tr("If the console fails to start 3 times in a row in Turbo mode, it goes back to Normal mode by itself."),
+    };
+    info_backdrop = th_box(lv_layer_top(), -1);
+    lv_obj_set_size(info_backdrop, 640, 480);
+    lv_obj_set_style_bg_color(info_backdrop, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(info_backdrop, LV_OPA_50, 0);
+    lv_obj_add_flag(info_backdrop, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(info_backdrop, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *panel = th_box(info_backdrop, TS_PANEL);
+    lv_obj_set_width(panel, 580);
+    lv_obj_set_height(panel, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_all(panel, 12, 0);
+    lv_obj_set_style_pad_row(panel, 6, 0);
+    lv_obj_set_flex_flow(panel, LV_FLEX_FLOW_COLUMN);
+    lv_obj_clear_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_center(panel);
+    lv_obj_t *title = th_label(panel, "", TS_TITLE);
+    lv_label_set_long_mode(title, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(title, LV_PCT(100));
+    nz_button_text(title, tr("Turbo mode"));
+    info_body = th_box(panel, -1);
+    lv_obj_set_width(info_body, LV_PCT(100));
+    lv_obj_set_height(info_body, LV_SIZE_CONTENT);
+    lv_obj_set_style_max_height(info_body, 300, 0);           /* (longer text scrolls) */
+    lv_obj_set_flex_flow(info_body, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(info_body, 8, 0);
+    lv_obj_add_flag(info_body, LV_OBJ_FLAG_SCROLLABLE);
+    for (size_t i = 0; i < sizeof text / sizeof text[0]; i++) {
+        lv_obj_t *paragraph = th_label(info_body, "", TS_TEXT);
+        lv_label_set_long_mode(paragraph, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(paragraph, LV_PCT(100));
+        nz_button_text(paragraph, text[i]);
+    }
+    lv_obj_t *hint = nz_hints(panel, hints, 1);
+    lv_obj_set_width(hint, LV_PCT(100));
+    lv_obj_set_flex_align(hint, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+}
+
+/* tests */
+int nz_power_menu_turbo_hint(void) { return power_hint_turbo == 1; }      /* the hint row shows "X Info" */
+int nz_turbo_info_open(void) { return info_backdrop != NULL; }
+lv_obj_t *nz_turbo_info_body(void) { return info_body; }
+
+static void turbo_info_close(void)
+{
+    if (info_backdrop) lv_obj_del_async(info_backdrop);
+    info_backdrop = info_body = NULL;
+}
+
+/* Power menu: a grid of 2 columns, filled in this order, left to right (Arabic: right to left):
+ *     Shutdown | Reboot
+ *     Sleep    | Reboot to Turbo / Reboot to Normal
+ * Sleep and Turbo are only there when this console offers them (the others move up). */
 void nz_power_menu(void)
 {
-    static const char *const names[] = { "Shutdown", "Reboot", "Sleep" };
-    static const NzIcon icons[] = { ICON_POWER, ICON_RESTART, ICON_SLEEP };
-    static const char *const hints[] = { "A", "Select", "B", "Cancel" };
     if (kind == POWER_MENU) return;
     if (power_blocked()) return;
     if (kind != NONE) {
@@ -406,33 +491,52 @@ void nz_power_menu(void)
     kind = POWER_MENU;
     menu_cb = power_choice;
     cb_ctx = NULL;
-    open_box(tr("Power"), 490);
-    lv_obj_t *line = th_box(box, -1);
-    lv_obj_set_size(line, LV_PCT(100), 130);
-    /* the tiles: Shutdown first from the left (Arabic: mirrored, first from the right) */
-    lv_obj_set_flex_flow(line, i18n_rtl() ? LV_FLEX_FLOW_ROW_REVERSE : LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(line, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(line, 10, 0);
-    row_count = sleep_offered() ? 3 : 2;
+    power_hint = NULL;
+    power_hint_turbo = -1;
+    open_box(tr("Power"), 330);
+    row_count = 0;
+    tile_action[row_count++] = ACT_SHUTDOWN;
+    tile_action[row_count++] = ACT_REBOOT;
+    if (sleep_offered()) tile_action[row_count++] = ACT_SLEEP;
+    if (hw_turbo_supported()) tile_action[row_count++] = ACT_TURBO;
+    lv_obj_t *grid = th_box(box, -1);
+    lv_obj_set_size(grid, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(grid, 10, 0);
+    lv_obj_t *line = NULL;
     for (int i = 0; i < row_count; i++) {
+        if (i % 2 == 0) {                        /* a new line of tiles (Arabic: mirrored, first from the right) */
+            line = th_box(grid, -1);
+            lv_obj_set_size(line, LV_PCT(100), 120);
+            lv_obj_set_flex_flow(line, i18n_rtl() ? LV_FLEX_FLOW_ROW_REVERSE : LV_FLEX_FLOW_ROW);
+            lv_obj_set_flex_align(line, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            lv_obj_set_style_pad_column(line, 10, 0);
+        }
+        int action = tile_action[i];
+        const char *name = action == ACT_SHUTDOWN ? "Shutdown" : action == ACT_REBOOT ? "Reboot" :
+                           action == ACT_SLEEP ? "Sleep" :
+                           hw_turbo_active() ? "Reboot to Normal" : "Reboot to Turbo";
+        NzIcon icon = action == ACT_SHUTDOWN ? ICON_POWER : action == ACT_REBOOT ? ICON_RESTART :
+                      action == ACT_SLEEP ? ICON_SLEEP : ICON_ROCKET;
         rows[i] = th_box(line, TS_TILE);
         th_add_to(rows[i], TS_TILE_SEL, LV_STATE_CHECKED);
         lv_obj_set_size(rows[i], 140, 120);
         lv_obj_add_flag(rows[i], LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(rows[i], row_clicked, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         lv_obj_t *img = lv_img_create(rows[i]);
-        lv_img_set_src(img, icon_get(icons[i], 48));
+        lv_img_set_src(img, icon_get(icon, 48));
         th_add(img, TS_ICON);
         lv_obj_align(img, LV_ALIGN_CENTER, 0, -14);
         lv_obj_t *label = th_label(rows[i], "", TS_TEXT);
-        i18n_label(label, tr(names[i]));
+        lv_obj_set_width(label, 128);                       /* (a long name, like "Reboot to Turbo", wraps) */
+        lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+        i18n_label(label, tr(name));
         lv_obj_align(label, LV_ALIGN_CENTER, 0, 30);
     }
-    selected = row_count - 1;                   /* Sleep, or else Reboot (the gentler one) */
+    selected = 0;                               /* Shutdown */
     show_selection();
-    lv_obj_t *hint = nz_hints(box, hints, 2);
-    lv_obj_set_width(hint, LV_PCT(100));
-    lv_obj_set_flex_align(hint, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    power_hints();
 }
 
 /* ---------- text prompt ---------- */
@@ -532,12 +636,24 @@ int nzui_key(int key)
 {
     switch (kind) {
     case POWER_MENU:
+        if (info_backdrop) {                     /* Turbo's info window is open on top */
+            if (key == NZ_KEY_B) turbo_info_close();
+            else if (key == NZ_KEY_UP) lv_obj_scroll_by(info_body, 0, 60, LV_ANIM_OFF);
+            else if (key == NZ_KEY_DOWN) lv_obj_scroll_by(info_body, 0, -60, LV_ANIM_OFF);
+            return 1;
+        }
         if (i18n_rtl() && (key == NZ_KEY_LEFT || key == NZ_KEY_RIGHT))     /* Arabic: the tiles are mirrored */
             key = key == NZ_KEY_LEFT ? NZ_KEY_RIGHT : NZ_KEY_LEFT;
-        if (key == NZ_KEY_LEFT && selected > 0) { selected--; show_selection(); }
-        else if (key == NZ_KEY_RIGHT && selected < row_count - 1) { selected++; show_selection(); }   /* (2 or 3 tiles) */
-        else if (key == NZ_KEY_A) finish_menu(selected);
-        else if (key == NZ_KEY_B) finish_menu(-1);
+        /* the tiles are in 2 columns: left/right within a line, up/down between lines */
+        if (key == NZ_KEY_LEFT && selected % 2 == 1) selected--;
+        else if (key == NZ_KEY_RIGHT && selected % 2 == 0 && selected + 1 < row_count) selected++;
+        else if (key == NZ_KEY_UP && selected >= 2) selected -= 2;
+        else if (key == NZ_KEY_DOWN && selected < 2 && row_count > 2) selected = selected + 2 < row_count ? selected + 2 : row_count - 1;
+        else if (key == NZ_KEY_A) { finish_menu(selected); return 1; }
+        else if (key == NZ_KEY_B) { finish_menu(-1); return 1; }
+        else if (key == NZ_KEY_X && tile_action[selected] == ACT_TURBO) { turbo_info_open(); return 1; }
+        show_selection();
+        power_hints();
         return 1;
     case MENU:
         if (key == NZ_KEY_UP && selected > 0) { selected--; show_selection(); }
@@ -579,6 +695,9 @@ void nzui_kbd(const KbEvent *ev)
     } else if (kind == POWER_MENU) {
         if (ev->key == KB_LEFT) nzui_key(NZ_KEY_LEFT);
         else if (ev->key == KB_RIGHT) nzui_key(NZ_KEY_RIGHT);
+        else if (ev->key == KB_UP) nzui_key(NZ_KEY_UP);
+        else if (ev->key == KB_DOWN) nzui_key(NZ_KEY_DOWN);
+        else if (ev->key == KB_CHAR && (ev->ch == 'x' || ev->ch == 'X')) nzui_key(NZ_KEY_X);
         else if (ev->key == KB_ENTER) nzui_key(NZ_KEY_A);
         else if (ev->key == KB_ESC) nzui_key(NZ_KEY_B);
     } else if (kind == MENU) {

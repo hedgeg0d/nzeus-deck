@@ -15,9 +15,10 @@
  *   fb_format        argb8888 (default: alpha byte at bit 24) or xrgb8888 (no alpha)
  *   button_devices   the console's own input devices, comma separated
  *   backlight_file, capacity_file, charger_file, levels_file, power_driver,
- *   ctl_dev, pcm_dev, headphones_file
+ *   ctl_dev, pcm_dev, headphones_file, turbo_tool
  *                    the hw_modern.c paths (see hw.h); "none" = not on this console
  *   restart_property the kernel's board-specific restart capability (see hw.c)
+ *   turbo            yes = the console has a Turbo mode (hw_turbo_*, docs/CONSOLE-CONF.md)
  */
 
 #define CONSOLE_CONF_FILE "/etc/nzeus/console.conf"
