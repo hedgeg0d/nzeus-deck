@@ -34,6 +34,8 @@ void ui_mouse_wheel(int steps);
 
 void ui_set_status(const char *clock, int battery_percent, int wifi_on);
 void ui_set_charging(int on);              /* 1 = charger plugged in (a sign next to the battery) */
+void ui_set_usb(int connected);              /* a PC is connected to the USB port (the top bar's USB sign) */
+void ui_topbar_changed(void);                /* Settings > Top bar changed: lay the bar out again */
 void ui_set_turbo(int state);              /* Turbo mode's rocket: -1 hidden, 1 green (AVP ready), 0 red (AVP does not answer) */
 void ui_set_open_fn(home_open_fn fn);
 

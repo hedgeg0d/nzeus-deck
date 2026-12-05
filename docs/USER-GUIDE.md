@@ -32,6 +32,12 @@
 - **Icon packs (new in beta 5):** **Settings > Appearance > Icons** picks Flat (the
   default, in the style of the Papirus icon theme), Glossy, or Classic (the line icons).
   Home, the App Store and the Tools menu use them
+- **Top bar:** **Settings > Top bar** sets what the bar at the top of Home shows. The name "NZEUS Deck" can be
+  on the left, in the middle, on the right, or hidden. The clock, the Wi-Fi sign, the USB sign (while a PC is
+  connected), the battery and the Turbo rocket each have a row: choose how they look (24-hour or 12-hour clock,
+  a date before it, the battery as bars or with its percent, the Turbo rocket in the theme's colour or
+  coloured by the second CPU's state, or off) and move them: **X** moves the chosen item up and **Y** down the
+  list, and the higher in the list, the further to the right on the bar
 - **Retro Blue desktop:** desktop mode (SELECT, or plug in a mouse) has its own theme
   and starts as a classic early-2000s desktop with its own green-hill wallpaper.
   Change it with **Settings > Appearance > Theme** while on the desktop; Home keeps

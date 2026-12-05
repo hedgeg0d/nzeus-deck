@@ -332,6 +332,16 @@ void ui_set_status(const char *clock, int battery_percent, int wifi_on)
     desktop_set_status(clock, battery_percent, wifi_on);
 }
 
+/* a PC is connected to the USB port: the bar's USB sign */
+void ui_set_usb(int connected) { home_set_usb(connected); }
+
+/* Settings > Top bar changed something: the bar again, and the tray's rocket */
+void ui_topbar_changed(void)
+{
+    home_topbar_refresh();
+    desktop_set_turbo(home_turbo_state());
+}
+
 /* Turbo mode's rocket in the status bar / tray */
 void ui_set_turbo(int state)
 {

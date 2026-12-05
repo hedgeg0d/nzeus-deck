@@ -47,17 +47,18 @@
 #include "usbmode.h"
 #include "nzapps.h"
 #include "iconpack.h"
+#include "topbar.h"
 
 /* SEC_GAMES is there only while the Games app (an NZEUS app, nzapps.c) is
  * installed: the list hides it otherwise, and UP / DOWN pass over it */
-enum { SEC_APPEARANCE, SEC_SOUND, SEC_DISPLAY, SEC_TIME, SEC_CONTROLS, SEC_STORAGE,
+enum { SEC_APPEARANCE, SEC_TOPBAR, SEC_SOUND, SEC_DISPLAY, SEC_TIME, SEC_CONTROLS, SEC_STORAGE,
        SEC_STARTUP, SEC_WIFI, SEC_BLUETOOTH, SEC_USB, SEC_CLAUDE, SEC_ABOUT, SEC_POWER, SEC_GAMES, SEC_COUNT };
 static const char *const sec_names[SEC_COUNT] = {
-    "Appearance", "Sound", "Display", "Date & time", "Controls", "Storage",
+    "Appearance", "Top bar", "Sound", "Display", "Date & time", "Controls", "Storage",
     "Startup", "Wi-Fi", "Bluetooth", "USB", "Remote access", "About", "Power", "Emulators",
 };
-static const int sec_icons[SEC_COUNT] = {           /* -1, -2: the Bluetooth / USB signs (font symbols) */
-    ICON_THEME, ICON_MUSIC, ICON_DESKTOP, ICON_CLOCK, ICON_KEYBOARD, ICON_FOLDER,
+static const int sec_icons[SEC_COUNT] = {           /* -1, -2, -3: the Bluetooth / USB / list signs (font symbols) */
+    ICON_THEME, -3, ICON_MUSIC, ICON_DESKTOP, ICON_CLOCK, ICON_KEYBOARD, ICON_FOLDER,
     ICON_HANDHELD, ICON_WIFI, -1, -2, ICON_LOCK, ICON_ABOUT, ICON_POWER, ICON_GAME,
 };
 
@@ -117,7 +118,7 @@ static void lang_value(char *b, size_t n) { snprintf(b, n, "%s", i18n_name(i18n_
 /* how the battery is shown (home.c): auto (console.conf battery_display) / percent / bars */
 static const char *const battery_ids[] = { "auto", "percent", "bars" };
 static int battery_index(void) { return find_index(battery_ids, 3, settings_get("battery_display", "auto")); }
-static void battery_change(int dir) { settings_set("battery_display", battery_ids[wrap(battery_index() + dir, 3)]); }
+static void battery_change(int dir) { settings_set("battery_display", battery_ids[wrap(battery_index() + dir, 3)]); ui_topbar_changed(); }
 static void battery_value(char *b, size_t n)
 {
     int i = battery_index();
@@ -557,11 +558,53 @@ static void zram_note(char *b, size_t n)
     snprintf(b, n, tr("On: %.1f MB squeezed into %.1f MB of RAM"), stored / 1048576, ram / 1048576);
 }
 
+/* Top bar: the name, then the items in the order they sit on the bar (X / Y move the chosen
+ * one: higher in the list = further towards the end of the bar, i.e. the right), then the date.
+ * The rows are made again whenever the order changes (topbar_fill). */
+static void tb_title_change(int dir) { topbar_set_title(wrap(topbar_title() + dir, 4)); ui_topbar_changed(); }
+static void tb_title_value(char *b, size_t n)
+{
+    static const char *const names[] = { "Left", "Center", "Right", "Off" };
+    snprintf(b, n, "%s", names[topbar_title()]);
+}
+static void tb_clock_change(int dir) { (void)dir; topbar_set_clock_12h(!topbar_clock_12h()); ui_topbar_changed(); }
+static void tb_clock_value(char *b, size_t n) { snprintf(b, n, "%s", topbar_clock_12h() ? "12-hour" : "24-hour"); }
+static void tb_net_change(int dir) { topbar_set_network(wrap(topbar_network() + dir, 3)); ui_topbar_changed(); }
+static void tb_net_value(char *b, size_t n)
+{
+    static const char *const names[] = { "When connected", "Always", "Off" };
+    snprintf(b, n, "%s", names[topbar_network()]);
+}
+static void tb_usb_change(int dir) { (void)dir; topbar_set_usb(!topbar_usb()); ui_topbar_changed(); }
+static void tb_usb_value(char *b, size_t n) { snprintf(b, n, "%s", topbar_usb() ? "On" : "Off"); }
+static void tb_turbo_change(int dir) { topbar_set_turbo(wrap(topbar_turbo() + dir, 3)); ui_topbar_changed(); }
+static void tb_turbo_value(char *b, size_t n)
+{
+    static const char *const names[] = { "Color", "Static", "Off" };
+    snprintf(b, n, "%s", names[topbar_turbo()]);
+}
+static void tb_date_change(int dir) { topbar_set_date(wrap(topbar_date() + dir, 3)); ui_topbar_changed(); }
+static void tb_date_value(char *b, size_t n)
+{
+    static const char *const names[] = { "Off", "Short", "Long" };
+    snprintf(b, n, "%s", names[topbar_date()]);
+}
+static const Row tb_title_row = { ROW_VALUE, "Title", tb_title_change, tb_title_value, NULL };
+static const Row tb_date_row = { ROW_VALUE, "Date", tb_date_change, tb_date_value, NULL };
+static const Row tb_item_rows[TB_ITEMS] = {
+    [TB_CLOCK]   = { ROW_VALUE, "Clock", tb_clock_change, tb_clock_value, NULL },
+    [TB_NETWORK] = { ROW_VALUE, "Network", tb_net_change, tb_net_value, NULL },
+    [TB_USB]     = { ROW_VALUE, "USB", tb_usb_change, tb_usb_value, NULL },
+    [TB_BATTERY] = { ROW_VALUE, "Battery", battery_change, battery_value, NULL },
+    [TB_TURBO]   = { ROW_VALUE, "Turbo icon", tb_turbo_change, tb_turbo_value, NULL },
+};
+static Row rows_topbar[MAX_ROWS];
+static int tb_items[TB_ITEMS], tb_count;          /* the items listed (row 1 ...), in the bar's order */
+
 static const Row rows_appearance[] = {
     { ROW_VALUE, "Theme", theme_change, theme_value, NULL },
     { ROW_VALUE, "Icons", icons_change, icons_value, NULL },
     { ROW_VALUE, "Language", lang_change, lang_value, NULL },
-    { ROW_VALUE, "Battery", battery_change, battery_value, NULL },
 };
 static const Row rows_sound[] = {
     { ROW_VALUE, "Volume", volume_change, volume_value, NULL },
@@ -650,9 +693,9 @@ static const Row rows_games[] = {
     { ROW_TEXT,   "Saves", NULL, games_saves_value, NULL },
 };
 
-static const struct { const Row *rows; int count; } sections[SEC_COUNT] = {
+static struct { const Row *rows; int count; } sections[SEC_COUNT] = {
 #define ROWS(a) { a, (int)(sizeof a / sizeof a[0]) }
-    ROWS(rows_appearance), ROWS(rows_sound), ROWS(rows_display), ROWS(rows_time),
+    ROWS(rows_appearance), { rows_topbar, 0 }, ROWS(rows_sound), ROWS(rows_display), ROWS(rows_time),
     ROWS(rows_controls), ROWS(rows_storage), ROWS(rows_startup), ROWS(rows_wifi), ROWS(rows_bt), ROWS(rows_usb),
     ROWS(rows_claude), ROWS(rows_about), ROWS(rows_power), ROWS(rows_games),
 #undef ROWS
@@ -797,11 +840,39 @@ static lv_obj_t *wrap_label(const char *text, int pad_top)
     return l;
 }
 
+/* The Top bar's rows: the title, the items in the bar's order (the Turbo icon only on a console
+ * that has Turbo), the date. */
+static void topbar_fill(void)
+{
+    int order[TB_ITEMS], n = 0;
+    topbar_order(order);
+    rows_topbar[0] = tb_title_row;
+    for (int i = 0; i < TB_ITEMS; i++) {
+        if (order[i] == TB_TURBO && !hw_turbo_supported()) continue;
+        tb_items[n] = order[i];
+        rows_topbar[1 + n++] = tb_item_rows[order[i]];
+    }
+    tb_count = n;
+    rows_topbar[1 + n] = tb_date_row;
+    sections[SEC_TOPBAR].count = n + 2;
+}
+
+/* X (dir -1) / Y (+1): move the chosen item towards the right / left end of the bar */
+static int topbar_move_row(int dir)
+{
+    if (S.row < 1 || S.row > tb_count) return 0;
+    if (!topbar_move(tb_items[S.row - 1], dir, tb_items, tb_count)) return 1;   /* (at the end of the list) */
+    S.row += dir;
+    ui_topbar_changed();
+    return 2;
+}
+
 static void build_panel(void)
 {
     int rtl = i18n_rtl();
     bt_clear_page();
     lv_obj_clean(S.panel);
+    if (S.sec == SEC_TOPBAR) topbar_fill();
     S.row_defs = sections[S.sec].rows;
     S.row_count = sections[S.sec].count;
     if (S.row >= S.row_count) S.row = 0;
@@ -846,6 +917,11 @@ static void build_panel(void)
     if (S.sec == SEC_GAMES)
         S.extra = wrap_label(tr("Copy your own games and BIOS files to the SD card (USB cable or the "
                                 "Files app). The App Store never downloads games or BIOS files."), 6);
+    if (S.sec == SEC_TOPBAR) {                       /* how to move the items, then the hints */
+        S.extra = wrap_label(tr("X and Y move the chosen item: higher in the list = further to the right on the top bar."), 8);
+        static const char *const hints[] = { "X", "Move up", "Y", "Move down", LV_SYMBOL_LEFT LV_SYMBOL_RIGHT, "Change", "B", "Back" };
+        bt_add_hints(hints, 4);
+    }
     if (S.sec == SEC_SOUND) {                        /* Bluetooth headphones: what happens, why they wait */
         S.extra = wrap_label("", 6);
         sound_note();
@@ -1355,7 +1431,7 @@ static void build_sections(void)
             lv_img_set_src(ic, icon_get((NzIcon)sec_icons[i], 20));
             th_add(ic, TS_ICON);
         } else {                                      /* Bluetooth / USB: the font's sign */
-            lv_obj_t *ic = th_label(b, sec_icons[i] == -1 ? LV_SYMBOL_BLUETOOTH : LV_SYMBOL_USB, TS_ICON);
+            lv_obj_t *ic = th_label(b, sec_icons[i] == -1 ? LV_SYMBOL_BLUETOOTH : sec_icons[i] == -2 ? LV_SYMBOL_USB : LV_SYMBOL_LIST, TS_ICON);
             lv_obj_set_width(ic, 20);
             lv_obj_set_style_text_align(ic, LV_TEXT_ALIGN_CENTER, 0);
         }
@@ -1465,6 +1541,11 @@ static int key(NzApp *a, int k)
     case NZ_KEY_RIGHT: change(+1); return 1;
     case NZ_KEY_A:     press(); return 1;
     case NZ_KEY_B:     S.in_panel = 0; show_selection(); return 1;
+    case NZ_KEY_X:
+    case NZ_KEY_Y:
+        if (S.sec != SEC_TOPBAR) return 0;
+        if (topbar_move_row(k == NZ_KEY_X ? -1 : +1) == 2) build_panel();      /* (the rows in the new order) */
+        return 1;
     default:           return 0;
     }
 }
@@ -1493,6 +1574,7 @@ int app_settings_bt_page(void) { return S.page; }
 const char *app_settings_bt_message(void) { return bt_msg; }
 const char *app_settings_bt_big(void) { return S.big ? lv_label_get_text(S.big) : ""; }
 const char *app_settings_bt_note(void) { return S.extra ? lv_label_get_text(S.extra) : ""; }
+int app_settings_row(void) { return S.row; }
 const char *app_settings_row_value(int i) { return i >= 0 && i < S.row_count && S.vals[i] ? lv_label_get_text(S.vals[i]) : ""; }
 /* the words as given (Arabic in reading order, not in drawing order): row i's name and value, section i's name */
 const char *app_settings_row_label_text(int i) { return i >= 0 && i < S.row_count && S.labels[i] ? i18n_label_text(S.labels[i]) : ""; }

@@ -18,6 +18,7 @@
 #include "lvgl.h"
 #include "display.h"
 #include "home.h"
+#include "topbar.h"
 #include "nzeus_tick.h"
 #include "ui.h"
 #include "usbkbd.h"
@@ -277,8 +278,9 @@ static void update_status(void)
     last = now;
     brightness_when_ready();
     turbo_status(now);
-    char clock[8];
-    strftime(clock, sizeof clock, "%H:%M", localtime(&now));
+    char clock[16];
+    topbar_format_time(clock, sizeof clock, now);
+    ui_set_usb(topbar_usb() && hw_usb_pc_connected());
     ui_set_status(clock, battery_now(now), wifi_is_up());
 }
 

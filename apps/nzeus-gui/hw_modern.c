@@ -24,6 +24,7 @@
  *
  * A kernel without one of these drivers is fine: every function then
  * quietly says "unknown" (-1 / 0). */
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
@@ -41,6 +42,7 @@ const char *hw_backlight_file = "/sys/class/backlight/r36s-avp/brightness";
 const char *hw_backlight_glob = "/sys/class/backlight/*";     /* any other backlight (scaled) */
 const char *hw_avp_check_glob = "/sys/bus/platform/devices/*avp-free-ram";   /* the kernel's AVP check */
 const char *hw_capacity_file = "/sys/class/power_supply/battery/capacity";
+const char *hw_udc_dir = "/sys/class/udc";
 const char *hw_charger_file = "/sys/class/power_supply/charger/online";
 const char *hw_levels_file = "/sys/bus/platform/devices/188184d0.power/stock_levels";
 const char *hw_power_driver = "/sys/bus/platform/devices/188184d0.power/driver";   /* there only once the driver runs */
@@ -146,6 +148,28 @@ int hw_battery_charging(void)
     int online = read_number(hw_charger_file);
     if (online >= 0) return online == 1;
     return stock_level("charger") >= 64;                /* the stock rule: 64 or more = plugged in */
+}
+
+/* The USB port as a device: the controller's state is "configured" once a PC has enumerated it */
+int hw_usb_pc_connected(void)
+{
+    DIR *d = opendir(hw_udc_dir);
+    struct dirent *e;
+    int yes = 0;
+    if (!d) return 0;
+    while (!yes && (e = readdir(d))) {
+        char path[300], state[32] = "";
+        FILE *f;
+        if (e->d_name[0] == '.') continue;
+        snprintf(path, sizeof path, "%s/%s/state", hw_udc_dir, e->d_name);
+        if ((f = fopen(path, "r"))) {
+            if (fgets(state, sizeof state, f)) state[strcspn(state, "\r\n")] = 0;
+            fclose(f);
+        }
+        yes = !strcmp(state, "configured");
+    }
+    closedir(d);
+    return yes;
 }
 
 /* Linux's battery % if the driver gives one, else NZEUS's own line from the raw reading */

@@ -28,6 +28,7 @@
 #include "bt.h"
 #include "desktop.h"
 #include "home.h"
+#include "topbar.h"
 #include "hw.h"
 #include "icons.h"
 #include "ownicons.h"
@@ -1142,7 +1143,7 @@ void desktop_set_turbo(int state)
 {
     tray_turbo = state;
     if (!tray[TRAY_TURBO]) return;
-    if (state < 0) { lv_obj_add_flag(tray[TRAY_TURBO], LV_OBJ_FLAG_HIDDEN); return; }
+    if (state < 0 || topbar_turbo() == TB_TURBO_OFF) { lv_obj_add_flag(tray[TRAY_TURBO], LV_OBJ_FLAG_HIDDEN); return; }
     lv_obj_set_style_img_recolor(tray[TRAY_TURBO], home_turbo_color(state), 0);
     lv_obj_set_style_img_recolor_opa(tray[TRAY_TURBO], LV_OPA_COVER, 0);
     lv_obj_clear_flag(tray[TRAY_TURBO], LV_OBJ_FLAG_HIDDEN);
