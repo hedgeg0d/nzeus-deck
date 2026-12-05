@@ -19,6 +19,10 @@ KMSG=/dev/kmsg
 LOG=/run/nzeus-fatroot.log
 CARD_WAIT=10
 ATTACH_WAIT=300
+MODE_CTL=/sys/kernel/nzeus_mode/ctl
+CMDLINE=/proc/cmdline
+SYSRQ_ENABLE=/proc/sys/kernel/sysrq
+SYSRQ_TRIGGER=/proc/sysrq-trigger
 # --- end of fixed paths ---
 mount -t devtmpfs devtmpfs /dev
 mount -t proc proc /proc
@@ -70,6 +74,72 @@ fr_undo() {
     "$FATROOT" detach "$NEWROOT"
 }
 
+# Normal or Turbo (docs/CONSOLE-CONF.md, "Turbo mode"). The card's nzeus/mode says which
+# ("turbo"; anything else or no file = normal). The kernel picks the mode at power-on from a
+# note left in RAM (nzeus-mode.c): a cold start has no note and runs Normal, so if the card wants
+# Turbo this leaves the note and restarts ONCE (SysRq "b"). The restart is marked in nzeus/mode-restart (1): if
+# the mode is still wrong after it, it is not tried again. (This RAM disk has no rm: files are
+# emptied or set to 0, nzeus-turbo in Debian deletes them.) Turbo starts are counted in
+# nzeus/turbo-boots (nzeus-turbo clears the count after 90 s of uptime and at a clean power-off):
+# three in a row that never got there turn Turbo off, so a Turbo that crashes cannot lock the
+# console. A kernel without nzeus-mode.c has no MODE_CTL: nothing happens.
+# Returns 1 when it asked for a restart (the caller goes on to the rescue system if it fails).
+fr_mode() {
+    test -w "$MODE_CTL" || return 0
+    test -d "$FAT/nzeus" || return 0
+    nz=$FAT/nzeus
+    want=normal
+    first=
+    test -f "$nz/mode" && read -r first < "$nz/mode"
+    case $first in turbo*) want=turbo ;; esac
+    have=normal
+    case " $(cat "$CMDLINE") " in *" nzmode=turbo "*) have=turbo ;; esac
+    if test "$want" = turbo && test "$have" = turbo; then
+        n=0
+        test -f "$nz/turbo-boots" && read -r n < "$nz/turbo-boots"
+        case $n in ''|*[!0-9]*) n=0 ;; esac
+        if test "$n" -ge 3; then
+            fr_say "Turbo did not stay up for 3 starts in a row: Normal mode from now on"
+            echo "Turbo did not stay up for 3 starts in a row: back to Normal" >> "$nz/turbo-revert.log"
+            echo normal > "$nz/mode"
+            echo 0 > "$nz/turbo-boots"
+            : > "$nz/turbo-reverted"
+            want=normal
+        else
+            echo $((n + 1)) > "$nz/turbo-boots"
+        fi
+    fi
+    test "$want" = normal && echo 0 > "$nz/turbo-boots"       # (a Normal start in between keeps a Turbo count)
+    again=0
+    test -f "$nz/mode-restart" && read -r again < "$nz/mode-restart"
+    if test "$want" = "$have"; then
+        echo 0 > "$nz/mode-restart"
+        sync
+        return 0
+    fi
+    if test "$again" = 1; then
+        echo 0 > "$nz/mode-restart"
+        fr_say "the switch to $want mode did not work, staying in $have mode"
+        sync
+        return 0
+    fi
+    if ! echo "set $want" > "$MODE_CTL"; then
+        fr_say "could not leave the $want mode note, staying in $have mode"
+        sync
+        return 0
+    fi
+    echo 1 > "$nz/mode-restart"
+    fr_say "restarting into $want mode"
+    sync
+    fr_undo
+    # restart: this RAM disk has no reboot program. SysRq "b" restarts at once (the card is
+    # synced and unmounted above); it is off by default, so switch it on first.
+    echo 1 > "$SYSRQ_ENABLE"
+    echo b > "$SYSRQ_TRIGGER"
+    sleep 30
+    return 1
+}
+
 fr_try() {
     # 1. wait for the SD card
     n=0
@@ -97,6 +167,11 @@ fr_try() {
     if test "$(cat "$rc_file")" != 0; then
         why=$(grep '^fatroot:' "$LOG" | tail -n 1)
         fr_show "${why#fatroot: }"
+        return 1
+    fi
+    # 2b. Normal or Turbo: may restart the console once (fr_mode above)
+    if ! fr_mode; then
+        fr_show "the restart into the other mode did not happen"
         return 1
     fi
     # 3. is it really a NZEUS system?

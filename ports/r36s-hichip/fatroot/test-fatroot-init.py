@@ -30,7 +30,8 @@ head, rest = INIT.split(BEGIN)
 block, tail = rest.split(END)
 assert block == ('export PATH=/bin\nNEWROOT=/newroot\nFATROOT=/bin/nz-fatroot\nRESCUE=/usb-rescue\n'
                  'CARD=/dev/mmcblk0\nFAT=/fat\nDATA=/data0\nKMSG=/dev/kmsg\nLOG=/run/nzeus-fatroot.log\n'
-                 'CARD_WAIT=10\nATTACH_WAIT=300\n'), block
+                 'CARD_WAIT=10\nATTACH_WAIT=300\nMODE_CTL=/sys/kernel/nzeus_mode/ctl\nCMDLINE=/proc/cmdline\n'
+                 'SYSRQ_ENABLE=/proc/sys/kernel/sysrq\nSYSRQ_TRIGGER=/proc/sysrq-trigger\n'), block
 work = Path(tempfile.mkdtemp(prefix='nzpub-fatroot-init-', dir='/tmp'))
 failures = []
 
@@ -102,8 +103,9 @@ def scenario(name, setup=None, attach_wait=300):
     if setup:
         setup(T, nr)
     fixed = ('export PATH=%s/bin\nNEWROOT=%s\nFATROOT=%s/fatroot\nRESCUE=%s/rescue\nCARD=%s/card\n'
-             'FAT=%s/fat\nDATA=%s/data0\nKMSG=%s/kmsg\nLOG=%s/fatroot.log\nCARD_WAIT=2\nATTACH_WAIT=%d\n') % (
-        T, nr, T, T, T, T, T, T, T, attach_wait)
+             'FAT=%s/fat\nDATA=%s/data0\nKMSG=%s/kmsg\nLOG=%s/fatroot.log\nCARD_WAIT=2\nATTACH_WAIT=%d\n'
+             'MODE_CTL=%s/modectl\nCMDLINE=%s/cmdline\nSYSRQ_ENABLE=%s/sysrq\nSYSRQ_TRIGGER=%s/trigger\n') % (
+        T, nr, T, T, T, T, T, T, T, attach_wait, T, T, T, T)
     # BusyBox runs some applets in-process whatever PATH says: route the stubbed names
     # through shell functions; `exec switch_root` goes through an alias (see sdroot test).
     fixed += ''.join('%s() { %s/bin/%s "$@"; }\n' % (n, T, n) for n in NAMES if n != 'switch_root')
@@ -222,10 +224,80 @@ T, nr, log, out = scenario('move fails', lambda T, nr: (T / ('fail-move' + '/sys
 check('init_move_fails_undoes', rescue_kept(log, out) and 'fatroot detach %s' % nr in log
       and not (T / 'switched').exists(), '\n'.join(log) + out)
 
+
+# 8. Normal / Turbo (fr_mode): the card's nzeus/mode against the mode the kernel runs in
+def mode_setup(card_mode=None, cmdline='console=ttyS0 nzclk=900 nzmode=normal', boots=None, marker=False,
+               kernel=True, ctl_dir=False):
+    def setup(T, nr):
+        nz = T / 'fat' / 'nzeus'
+        nz.mkdir(parents=True)
+        if card_mode is not None:
+            (nz / 'mode').write_text(card_mode + '\n')
+        if boots is not None:
+            (nz / 'turbo-boots').write_text('%s\n' % boots)
+        if marker:
+            (nz / 'mode-restart').write_text('1\n')
+        (T / 'cmdline').write_text(cmdline + '\n')
+        if ctl_dir:
+            (T / 'modectl').mkdir()
+        elif kernel:
+            (T / 'modectl').write_text('')
+    return setup
+
+
+def fat(T, name):
+    return T / 'fat' / 'nzeus' / name
+
+
+TURBO = 'console=ttyS0 nofpu nzmode=turbo'
+# cold start (Normal), the card wants Turbo: leave the note, mark the restart, restart, do not go on
+T, nr, log, out = scenario('mode cold start wants turbo', mode_setup('turbo'))
+check('mode_cold_start_leaves_note_and_restarts', (T / 'modectl').read_text() == 'set turbo\n'
+      and (T / 'trigger').read_text() == 'b\n' and (T / 'sysrq').read_text() == '1\n' and fat(T, 'mode-restart').read_text().strip() == '1' and not (T / 'switched').exists()
+      and 'restarting into turbo mode' in out, '\n'.join(log) + out)
+# a Turbo start: counted, goes on
+T, nr, log, out = scenario('mode turbo start', mode_setup('turbo', TURBO, marker=True))
+check('mode_turbo_start_is_counted_and_goes_on', fat(T, 'turbo-boots').read_text().strip() == '1'
+      and fat(T, 'mode-restart').read_text().strip() == '0' and (T / 'switched').exists() and not (T / 'trigger').exists(),
+      '\n'.join(log) + out)
+T, nr, log, out = scenario('mode turbo start 3', mode_setup('turbo', TURBO, boots=2))
+check('mode_third_turbo_start_still_turbo', fat(T, 'turbo-boots').read_text().strip() == '3'
+      and fat(T, 'mode').read_text().strip() == 'turbo' and (T / 'switched').exists(), '\n'.join(log) + out)
+# three Turbo starts that never got to the 90 s: Turbo off, a restart into Normal, a note for the Deck
+T, nr, log, out = scenario('mode fall back', mode_setup('turbo', TURBO, boots=3))
+check('mode_fourth_start_falls_back_to_normal', fat(T, 'mode').read_text().strip() == 'normal'
+      and fat(T, 'turbo-boots').read_text().strip() == '0' and fat(T, 'turbo-reverted').exists()
+      and 'back to Normal' in fat(T, 'turbo-revert.log').read_text()
+      and (T / 'modectl').read_text() == 'set normal\n' and (T / 'trigger').read_text() == 'b\n' and (T / 'sysrq').read_text() == '1\n'
+      and not (T / 'switched').exists(), '\n'.join(log) + out)
+# the restart did not bring the mode: not tried again
+T, nr, log, out = scenario('mode restart did not work', mode_setup('turbo', marker=True))
+check('mode_failed_restart_is_not_repeated', not (T / 'trigger').exists() and fat(T, 'mode-restart').read_text().strip() == '0'
+      and (T / 'switched').exists() and 'did not work' in out, '\n'.join(log) + out)
+# no mode file = Normal: nothing to do, a stale Turbo count is dropped
+T, nr, log, out = scenario('mode default normal', mode_setup(None, boots=2))
+check('mode_no_file_is_normal', not (T / 'trigger').exists() and fat(T, 'turbo-boots').read_text().strip() == '0'
+      and (T / 'modectl').read_text() == '' and (T / 'switched').exists(), '\n'.join(log) + out)
+# the card says Normal while the kernel runs Turbo: restart into Normal
+T, nr, log, out = scenario('mode turbo to normal', mode_setup('normal', TURBO))
+check('mode_normal_wanted_in_turbo_restarts', (T / 'modectl').read_text() == 'set normal\n'
+      and (T / 'trigger').read_text() == 'b\n' and (T / 'sysrq').read_text() == '1\n', '\n'.join(log) + out)
+# a Normal start in between (power-cycle) keeps the Turbo count
+T, nr, log, out = scenario('mode count survives normal start', mode_setup('turbo', boots=2))
+check('mode_count_survives_a_normal_start', fat(T, 'turbo-boots').read_text().strip() == '2'
+      and (T / 'trigger').read_text() == 'b\n' and (T / 'sysrq').read_text() == '1\n', '\n'.join(log) + out)
+# a kernel without the mode code, or a note that cannot be left: nothing happens, the start goes on
+T, nr, log, out = scenario('mode no kernel support', mode_setup('turbo', kernel=False))
+check('mode_old_kernel_is_ignored', not (T / 'trigger').exists() and (T / 'switched').exists()
+      and not fat(T, 'mode-restart').exists(), '\n'.join(log) + out)
+T, nr, log, out = scenario('mode note fails', mode_setup('turbo', ctl_dir=True))
+check('mode_note_failure_goes_on', not (T / 'trigger').exists() and (T / 'switched').exists()
+      and not fat(T, 'mode-restart').exists(), '\n'.join(log) + out)
+
 # 7. the rescue part is exactly the one in sdroot/init
 mark = '# ---- from here on: exactly the RAM rescue system of ports/r36s-hichip/init ----\n'
 sd = (HERE.parent / 'sdroot' / 'init').read_text()
 check('init_rescue_section_identical', mark in INIT and INIT.split(mark)[1] == sd.split(mark)[1])
 
-print(f'{13 - len(failures)}/13 passed' if not failures else f'FAILED: {failures}')
+print(f'{23 - len(failures)}/23 passed' if not failures else f'FAILED: {failures}')
 raise SystemExit(1 if failures else 0)
