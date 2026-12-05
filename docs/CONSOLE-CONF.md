@@ -45,6 +45,8 @@ cores=$(sed -n 's/^[[:space:]]*cpu_cores[[:space:]]*=[[:space:]]*\([^#[:space:]]
 | `buttons` | the buttons it has, from: `up down left right a b x y l1 l2 r1 r2 l3 r3 select start fn volume_up volume_down power` | no `l3`/`r3` | all |
 | `analog_sticks` | how many real analog sticks | `0` (its sticks are wired to the D-pad and the face buttons) | `2` |
 | `battery_display` | `percent`, or `bars` on a console without a fuel gauge (its percent is a guess) | `bars` | `percent` |
+| `turbo` | `yes` if the console has a Turbo mode (see below), `no` if not | `yes` | `no` |
+| `avp` | the second CPU emulators can draw on, or `none` | `hc16xx-scpu` | `none` |
 
 Use them for minimum requirements too: an app that needs 256 MB can check `ram_mb`,
 one that needs the right stick can check `analog_sticks` and `buttons`.
@@ -63,7 +65,38 @@ The HiChip console uses the Deck's built-in defaults for these, so its file leav
 | `backlight_file`, `ctl_dev`, `pcm_dev`, `headphones_file` | screen light and sound |
 | `cpu_name` | the processor line in Settings > About |
 | `version_file` | where the release's VERSION file is |
+| `turbo_tool` | the port's Turbo tool (default `/usr/local/sbin/nzeus-turbo`; `none` = no Turbo here) |
 | `usb_role_switch` | the USB controller's role switch (Settings > USB) |
+
+## Turbo mode (for apps and ports)
+
+A console with `turbo = yes` can run in two modes, which the user changes in the Deck's power
+menu ("Reboot to Turbo" / "Reboot to Normal"). On the HiChip console Normal is 900 MHz with the
+FPU, Turbo is 1188 MHz without the FPU and with the second CPU (AVP) drawing for emulators.
+The mode is fixed when the kernel starts, so it only changes with a restart.
+
+The mode changes at runtime, so it is not in console.conf. The console's own tool writes it to
+`/run/nzeus/mode.conf` at every boot (same `key = value` format, read it like console.conf):
+
+| Key | Meaning |
+|---|---|
+| `mode` | `normal` or `turbo` |
+| `avp_force` | `yes` in Turbo: an emulator that can use the console's `avp` should use it, with its tested settings, without asking |
+| `avp` | the last probe: `ready`, `stuck` (the second CPU does not answer: only a reboot helps) or `off` (Normal mode) |
+
+An emulator that cannot start the second CPU writes one line (why) to `/run/nzeus/avp-failed`.
+The Deck then shows the rocket in red. The file is gone after a reboot.
+
+The Deck talks to the console only through the port's Turbo tool (`turbo_tool`, three commands):
+
+```
+nzeus-turbo status            prints mode=... and avp=... and refreshes mode.conf
+nzeus-turbo set normal|turbo  chooses the mode for the next start (no reboot); non-zero exit = failed, nothing changed
+nzeus-turbo boot              run once at power-on: writes mode.conf
+```
+
+A port that adds Turbo sets `turbo = yes` and ships its own tool with these commands. The Deck
+needs no change. The HiChip port: `ports/r36s-hichip/README.md`, "Turbo mode".
 
 ## Adding a key
 

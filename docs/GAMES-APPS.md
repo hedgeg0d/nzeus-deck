@@ -181,6 +181,12 @@ It is started as
   `/tmp/nzeus-data/nzeus/games/saves`: the same folder.)
 - `NZ_GAMES_ROMS`, `NZ_GAMES_BIOS`, `NZ_GAMES_SAVES` and `NZ_GAMES_CORES` are
   the folders in section 3. Use them, not fixed paths, so the layout can move.
+- **Turbo mode.** On a console with `turbo = yes` (`docs/CONSOLE-CONF.md`), the Deck may be in
+  Turbo mode. `/run/nzeus/mode.conf` then says `avp_force = yes`: a player that can draw on the
+  console's second CPU (`avp` in console.conf) should do it, with its tested settings. If it
+  cannot start it, it writes the reason to `/run/nzeus/avp-failed` and goes on without. A player
+  without such support ignores all of this. It must not touch the second CPU's registers when it
+  does not use it, and must put them back on exit (also after a crash it can catch).
 - **The Games app** (`hub`) is started with the options in `run=`, from its
   Home tile (the Games tile) or from the store. Settings > Emulators >
   "Emulators app settings" starts it with the options in `settings=` instead.

@@ -43,7 +43,11 @@ normal way won't need `fatroot/`, for example.
 4. **Keep shared code shared.** If something in `core/` or `apps/` needs to behave
    differently on the new console, add a setting for it instead of copying the file
    into the port.
-5. **Add the port to the table above** and to the main [README](../README.md).
+5. **Optional: Turbo mode.** Set `turbo = yes` in the console's `console.conf` and ship
+   `/usr/local/sbin/nzeus-turbo` with `status`, `set normal|turbo` and `boot` (contract:
+   `docs/CONSOLE-CONF.md`, "Turbo mode"). The power menu and the rocket in the top bar then work
+   without a change in the Deck. A console without it sets `turbo = no`.
+6. **Add the port to the table above** and to the main [README](../README.md).
 
 Some files in `r36s-hichip/rootfs/debian/` are not really specific to this console
 (the Debian package list, the overlay). They stay in the port until a second console

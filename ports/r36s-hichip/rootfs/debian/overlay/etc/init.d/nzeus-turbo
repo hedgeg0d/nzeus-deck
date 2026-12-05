@@ -1,0 +1,20 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          nzeus-turbo
+# Required-Start:    mountkernfs
+# Required-Stop:
+# Default-Start:     S
+# Default-Stop:      0 6
+# Short-Description: NZEUS: Normal/Turbo mode state at boot, fall back to Normal if Turbo keeps failing
+### END INIT INFO
+# start: writes /run/nzeus/mode.conf; in Turbo it counts the boot and, if the last 3 Turbo boots
+#        did not live for 90 s, puts the Normal kernel back and reboots (nzeus-turbo boot).
+# stop:  a clean power-off or reboot is not a failed boot: forget the count.
+case "$1" in
+    start) /usr/local/sbin/nzeus-turbo boot ;;
+    stop) /usr/local/sbin/nzeus-turbo clean ;;
+    restart|force-reload) ;;
+    status) /usr/local/sbin/nzeus-turbo status ;;
+    *) echo "Usage: $0 start|stop|status" >&2; exit 3 ;;
+esac
+exit 0

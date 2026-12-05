@@ -623,6 +623,9 @@ function Uninstall-NzeusFiles([string]$Root, [switch]$DeleteData) {
     foreach ($n in $names) { Copy-ToPart (Join-Path $backup $n) (Join-Path $Root "cubegm\$n") }
     Commit-Parts $Root @($names | ForEach-Object { "cubegm\$_" })
     foreach ($f in @("nzeus\VERSION", "nzeus\nzroot.img")) { $p = Join-Path $Root $f; if (Test-Path $p) { Remove-Item -LiteralPath $p -Force } }
+    foreach ($f in @("nzeus\mode", "nzeus\mode-restart", "nzeus\turbo-boots", "nzeus\turbo-reverted", "nzeus\turbo-revert.log")) {
+        $p = Join-Path $Root $f; if (Test-Path $p) { Remove-Item -LiteralPath $p -Force }      # Turbo mode's files
+    }
     if ($DeleteData -and (Test-Path (Join-Path $Root "nzeus\nzdata.img"))) { Remove-Item -LiteralPath (Join-Path $Root "nzeus\nzdata.img") -Force }
     Write-Log $Root ("uninstalled NZEUS Deck: stock boot files back" + $(if ($DeleteData) { ", data deleted" } else { ", data kept in nzeus\nzdata.img" }))
 }

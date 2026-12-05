@@ -267,7 +267,7 @@ fi
 # Enable in dependency order (insserv refuses a service whose Required-Start
 # service is not enabled yet: nzeus-clock needs nzeus-data needs nzeus-rootfs).
 enabled=" "
-for n in nzeus-usb nzeus-ram nzeus-zram nzeus-rootfs nzeus-data nzeus-clock nzeus-ssh nzeus-usbnet nzeus-battlog nzeus-voldown nzeus-modern; do
+for n in nzeus-usb nzeus-ram nzeus-turbo nzeus-zram nzeus-rootfs nzeus-data nzeus-clock nzeus-ssh nzeus-usbnet nzeus-battlog nzeus-voldown nzeus-modern; do
     test -e "$ROOT/etc/init.d/$n" || die "overlay has no init script $n"
     in_chroot update-rc.d "$n" defaults || die "update-rc.d $n failed"
     enabled="$enabled$n "

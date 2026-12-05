@@ -233,3 +233,37 @@ primary boot investigation; in-memory relocation work is not required for it.
 Older `ROADMAP.md`/`MORNING_REPORT.md` describe earlier milestones; they are not a
 current completion checklist. Newer source and live evidence already show native
 NZEUS apps, network workaround, remote access, Fast SD, Bluetooth code and zram.
+
+## Turbo mode
+
+Normal (the default) is 900 MHz with the FPU. Turbo is the loader's own 1188 MHz with `nofpu`
+(the FPU is not reliable at that clock; floating point is emulated by the kernel, so FP-heavy
+programs are slower) and the second CPU (AVP) drawing for emulators.
+
+**How the mode is chosen.** The factory loader hands the kernel nothing from the SD card, and the
+clock and the FPU are set before any storage works. But the loader does not clear RAM and a normal
+restart keeps it (measured: 0x02800000 and 0x02f00000 survive, 0x02000000 does not). So:
+
+- `kernel-public/nzeus-mode.c` (patch `0002-nzeus-mode.patch`, built into the kernel) reserves two
+  pages as a mailbox. At the very start (`plat_mem_setup`) it reads the 16-byte record there and
+  erases it, so it counts for ONE start. Turbo adds `nofpu nzmode=turbo` to the command line,
+  anything else `nzclk=900 nzmode=normal` (so the DTB carries neither, `package.py` checks).
+  `/sys/kernel/nzeus_mode/ctl` takes `set turbo`, `set normal` and `clear`; `mode` says what this
+  start runs and why. One kernel file for both modes, nothing is copied over `advapi32.dll`.
+- The card's `nzeus/mode` file (`turbo` or `normal`, a PC can edit it) is what the user wants.
+  The start-up RAM disk (`fatroot/init`, `fr_mode`) reads it. A power-on without a note runs
+  Normal: if the card says Turbo it leaves the note and restarts ONCE (marked in
+  `nzeus/mode-restart`; it never tries twice). So a cold start into Turbo costs one extra restart.
+- `rootfs/debian/overlay/usr/local/sbin/nzeus-turbo` is the Deck's tool: `set normal|turbo` writes
+  `nzeus/mode` and leaves the note, so the Deck's restart goes straight into the mode.
+  `status`, `boot` and `clean` feed `/run/nzeus/mode.conf` (docs/CONSOLE-CONF.md).
+- **Fall back:** `fatroot/init` counts every Turbo start in `nzeus/turbo-boots`; `nzeus-turbo` clears
+  the count after 90 s of uptime and at a clean power-off. The 4th start after 3 that never got
+  there writes `normal` to `nzeus/mode`, `nzeus/turbo-reverted` and `turbo-revert.log`, and
+  restarts into Normal. The Deck then tells the user once.
+- **By hand, from a PC:** write `normal` in `nzeus/mode` on the card.
+- Tests on the PC: `sh rootfs/debian/test-nzeus-turbo.sh` (the tool, fake card and registers),
+  `python3 fatroot/test-fatroot-init.py --busybox MIPS_BUSYBOX` (the start-up side), and
+  `kernel-public/test-package.py` (the kernel has the mode code).
+- Not verified: how long Turbo stays stable (hours, heat), AVP on the Normal kernel, a mailbox
+  that survives a power-off (it should not: a cold start is always Normal).

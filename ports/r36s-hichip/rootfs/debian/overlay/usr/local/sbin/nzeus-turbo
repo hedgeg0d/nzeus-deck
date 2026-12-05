@@ -1,0 +1,123 @@
+#!/bin/sh
+# nzeus-turbo: Normal / Turbo mode of the HiChip console (the port's side of the Deck's power menu).
+#
+#   nzeus-turbo status            print mode=normal|turbo and avp=ready|stuck|off, refresh /run/nzeus/mode.conf
+#   nzeus-turbo set normal|turbo  choose the mode (no reboot: the caller restarts the console)
+#   nzeus-turbo boot              at power-on: write mode.conf, tell about a fall back, clear the failed-start count
+#   nzeus-turbo clean             at a clean shutdown: forget the failed-start count
+#
+# Normal = 900 MHz with the FPU (the default), Turbo = 1188 MHz without the FPU (the FPU is not
+# reliable that fast) and the second CPU (AVP) drawing for emulators.
+#
+# How a mode is chosen (ports/r36s-hichip/README.md, "Turbo mode"):
+#   /sdcard/nzeus/mode      "turbo" or "normal": what the card wants (a PC can edit it too)
+#   the kernel's note       /sys/kernel/nzeus_mode/ctl: "set turbo|normal" leaves a note in RAM that the
+#                           NEXT start reads (kernel-public/nzeus-mode.c), so a restart goes straight
+#                           into the mode. Without a note a start is Normal, and the start-up RAM
+#                           disk (fatroot/init) reads nzeus/mode and restarts once if it says Turbo.
+# "set" writes both. The kernel is never replaced.
+#
+# Files:
+#   /sdcard/nzeus/mode          the chosen mode (this tool writes it, fatroot/init reads it)
+#   /sdcard/nzeus/turbo-boots   Turbo starts that did not live 90 s (fatroot/init counts, this tool clears)
+#   /sdcard/nzeus/turbo-reverted, turbo-revert.log   fatroot/init turned Turbo off after 3 failed starts
+#   /run/nzeus/mode.conf        mode = normal|turbo, avp_force = yes|no, avp = ready|stuck|off   (docs/CONSOLE-CONF.md)
+#   /run/nzeus/avp-failed       written by an emulator that could not start the second CPU (one line: why)
+#   /run/nzeus/reverted         the last start was a fall back from Turbo; the Deck shows a message once, then deletes it
+#
+# For tests the paths can be changed: NZ_SDCARD, NZ_RUN, NZ_CMDLINE, NZ_MODECTL, NZ_DEVMEM (command
+# that prints a register), NZ_PS (command that lists the process names), NZ_BOOT_WAIT (seconds, default 90).
+set -u
+SD=${NZ_SDCARD:-/sdcard}
+RUN=${NZ_RUN:-/run/nzeus}
+CMDLINE=${NZ_CMDLINE:-/proc/cmdline}
+MODECTL=${NZ_MODECTL:-/sys/kernel/nzeus_mode/ctl}
+DEVMEM=${NZ_DEVMEM:-busybox devmem}
+PS=${NZ_PS:-ps -eo comm}
+WAIT=${NZ_BOOT_WAIT:-90}
+NZ=$SD/nzeus
+
+say() { echo "nzeus-turbo: $*"; }
+
+# the mode the kernel is running in: nzmode= on the command line (set by the kernel itself)
+mode_now() {
+    case " $(cat "$CMDLINE" 2>/dev/null) " in
+        *" nzmode=turbo "*) echo turbo ;;
+        *" nofpu "*) echo turbo ;;
+        *) echo normal ;;
+    esac
+}
+
+# Is the second CPU usable? ready / stuck / off. Only READS: the SYSIO registers at 0x18800000.
+#   0x18800220 bit 4 is the "SCPU can be started" status: 0 after a program ran wild (needs a reboot)
+#   0x18800220 bit 1 is "SCPU running": set with no emulator left means one was killed with -9
+avp_state() {
+    [ "$(mode_now)" = turbo ] || { echo off; return; }
+    [ -e "$RUN/avp-failed" ] && { echo stuck; return; }
+    r=$($DEVMEM 0x18800220 32 2>/dev/null) || { echo off; return; }
+    case $r in 0x*|0X*) ;; *) echo off; return ;; esac
+    v=$((r))
+    [ $((v & 16)) -ne 0 ] || { echo stuck; return; }
+    if [ $((v & 2)) -ne 0 ]; then
+        $PS 2>/dev/null | grep -qE '^nzeus-(ps1|pcsx|retro|qpsx)' && { echo ready; return; }
+        echo stuck
+        return
+    fi
+    echo ready
+}
+
+write_conf() {   # $1 mode, $2 avp state
+    mkdir -p "$RUN" || return 1
+    force=no; [ "$1" = turbo ] && force=yes
+    printf '# written by nzeus-turbo, see docs/CONSOLE-CONF.md\nmode = %s\navp_force = %s\navp = %s\n' "$1" "$force" "$2" > "$RUN/mode.conf.new" &&
+        mv -f "$RUN/mode.conf.new" "$RUN/mode.conf"
+}
+
+cmd_status() {
+    m=$(mode_now); a=$(avp_state)
+    write_conf "$m" "$a"
+    echo "mode=$m"
+    echo "avp=$a"
+}
+
+cmd_set() {
+    want=${1:-}
+    case $want in normal|turbo) ;; *) say "usage: nzeus-turbo set normal|turbo"; return 2 ;; esac
+    [ -d "$NZ" ] || { say "$NZ is missing: this is not a NZEUS card"; return 1; }
+    # the card's choice first (a start without the kernel's note follows it)
+    printf '%s\n' "$want" > "$NZ/mode.new" && sync && mv -f "$NZ/mode.new" "$NZ/mode" && sync ||
+        { rm -f "$NZ/mode.new"; say "could not write $NZ/mode (the card may be failing), nothing changed"; return 1; }
+    # a fresh choice: no old failed-start count, no old restart mark, no old fall-back message
+    echo 0 > "$NZ/turbo-boots"; echo 0 > "$NZ/mode-restart"; rm -f "$NZ/turbo-reverted" "$RUN/reverted"
+    # the kernel's note: the restart goes straight into the mode. Not fatal: without it the start-up
+    # RAM disk reads nzeus/mode and restarts once.
+    if [ -w "$MODECTL" ]; then
+        echo "set $want" > "$MODECTL" 2>/dev/null || say "the kernel did not take the note (one extra restart at start-up)"
+    else
+        say "this kernel has no mode note (one extra restart at start-up, or none if it has no mode code)"
+    fi
+    say "$want mode chosen (restart to start it)"
+}
+
+cmd_boot() {
+    m=$(mode_now)
+    mkdir -p "$RUN" || exit 0
+    # the start-up RAM disk turned Turbo off after 3 failed starts: say so once
+    if [ -e "$NZ/turbo-reverted" ]; then
+        rm -f "$NZ/turbo-reverted"
+        [ "$m" = normal ] && echo "Turbo mode was turned off: the console did not start in it." > "$RUN/reverted"
+    fi
+    # a start that lived this long was a good one: forget the failed-start count
+    ( sleep "$WAIT"; echo 0 > "$NZ/turbo-boots"; sync ) > /dev/null 2>&1 &
+    write_conf "$m" "$(avp_state)"
+}
+
+cmd_clean() { [ -d "$NZ" ] && echo 0 > "$NZ/turbo-boots"; sync; return 0; }
+
+case ${1:-} in
+    status) cmd_status ;;
+    set) cmd_set "${2:-}" ;;
+    boot) cmd_boot ;;
+    clean) cmd_clean ;;
+    *) echo "usage: nzeus-turbo status | set normal|turbo | boot | clean" >&2; exit 2 ;;
+esac
