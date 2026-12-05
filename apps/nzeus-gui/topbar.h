@@ -6,7 +6,7 @@
 
 /* The top bar's settings (Settings > Top bar). Everything is saved in settings.ini as
  *   topbar_title    left | center | right | off     the "NZEUS Deck" name   (default left)
- *   topbar_order    clock,network,usb,battery,turbo  top of the list = rightmost on the bar
+ *   topbar_order    clock,network,battery,turbo,usb  top of the list = rightmost on the bar (the default)
  *   topbar_turbo    color | static | off            the rocket in Turbo mode (default color)
  *   topbar_network  connected | always | off        the Wi-Fi sign          (default connected)
  *   topbar_usb      on | off                        the USB sign while a PC is connected (default on)

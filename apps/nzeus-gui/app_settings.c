@@ -871,6 +871,7 @@ static void build_panel(void)
 {
     int rtl = i18n_rtl();
     bt_clear_page();
+    home_bar_preview_forget();                        /* (the Top bar's copy of the bar goes with the rows) */
     lv_obj_clean(S.panel);
     if (S.sec == SEC_TOPBAR) topbar_fill();
     S.row_defs = sections[S.sec].rows;
@@ -881,6 +882,11 @@ static void build_panel(void)
     lv_obj_t *h = th_label(S.panel, "", TS_HEADING);
     set_text(h, tr(sec_names[S.sec]));
     lv_obj_set_style_pad_bottom(h, 8, 0);
+    if (S.sec == SEC_TOPBAR) {                        /* the bar as it will look: it changes with every choice below */
+        home_bar_preview(S.panel);
+        lv_obj_t *gap = th_box(S.panel, -1);          /* (a little room under it) */
+        lv_obj_set_size(gap, LV_PCT(100), 4);
+    }
     for (int i = 0; i < S.row_count; i++) {
         const Row *r = &S.row_defs[i];
         lv_obj_t *row = S.rows[i] = th_box(S.panel, TS_TEXT);
@@ -1556,6 +1562,7 @@ static void destroy(NzApp *a)
     if (S.timer) lv_timer_del(S.timer);
     if (S.bt_timer) lv_timer_del(S.bt_timer);
     bt_clear_page();                                 /* (stops a pairing that is still running) */
+    home_bar_preview_forget();
     memset(&S, 0, sizeof S);
 }
 

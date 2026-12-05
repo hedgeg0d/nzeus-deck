@@ -3474,7 +3474,7 @@ int main(int argc, char **argv)
     /* ---- Settings > Top bar: the name, the order of the items, the sign modes, the date ---- */
     {
         int order[TB_ITEMS];
-        const int all[TB_ITEMS] = { TB_CLOCK, TB_NETWORK, TB_USB, TB_BATTERY, TB_TURBO };
+        const int all[TB_ITEMS] = { TB_CLOCK, TB_NETWORK, TB_BATTERY, TB_TURBO, TB_USB };       /* the default order */
         char text[40];
         time_t t14 = 14 * 3600 + 1 * 60 + 5 * 86400;         /* 14:01 UTC on 6 Jan 1970 (TZ is UTC in the tests) */
         time_t clock_before = hw_now(), real_before = time(NULL);   /* (the pretend clock moves in here) */
@@ -3495,30 +3495,35 @@ int main(int argc, char **argv)
         ui_set_charging(0); ui_set_status("12:00", 48, 1); ui_set_usb(1); ui_set_turbo(1);
 
         topbar_order(order);
-        check(!memcmp(order, all, sizeof all), "Top bar: the default order is clock, network, USB, battery, turbo");
-        check(home_topbar_x(TB_CLOCK) > home_topbar_x(TB_NETWORK) && home_topbar_x(TB_NETWORK) > home_topbar_x(TB_USB) &&
-              home_topbar_x(TB_USB) > home_topbar_x(TB_BATTERY) && home_topbar_x(TB_BATTERY) > home_topbar_x(TB_TURBO) &&
-              home_topbar_x(TB_TURBO) > 0,
+        check(!memcmp(order, all, sizeof all), "Top bar: the default order is clock, network, battery, turbo, USB (as before, the USB sign left of the rocket)");
+        check(home_topbar_x(TB_CLOCK) > home_topbar_x(TB_NETWORK) && home_topbar_x(TB_NETWORK) > home_topbar_x(TB_BATTERY) &&
+              home_topbar_x(TB_BATTERY) > home_topbar_x(TB_TURBO) && home_topbar_x(TB_TURBO) > home_topbar_x(TB_USB) &&
+              home_topbar_x(TB_USB) > 0,
               "Top bar: the first item of the order is at the very end of the bar, the others follow towards the left");
+        check(640 - home_topbar_right(TB_CLOCK) == 14 &&
+              home_topbar_x(TB_CLOCK) - home_topbar_right(TB_NETWORK) == 14 && home_topbar_x(TB_NETWORK) - home_topbar_right(TB_BATTERY) == 14 &&
+              home_topbar_x(TB_BATTERY) - home_topbar_right(TB_TURBO) == 14 - 3 && home_topbar_x(TB_TURBO) - home_topbar_right(TB_USB) == 14 - 4,
+              "Top bar: the same space (14 px) from the end of the bar to the first item and between all the items "
+              "(counted from what is drawn: the rocket picture has 4 and 3 empty pixels at its sides)");
         save("home_topbar_default");
 
         /* the order file: unknown names dropped, missing ones back in their default places */
         settings_set("topbar_order", "turbo,bogus,clock,turbo");
         topbar_order(order);
-        check(order[0] == TB_TURBO && order[1] == TB_CLOCK && order[2] == TB_NETWORK && order[3] == TB_USB && order[4] == TB_BATTERY,
+        check(order[0] == TB_TURBO && order[1] == TB_CLOCK && order[2] == TB_NETWORK && order[3] == TB_BATTERY && order[4] == TB_USB,
               "Top bar: an order with a wrong or doubled name is repaired");
         settings_set("topbar_order", "");
         check(topbar_move(TB_BATTERY, -1, all, TB_ITEMS) == 1, "Top bar: an item moves one place towards the end");
         topbar_order(order);
-        check(order[2] == TB_BATTERY && order[3] == TB_USB && file_contains(NZ_SDCARD "/nzeus/settings.ini", "topbar_order=clock,network,battery,usb,turbo"),
+        check(order[1] == TB_BATTERY && order[2] == TB_NETWORK && file_contains(NZ_SDCARD "/nzeus/settings.ini", "topbar_order=clock,battery,network,turbo,usb"),
               "Top bar: ... swapping with its neighbour, saved in settings.ini");
-        check(topbar_move(TB_CLOCK, -1, all, TB_ITEMS) == 0 && topbar_move(TB_TURBO, +1, all, TB_ITEMS) == 0,
+        check(topbar_move(TB_CLOCK, -1, all, TB_ITEMS) == 0 && topbar_move(TB_USB, +1, all, TB_ITEMS) == 0,
               "Top bar: the first cannot go further up, the last not further down");
         {   /* an unlisted item (Turbo on a console without it) stays where it is */
-            const int no_turbo[4] = { TB_CLOCK, TB_NETWORK, TB_BATTERY, TB_USB };
+            const int no_turbo[4] = { TB_CLOCK, TB_BATTERY, TB_NETWORK, TB_USB };
             topbar_move(TB_USB, -1, no_turbo, 4);
             topbar_order(order);
-            check(order[2] == TB_USB && order[3] == TB_BATTERY && order[4] == TB_TURBO, "Top bar: moving among the listed items leaves the others in place");
+            check(order[2] == TB_USB && order[3] == TB_TURBO && order[4] == TB_NETWORK, "Top bar: moving among the listed items leaves the others in place");
         }
         settings_set("topbar_order", "turbo,battery,usb,network,clock"); ui_topbar_changed(); frames(2);
         check(home_topbar_x(TB_TURBO) > home_topbar_x(TB_BATTERY) && home_topbar_x(TB_BATTERY) > home_topbar_x(TB_USB) &&
@@ -3607,35 +3612,45 @@ int main(int argc, char **argv)
         check(app_settings_section() == 1 && !strcmp(app_settings_section_text(1), "Top bar"), "Settings: the Top bar section follows Appearance");
         ui_key(NZ_KEY_A); frames(2);
         check(app_settings_in_panel() && !strcmp(app_settings_row_label_text(0), "Title") && !strcmp(app_settings_row_label_text(1), "Clock") &&
-              !strcmp(app_settings_row_label_text(2), "Network") && !strcmp(app_settings_row_label_text(3), "USB") &&
-              !strcmp(app_settings_row_label_text(4), "Battery") && !strcmp(app_settings_row_label_text(5), "Turbo icon") &&
+              !strcmp(app_settings_row_label_text(2), "Network") && !strcmp(app_settings_row_label_text(3), "Battery") &&
+              !strcmp(app_settings_row_label_text(4), "Turbo icon") && !strcmp(app_settings_row_label_text(5), "USB") &&
               !strcmp(app_settings_row_label_text(6), "Date"),
               "Settings > Top bar: Title, the items in the bar's order, Date");
+        check(home_preview_title_x() > 0 && home_preview_title_x() < 30 && home_preview_x(TB_CLOCK) > 200 &&
+              home_preview_x(TB_CLOCK) > home_preview_x(TB_NETWORK) && home_preview_x(TB_NETWORK) > home_preview_x(TB_BATTERY) &&
+              home_preview_x(TB_BATTERY) > home_preview_x(TB_TURBO) && home_preview_x(TB_TURBO) > home_preview_x(TB_USB) &&
+              home_preview_x(TB_USB) > home_preview_title_x() + 100,
+              "Settings > Top bar: the bar is drawn above the rows, with every item (even those not there now)");
         ui_key(NZ_KEY_RIGHT); frames(1);
-        check(topbar_title() == TB_TITLE_CENTER && strstr(app_settings_row_value(0), "Center"), "Settings > Top bar: RIGHT on Title: Center");
+        check(topbar_title() == TB_TITLE_CENTER && strstr(app_settings_row_value(0), "Center") &&
+              home_preview_title_x() > 100 && home_preview_title_x() < 300,
+              "Settings > Top bar: RIGHT on Title: Center (the bar above follows at once)");
         ui_key(NZ_KEY_RIGHT); ui_key(NZ_KEY_RIGHT); ui_key(NZ_KEY_RIGHT); frames(1);
         check(topbar_title() == TB_TITLE_LEFT, "Settings > Top bar: Title cycles Left, Center, Right, Off and round");
         ui_key(NZ_KEY_X); frames(1);
         check(app_settings_row() == 0 && !strcmp(app_settings_row_label_text(1), "Clock"), "Settings > Top bar: X on the Title row moves nothing");
-        ui_key(NZ_KEY_DOWN); ui_key(NZ_KEY_DOWN); ui_key(NZ_KEY_DOWN); ui_key(NZ_KEY_DOWN); frames(1);     /* Battery */
-        check(app_settings_row() == 4 && !strcmp(app_settings_row_label_text(4), "Battery"), "Settings > Top bar: the Battery row");
+        ui_key(NZ_KEY_DOWN); ui_key(NZ_KEY_DOWN); ui_key(NZ_KEY_DOWN); frames(1);                          /* Battery */
+        check(app_settings_row() == 3 && !strcmp(app_settings_row_label_text(3), "Battery"), "Settings > Top bar: the Battery row");
         ui_key(NZ_KEY_X); frames(2);
         ui_set_status("12:00", 48, 1);                       /* (the core's own update has no battery here) */
-        check(!strcmp(app_settings_row_label_text(3), "Battery") && !strcmp(app_settings_row_label_text(4), "USB") && app_settings_row() == 3,
+        check(!strcmp(app_settings_row_label_text(2), "Battery") && !strcmp(app_settings_row_label_text(3), "Network") && app_settings_row() == 2,
               "Settings > Top bar: X moves the chosen item up one place, the selection follows it");
-        check(file_contains(NZ_SDCARD "/nzeus/settings.ini", "topbar_order=clock,network,battery,usb,turbo") &&
-              home_topbar_x(TB_BATTERY) > home_topbar_x(TB_USB),
-              "Settings > Top bar: ... saved, and the bar changes at once (the battery is now right of USB)");
+        check(file_contains(NZ_SDCARD "/nzeus/settings.ini", "topbar_order=clock,battery,network,turbo,usb") &&
+              home_topbar_x(TB_BATTERY) > home_topbar_x(TB_NETWORK) && home_preview_x(TB_BATTERY) > home_preview_x(TB_NETWORK),
+              "Settings > Top bar: ... saved, and Home's bar and the copy above the rows change at once");
         ui_key(NZ_KEY_Y); frames(2); ui_set_status("12:00", 48, 1);
-        check(!strcmp(app_settings_row_label_text(4), "Battery") && app_settings_row() == 4 && home_topbar_x(TB_BATTERY) < home_topbar_x(TB_USB),
+        check(!strcmp(app_settings_row_label_text(3), "Battery") && app_settings_row() == 3 &&
+              home_topbar_x(TB_BATTERY) < home_topbar_x(TB_NETWORK) && home_preview_x(TB_BATTERY) < home_preview_x(TB_NETWORK),
               "Settings > Top bar: Y moves it down again");
         ui_key(NZ_KEY_DOWN); frames(1);                                                                      /* Turbo icon */
-        ui_key(NZ_KEY_Y); frames(1);
-        check(app_settings_row() == 5 && !strcmp(app_settings_row_label_text(5), "Turbo icon"), "Settings > Top bar: Y on the last item moves nothing");
         ui_key(NZ_KEY_RIGHT); frames(1);
-        check(topbar_turbo() == TB_TURBO_STATIC && strstr(app_settings_row_value(5), "Static"), "Settings > Top bar: Turbo icon: Color -> Static");
+        check(app_settings_row() == 4 && topbar_turbo() == TB_TURBO_STATIC && strstr(app_settings_row_value(4), "Static"),
+              "Settings > Top bar: Turbo icon: Color -> Static");
+        ui_key(NZ_KEY_DOWN); ui_key(NZ_KEY_Y); frames(1);                                                    /* USB, the last item */
+        check(app_settings_row() == 5 && !strcmp(app_settings_row_label_text(5), "USB"), "Settings > Top bar: Y on the last item moves nothing");
         ui_key(NZ_KEY_DOWN); ui_key(NZ_KEY_RIGHT); frames(1);                                                /* Date */
-        check(topbar_date() == TB_DATE_SHORT && strstr(app_settings_row_value(6), "Short"), "Settings > Top bar: Date: Off -> Short");
+        check(topbar_date() == TB_DATE_SHORT && strstr(app_settings_row_value(6), "Short") && strlen(home_preview_clock()) > 6,
+              "Settings > Top bar: Date: Off -> Short (the copy's clock shows it)");
         save("settings_topbar");
         ui_key(NZ_KEY_B); ui_key(NZ_KEY_UP); frames(1);
         ui_key(NZ_KEY_X); frames(1);
@@ -3645,7 +3660,7 @@ int main(int argc, char **argv)
             console_conf_clear();
             ui_open_app(APP_SETTINGS); frames(3);
             ui_key(NZ_KEY_DOWN); ui_key(NZ_KEY_A); frames(2);
-            check(!strcmp(app_settings_row_label_text(5), "Date") && strcmp(app_settings_row_label_text(5), "Turbo icon") != 0,
+            check(!strcmp(app_settings_row_label_text(5), "Date") && home_preview_x(TB_TURBO) == -1,
                   "Settings > Top bar: on a console without Turbo there is no Turbo icon row");
             apps_close(apps_get(APP_SETTINGS)); frames(2);
         }

@@ -7,6 +7,9 @@
 
 static const char *const item_ids[TB_ITEMS] = { "clock", "network", "usb", "battery", "turbo" };
 
+/* the order before the settings existed (clock, Wi-Fi, battery, rocket), the USB sign left of the rocket */
+static const int default_order[TB_ITEMS] = { TB_CLOCK, TB_NETWORK, TB_BATTERY, TB_TURBO, TB_USB };
+
 const char *topbar_item_id(int item) { return item >= 0 && item < TB_ITEMS ? item_ids[item] : ""; }
 
 void topbar_order(int out[TB_ITEMS])
@@ -19,7 +22,7 @@ void topbar_order(int out[TB_ITEMS])
         for (int i = 0; i < TB_ITEMS; i++)
             if (!used[i] && !strcmp(p, item_ids[i])) { used[i] = 1; out[n++] = i; break; }
     for (int i = 0; i < TB_ITEMS; i++)                  /* what the file did not name: default places */
-        if (!used[i]) out[n++] = i;
+        if (!used[default_order[i]]) { used[default_order[i]] = 1; out[n++] = default_order[i]; }
 }
 
 void topbar_set_order(const int in[TB_ITEMS])
