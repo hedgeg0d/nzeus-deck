@@ -246,7 +246,7 @@
 	};
 
 	chosen {
-		bootargs = "console=ttyS0,19200 earlycon rdinit=/init ro panic=0 clk_ignore_unused nzclk=900";
+		bootargs = "console=ttyS0,19200 earlycon rdinit=/init ro panic=0 clk_ignore_unused";
 		stdout-path = "serial0:19200n8";
 	};
 

@@ -5,7 +5,7 @@
 # Result: WORK_DIR/nzeus-kernel.elf (package it with package.py).
 #
 # Same kernel as my daily one (linux-hichip at the pinned commit + the
-# NZEUS port patches and drivers + the FPU/clock patch, the daily kernel's own
+# NZEUS port patches and drivers + the FPU/clock and boot mode patches, the daily kernel's own
 # settings), with two differences only:
 #   - the boot RAM disk is ports/r36s-hichip/fatroot (starts NZEUS from files on FAT32)
 #   - the version name is -nzeus-public
@@ -35,6 +35,8 @@ python3 "$P/apply-port-patches.py" "$S"
 for d in display avp-rpc power ram usbhost/kernel audio ge; do python3 "$P/$d/install-source.py" "$S"; done
 grep -q nzeus_fpudiag_early "$S/arch/mips/generic/init.c" || (cd "$S" && patch -s -p1 < "$H/0001-nzeus-fpudiag.patch")
 cmp "$H/nzeus-fpudiag.c" "$S/arch/mips/generic/nzeus-fpudiag.c"
+grep -q nzeus_mode_early "$S/arch/mips/generic/init.c" || (cd "$S" && patch -s -p1 < "$H/0002-nzeus-mode.patch")
+cmp "$H/nzeus-mode.c" "$S/arch/mips/generic/nzeus-mode.c"
 
 echo '3. boot RAM disk (ports/r36s-hichip/fatroot)'
 bash "$P/fatroot/build-initramfs.sh" "$W/initramfs" > "$W/initramfs.log" 2>&1 || { tail -20 "$W/initramfs.log"; exit 1; }

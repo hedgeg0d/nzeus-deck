@@ -55,7 +55,7 @@ def kernel_image(elfpath, dtspath, tmp):
     _, offset, address, physical, size, memsize, _, _ = loads[0]
     assert address == physical == LOAD
     raw = elf[offset:offset + size]
-    symbols = {p[2]: int(p[0], 16) for line in run('mipsel-linux-gnu-nm', '-n', elfpath).splitlines()
+    symbols = {p[2]: int(p[0], 16) & 0xFFFFFFFF for line in run('mipsel-linux-gnu-nm', '-n', elfpath).splitlines()
                if len(p := line.split()) == 3}
     assert symbols['kernel_entry'] == h[3] and symbols['__appended_dtb'] == address + size
 
@@ -64,7 +64,8 @@ def kernel_image(elfpath, dtspath, tmp):
     subprocess.run(['dtc', '-q', '-I', 'dts', '-O', 'dtb', '-o', dtb_path, dtspath], check=True)
     dtb = dtb_path.read_bytes()
     bootargs = run('fdtget', '-t', 's', dtb_path, '/chosen', 'bootargs').split()
-    assert 'nzclk=900' in bootargs and not any(a.startswith('blkdevparts=') for a in bootargs), bootargs
+    # no clock, FPU or mode words in the DTB: nzeus-mode.c adds them (Normal or Turbo) at every start
+    assert not any(a.startswith(('blkdevparts=', 'nzclk=', 'nzmode=')) or a == 'nofpu' for a in bootargs), bootargs
     assert symbols['__appended_dtb'] + len(dtb) <= symbols['__bss_start']
 
     # entry shim at 0x81000000 -> kernel_entry (same template as the daily kernel)

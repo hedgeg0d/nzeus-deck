@@ -91,9 +91,13 @@ check('avp_stub_wrapper_decodes_and_crc_ok', (ainfo['os'], ainfo['type']) == (17
 leaks = [p.name for p in a.out.rglob('*') if p.is_file() and key in p.read_bytes()]
 check('no_key_bytes_in_outputs', not leaks and len(list(a.out.iterdir())) > 0, ', '.join(leaks))
 
-# 6. the command line: no card layout of mine, the 900 MHz clock kept
-check('bootargs_has_no_blkdevparts', bootargs != '' and 'blkdevparts=' not in bootargs and 'nzclk=900' in bootargs,
-      bootargs)
+# 6. the command line: no card layout of mine, no clock/FPU/mode words (nzeus-mode.c adds them at start)
+check('bootargs_has_no_blkdevparts_or_mode_words', bootargs != '' and 'blkdevparts=' not in bootargs
+      and not any(w.startswith(('nzclk=', 'nzmode=')) or w == 'nofpu' for w in bootargs.split()), bootargs)
+
+# 6b. the kernel holds the mode code (the mailbox reader and its sysfs files)
+check('kernel_has_nzeus_mode', b'NZEUS_MODE' in kernel and b'nzeus_mode' in kernel and b' nofpu nzmode=turbo' in kernel
+      and b' nzclk=900 nzmode=normal' in kernel)
 
 # 7. the built-in RAM disk is the copy-and-go one (nz-fatroot + e2fsck inside)
 cpio = b''
