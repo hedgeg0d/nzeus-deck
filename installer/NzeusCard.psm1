@@ -196,7 +196,7 @@ function Close-R36sCard([int]$Number = -1, [string]$DiskImage) {
 # copied from the user's own original card (Save-BoardFile). Nothing else from the stock card is needed.
 #
 # No original card? Then NZEUS's own board file is used instead ("rescue" card): rescue-board.scr,
-# built by make-release.sh from ports/r36s-hichip/rescue-board.dts. It holds only the 7 RAM values
+# built by ports/r36s-hichip/make-release.sh from ports/r36s-hichip/rescue-board.dts. It holds only the 7 RAM values
 # the bootloader copies (the 128 MB layout), none of the maker's content. It goes on the card as
 # cubegm\Bubbles.scr (the name the bootloader looks for), never as dtb.bin (only read on 256 MB
 # boards, where these values would be wrong). A rescue card can't go back to the stock system.
@@ -204,7 +204,7 @@ function Close-R36sCard([int]$Number = -1, [string]$DiskImage) {
 $Script:BoardFileMagic = [byte[]](0xD0, 0x0D, 0xFE, 0xED)   # a device tree file starts with this
 $Script:NewCardMarker = "nzeus\new-card"                     # on cards set up by install-new-card.bat
 $Script:RescueCardMarker = "nzeus\rescue-card"               # ... and made without the original card
-# SHA-256 of rescue-board.scr (make-release.sh checks dtc's output against the same number)
+# SHA-256 of rescue-board.scr (ports/r36s-hichip/make-release.sh checks dtc's output against the same number)
 $Script:RescueBoardSha = "39c32ffb787b16b76f9a76b99e8c6aecdcc6df85ceb5117221595c7133615c49"
 
 # FAT32 layout for a new card of SizeBytes: partition at 1 MB (as the stock 64 GB card),

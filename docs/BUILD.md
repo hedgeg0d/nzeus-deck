@@ -1,16 +1,30 @@
 # Build and test NZEUS Deck
 
+## One entry point: `nzeus-build`
+
+```bash
+./nzeus-build                      # a menu (needs whiptail or dialog), the same as the commands below
+./nzeus-build list                 # the consoles (ports) and boards it knows
+./nzeus-build setup                # LVGL 8.3.1 + the PC copy of Dropbear
+./nzeus-build deck [--arch mips|arm64]       # the console program
+./nzeus-build gui [pc|tests|fake|...]         # the PC tests (anything after `gui` goes to scripts/build_nzeus_gui.sh)
+./nzeus-build release <port>       # the release of one console: runs ports/<port>/make-release*.sh
+```
+
+It only chooses and starts the scripts below; every one of them still runs on its own. The scripts that
+belong to no console are in `scripts/`; the ones that belong to one console are in its folder under `ports/`.
+
 ## Building (PC side)
 
 Use WSL Ubuntu on Windows or a Linux PC. The emoji fixture generator needs Python 3 and Pillow.
 
 ```bash
-bash setup_lvgl.sh               # downloads LVGL 8.3.1
-bash setup_test_tools.sh         # builds a PC copy of Dropbear for the tests
+bash scripts/setup_lvgl.sh               # downloads LVGL 8.3.1
+bash scripts/setup_test_tools.sh         # builds a PC copy of Dropbear for the tests
 python3 tools/make_emoji.py --out apps/nzeus-gui/tests/emoji \
     --only 2764,1f389,1f44d,1f4f7,1f525,1f600,1f602,1f60d
-bash build_nzeus_gui.sh pc       # builds the Deck for the PC and runs the GUI tests
-bash build_nzeus_modern.sh       # cross-builds the console program (mipsel)
+bash scripts/build_nzeus_gui.sh pc       # builds the Deck for the PC and runs the GUI tests
+bash scripts/build_nzeus_modern.sh       # cross-builds the console program (mipsel)
 bash ports/r36s-hichip/validate-board.sh
 NZEUS_KERNEL_TREE=/path/to/linux-hichip bash ports/r36s-hichip/build-experimental.sh
 ```
@@ -46,11 +60,11 @@ Individual checks for the PDF report, electronics tools, pictures and terminal a
 
 ### Rerunning part of the GUI tests
 
-The full PC suite (`bash build_nzeus_gui.sh pc tests`) takes about ten minutes, most of it the 16 ms pause
+The full PC suite (`bash scripts/build_nzeus_gui.sh pc tests`) takes about ten minutes, most of it the 16 ms pause
 of every frame. To try one change quickly:
 
 ```sh
-bash build_nzeus_gui.sh pc fake      # only the fake-frontend tests: no theme previews, no small test programs
+bash scripts/build_nzeus_gui.sh pc fake      # only the fake-frontend tests: no theme previews, no small test programs
 ```
 
 and, in the same command, any of these variables (they are read by `tests/fake_frontend.c`, see `check()`):
@@ -63,9 +77,10 @@ and, in the same command, any of these variables (they are read by `tests/fake_f
 | `NZ_TEST_MATCH=text` | prints only the checks with that text in them (a failed check is always printed) |
 | `NZ_TEST_FRAME_US=us` | the pause of every frame for the whole run (default 16000) |
 
-For example, `NZ_TEST_FROM="Power: Sleep is hidden" NZ_TEST_UNTIL="Power: wake support also requires" bash build_nzeus_gui.sh pc fake`
+For example, `NZ_TEST_FROM="Power: Sleep is hidden" NZ_TEST_UNTIL="Power: wake support also requires" bash scripts/build_nzeus_gui.sh pc fake`
 runs only the Power menu checks (add `NZ_TEST_NUMBERS=1` first to see every check's number).
 
 Short frames are a speed-up for development, not a replacement for the full run: the clock the timers use runs
 faster by the same factor, and a frame still takes 16 ms while a helper program started by the core is running,
 but a few timing-dependent checks (Car, App Store, terminal history) can fail only in the fast prefix.
+

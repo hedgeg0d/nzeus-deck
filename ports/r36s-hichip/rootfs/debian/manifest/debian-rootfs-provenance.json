@@ -1751,7 +1751,7 @@
   },
   {
    "path": "/usr/local/bin/nzeus-modern",
-   "kind": "built: build_nzeus_modern.sh from apps/nzeus-gui + apps/frontend-modern",
+   "kind": "built: scripts/build_nzeus_modern.sh from apps/nzeus-gui + apps/frontend-modern",
    "in_image": true,
    "type": "regular",
    "mode": "0755",

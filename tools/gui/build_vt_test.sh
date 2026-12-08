@@ -133,11 +133,11 @@ mutant "fit: the biggest step is not chosen" 's/if (x \* y > bx \* by) { bx = x;
 # 8) the console (MIPS) build: libvterm + widget must compile; our code with zero warnings
 T=~/r36s/mipsel-buildroot-linux-gnu_sdk-buildroot
 MCC=$T/opt/ext-toolchain/bin/mips-mti-linux-gnu-gcc
-# the console program's flags (build_nzeus_modern.sh: MIPS 74Kc, hardware FPU, one static program)
+# the console program's flags (scripts/build_nzeus_modern.sh: MIPS 74Kc, hardware FPU, one static program)
 MFLAGS="-O2 -march=mips32r2 -mtune=74kc -mhard-float -EL -ffunction-sections -fdata-sections -mfp32 \
         --sysroot=$T/mipsel-buildroot-linux-gnu/sysroot"
 echo "--- MIPS build"
-# (libvterm is other people's code: compiled without our warning checks, as in build_nzeus_modern.sh)
+# (libvterm is other people's code: compiled without our warning checks, as in scripts/build_nzeus_modern.sh)
 for f in $VT_SRC; do $MCC $MFLAGS -std=c99 -w -I$S/vterm/include -c $f -o $B/mips/vterm_$(basename ${f%.c}).o; done
 $MCC $MFLAGS -std=gnu99 -Wall -Wextra $INC -c $S/vtwidget.c -o $B/mips/vtwidget.o 2>$B/mips/warnings.txt
 if [ -s $B/mips/warnings.txt ]; then echo "WARNINGS in vtwidget.c (MIPS):"; cat $B/mips/warnings.txt; exit 1; fi

@@ -8,7 +8,7 @@ set -euo pipefail
 VER=2026.94
 SHA=e098034a843699200c8c977a991fff73159735bf795d5f72ef672c41a6b1ae81
 URL=https://matt.ucc.asn.au/dropbear/releases/dropbear-$VER.tar.bz2
-HERE=$(cd "$(dirname "$0")" && pwd)
+HERE=$(cd "$(dirname "$0")/.." && pwd)          # the repository folder
 TAR=$HOME/r36s/downloads/dropbear-$VER.tar.bz2
 B=$HOME/r36s/build/dropbear-x86
 OUT=$HERE/apps/dropbear/x86/dropbearmulti

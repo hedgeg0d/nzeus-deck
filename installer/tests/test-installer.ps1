@@ -449,7 +449,7 @@ Check "test_new_card_disks_mark_r36s_cards" ($list.Count -eq 2 -and $list[0].IsR
 
 # ---- no original card: NZEUS's own board file (rescue-board.scr) ----
 # The release ships it next to the installer. In the repo it is built here from
-# ports\r36s-hichip\rescue-board.dts with dtc in WSL, the same command make-release.sh runs.
+# ports\r36s-hichip\rescue-board.dts with dtc in WSL, the same command ports/r36s-hichip/make-release.sh runs.
 function ConvertTo-WslPath([string]$p) { return "/mnt/" + $p.Substring(0, 1).ToLower() + ($p.Substring(2) -replace '\\', '/') }
 $rescueFile = Join-Path $tmp "rescue-board.scr"
 $shipped = Join-Path $here "..\rescue-board.scr"
@@ -523,7 +523,7 @@ Check "test_rescue_file_as_saved_board_marks_rescue_card" (($msg -like "Done*NZE
 
 # RB7. install-new-card.bat offers the choice and warns; the release ships the file, built and checked
 $np = Get-Content (Join-Path (Join-Path $here "..") "new-card.ps1") -Raw
-$mr = Get-Content (Join-Path $here "..\..\make-release.sh") -Raw
+$mr = Get-Content (Join-Path $here "..\..\ports\r36s-hichip\make-release.sh") -Raw
 $cr = Get-Content (Join-Path $here "..\..\tools\check-release.py") -Raw
 Check "test_new_card_script_offers_rescue" ($np -match "I don't have the original card" -and $np -match 'rescue-board\.scr' -and
     $np -match 'Test-RescueBoardFile' -and $np -match '-Rescue:\$rescue' -and $np -match 'HC16E3100V20' -and $np -notmatch 'dtb\.bin')

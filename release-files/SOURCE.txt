@@ -5,7 +5,7 @@ Everything in this zip is built from public source code:
 
 - NZEUS Deck, the boot helper, the installer and the build scripts:
   https://github.com/nzeuslab/nzeus-deck at the commit named in card/nzeus/VERSION.
-  Build it with make-release.sh (see README.md there).
+  Build it with ports/r36s-hichip/make-release.sh (see README.md there).
 
 - Linux kernel: github.com/SiarheiVolkau/linux-hichip, commit
   da5f1a22ef2ff5c46aa3f750fa10825813970b09, plus the patches and drivers in

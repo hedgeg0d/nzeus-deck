@@ -25,7 +25,7 @@ It only uses standard Linux interfaces:
 
 The hardware code is `apps/nzeus-gui/hw_modern.c` (devices) and `hw.c`
 (restart/power-off rules, the clock keeper). The PC tests
-(`build_nzeus_gui.sh pc`) build the same core with fake files for all of
+(`scripts/build_nzeus_gui.sh pc`) build the same core with fake files for all of
 these.
 
 ## Buttons
@@ -119,16 +119,16 @@ Doesn't work yet:
 ## Build (my PC, WSL)
 
 ```
-wsl -d Ubuntu -- bash build_nzeus_modern.sh
+wsl -d Ubuntu -- bash scripts/build_nzeus_modern.sh
 ```
 -> `apps/frontend-modern/mips/nzeus-modern` (static, stripped; uses the
 buildroot toolchain `~/r36s/mipsel-buildroot-linux-gnu_sdk-buildroot` and
-LVGL 8.3.1 in `~/r36s/src/lvgl`, like `build_nzeus_gui.sh`). Flags:
+LVGL 8.3.1 in `~/r36s/src/lvgl`, like `scripts/build_nzeus_gui.sh`). Flags:
 `-O2 -march=mips32r2 -mtune=74kc -mhard-float -EL -static`.
 The script checks that the file is static and under 4 MiB (the most
 `rescue-upload.py` takes).
 
-Other compilers: `CC=mipsel-linux-gnu-gcc bash build_nzeus_modern.sh` (Ubuntu's
+Other compilers: `CC=mipsel-linux-gnu-gcc bash scripts/build_nzeus_modern.sh` (Ubuntu's
 cross compiler) -> `mips/nzeus-modern-cloud`. Add `test` at the end to also
 run the PC tests (hw_modern.c with fake files, and the qemu self-test that
 saves `reports/gui/modern-home.ppm`/`.png`).
@@ -137,7 +137,7 @@ saves `reports/gui/modern-home.ppm`/`.png`).
 compiler (gcc 12, glibc 2.39) **for testing only**. For the console, build
 `nzeus-modern` with the buildroot toolchain on the PC.
 
-The RK3326 console (`ports/r36s-rk3326`): `NZ_ARCH=arm64 bash build_nzeus_modern.sh`
+The RK3326 console (`ports/r36s-rk3326`): `NZ_ARCH=arm64 bash scripts/build_nzeus_modern.sh`
 -> `arm64/nzeus-modern` (Ubuntu's `aarch64-linux-gnu-gcc`, `-mcpu=cortex-a35`,
 static). With `test`, the self-test runs under `qemu-aarch64` and saves
 `reports/gui/modern-home-arm64.ppm`.

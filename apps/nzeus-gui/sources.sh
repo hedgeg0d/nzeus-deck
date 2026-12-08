@@ -1,5 +1,5 @@
-# The list of NZEUS GUI source files, shared by build_nzeus_modern.sh (the
-# console program), build_nzeus_gui.sh (the PC tests) and
+# The list of NZEUS GUI source files, shared by scripts/build_nzeus_modern.sh (the
+# console program), scripts/build_nzeus_gui.sh (the PC tests) and
 # tools/gui/test_nzeus_gui_mutations.sh (add every new .c file here).
 # UI_FILES:      the screens and built-in apps (the PC preview uses only these)
 # CONSOLE_FILES: the console glue around them (libretro core, USB mouse/keyboard)

@@ -116,7 +116,7 @@ build_test $S/elec_calc.c $B/test_electronics >/dev/null
 # 7) the console (MIPS) build: our two files must compile with zero warnings
 T=~/r36s/mipsel-buildroot-linux-gnu_sdk-buildroot
 MCC=$T/opt/ext-toolchain/bin/mips-mti-linux-gnu-gcc
-# the console program's flags (build_nzeus_modern.sh: MIPS 74Kc, hardware FPU, one static program)
+# the console program's flags (scripts/build_nzeus_modern.sh: MIPS 74Kc, hardware FPU, one static program)
 MFLAGS="-O2 -march=mips32r2 -mtune=74kc -mhard-float -EL -ffunction-sections -fdata-sections -mfp32 \
         --sysroot=$T/mipsel-buildroot-linux-gnu/sysroot"
 echo "--- MIPS build"

@@ -25,7 +25,7 @@ nothing that isn't signed with the same key, and checks every file. The key
 lives in %USERPROFILE%\\.ssh\\nzeus_update.key and on the console
 (NZ_DIR/update/key). The list holds only these kinds of file (the console
 refuses anything else):
-    nzeus-modern             apps/frontend-modern/mips/nzeus-modern (build_nzeus_modern.sh)
+    nzeus-modern             apps/frontend-modern/mips/nzeus-modern (scripts/build_nzeus_modern.sh)
     deck-bin/NAME            core/deck-modern/NAME (required-files.txt) and
                              deck-bin/nzeus-bt.bin = core/deck-modern/bt/nzeus-bt-mipsel
     python-examples/NAME.py  core/deck-modern/python-examples/*.py
@@ -97,7 +97,7 @@ def catalog_problem(path):
 def deck_files(emoji=False, appstore=False):
     """[(path in the list, file on this PC)] - exits on anything missing or wrong."""
     if not os.path.isfile(MODERN_BIN):
-        sys.exit(f"{MODERN_BIN} is missing: run  bash build_nzeus_modern.sh  first")
+        sys.exit(f"{MODERN_BIN} is missing: run  bash scripts/build_nzeus_modern.sh  first")
     with open(MODERN_BIN, "rb") as f:
         head = f.read(20)
     if head[:6] != b"\x7fELF\x01\x01" or head[18:20] != b"\x08\x00":

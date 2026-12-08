@@ -1,6 +1,6 @@
 """Run the driver's actual IRQ and poll functions with fake GPIO/workqueues.
 
-No kernel headers or console needed. build_nzeus_gui.sh runs this alongside
+No kernel headers or console needed. scripts/build_nzeus_gui.sh runs this alongside
 the menu tests, so the kernel and Deck sides of a double press are covered.
 """
 import os

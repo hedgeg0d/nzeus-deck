@@ -1,23 +1,23 @@
 #!/bin/bash
-# The NZEUS GUI's PC tests (the console program itself is build_nzeus_modern.sh).
-#   bash build_nzeus_gui.sh pc               -> the theme previews (reports/gui/t*_*.ppm)
+# The NZEUS GUI's PC tests (the console program itself is scripts/build_nzeus_modern.sh).
+#   bash scripts/build_nzeus_gui.sh pc               -> the theme previews (reports/gui/t*_*.ppm)
 #                                               + the full regression (fake frontend)
-#   bash build_nzeus_gui.sh pc tests         -> the full regression only (no theme previews)
-#   bash build_nzeus_gui.sh pc fake          -> only the fake-frontend tests: no theme previews, none of
+#   bash scripts/build_nzeus_gui.sh pc tests         -> the full regression only (no theme previews)
+#   bash scripts/build_nzeus_gui.sh pc fake          -> only the fake-frontend tests: no theme previews, none of
 #                                               the small test programs (the quick way to rerun after a change).
 #                                               Part of them: NZ_TEST_FROM / NZ_TEST_UNTIL / NZ_TEST_MATCH /
 #                                               NZ_TEST_NUMBERS / NZ_TEST_FRAME_US (see tests/fake_frontend.c, check())
-#   bash build_nzeus_gui.sh pc pdf-reader    -> only the PDF reader's tests
-#   bash build_nzeus_gui.sh pc car-recovery  -> only the Car app's recovery tests
+#   bash scripts/build_nzeus_gui.sh pc pdf-reader    -> only the PDF reader's tests
+#   bash scripts/build_nzeus_gui.sh pc car-recovery  -> only the Car app's recovery tests
 # The same core as on the console (core.c, hw.c, hw_modern.c ...), built with gcc:
 # the console's files and helper scripts are fakes in /tmp (see tests/fake_frontend.c).
 # Sources are copied to ~/r36s/build/nzeus-gui/src first, because the space
 # in "nzeus lab" breaks compiler include paths.
 set -e
 MODE=${1:-pc}
-[ "$MODE" = pc ] || { echo "usage: bash build_nzeus_gui.sh pc [tests|pdf-reader|car-recovery]"
-                      echo "(the console build is: bash build_nzeus_modern.sh)"; exit 2; }
-WIN="$(cd "$(dirname "$0")" && pwd)"
+[ "$MODE" = pc ] || { echo "usage: bash scripts/build_nzeus_gui.sh pc [tests|pdf-reader|car-recovery]"
+                      echo "(the console build is: bash scripts/build_nzeus_modern.sh)"; exit 2; }
+WIN="$(cd "$(dirname "$0")/.." && pwd)"      # the repository folder
 L=~/r36s/src/lvgl
 # NZ_BUILD: another build folder (e.g. when two people build at the same time)
 NZ_BUILD=${NZ_BUILD:-$HOME/r36s/build}

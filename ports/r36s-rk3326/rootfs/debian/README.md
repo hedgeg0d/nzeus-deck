@@ -7,7 +7,7 @@ Builds the NZEUS SD Linux for this console on the PC (WSL Ubuntu). Adapted from
 
 1. The kernel (see `../../kernel/README.md`): Linux v7.2 + this port's patches,
    built in `~/src/linux-v7.2` with output in `~/src/build-r36s-v12`.
-2. The Deck for 64-bit ARM: `NZ_ARCH=arm64 bash build_nzeus_modern.sh test`
+2. The Deck for 64-bit ARM: `NZ_ARCH=arm64 bash scripts/build_nzeus_modern.sh test`
 3. The Bluetooth helper for 64-bit ARM: `NZBT_ARCH=arm64 bash core/deck-modern/bt/build.sh`
 4. This image:
 

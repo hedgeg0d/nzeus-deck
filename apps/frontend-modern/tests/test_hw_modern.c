@@ -1,6 +1,6 @@
 /* test_hw_modern.c - PC test of hw_modern.c (the new kernel's battery,
  * charger and backlight files), with fake files in /tmp/nzhwtest.
- * Built by `build_nzeus_modern.sh test` with the PC's gcc and -DNZ_TESTING
+ * Built by `scripts/build_nzeus_modern.sh test` with the PC's gcc and -DNZ_TESTING
  * (so nothing here can ever switch the PC off). */
 #include <stdio.h>
 #include <stdlib.h>

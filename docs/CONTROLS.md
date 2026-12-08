@@ -30,4 +30,4 @@ inline help (see `apps/nzeus-gui/nzui.h`).
 
 Check it on the PC:
 
-    NZ_CONTROLS_ONLY=1 bash build_nzeus_gui.sh pc tests
+    NZ_CONTROLS_ONLY=1 bash scripts/build_nzeus_gui.sh pc tests

@@ -29,7 +29,7 @@
 #                                       a file with a private key is refused)
 #
 # Environment: NZ_MODERN_BIN (default apps/frontend-modern/arm64/nzeus-modern,
-# made by NZ_ARCH=arm64 bash build_nzeus_modern.sh), NZ_AUTHORIZED_KEYS,
+# made by NZ_ARCH=arm64 bash scripts/build_nzeus_modern.sh), NZ_AUTHORIZED_KEYS,
 # NZ_EMOJI_DIR (default core/deck-modern/build/emoji, made by tools/make_emoji.py).
 # POSIX sh (dash). Exit 1 on any problem.
 set -eu
@@ -165,9 +165,9 @@ test "$(wc -c < "$LOGO")" = 1228854 || die "$LOGO is not the 640x480 32-bit star
 mkdir -p "$ROOT/usr/local/share/nzeus"
 cp "$LOGO" "$ROOT/usr/local/share/nzeus/splash.bmp" && chmod 644 "$ROOT/usr/local/share/nzeus/splash.bmp" || die "cannot copy $LOGO"
 
-# NZEUS Deck (static arm64: NZ_ARCH=arm64 bash build_nzeus_modern.sh)
+# NZEUS Deck (static arm64: NZ_ARCH=arm64 bash scripts/build_nzeus_modern.sh)
 MB=${NZ_MODERN_BIN:-$REPO/apps/frontend-modern/arm64/nzeus-modern}
-test -f "$MB" || die "no nzeus-modern binary ($MB): run NZ_ARCH=arm64 bash build_nzeus_modern.sh"
+test -f "$MB" || die "no nzeus-modern binary ($MB): run NZ_ARCH=arm64 bash scripts/build_nzeus_modern.sh"
 is_binary "$MB" || die "$MB is not a program (ELF)"
 case "$(od -An -tx1 -j18 -N2 "$MB" | tr -d ' ')" in
     b700) ;;                                            # e_machine 183 = AArch64

@@ -55,7 +55,7 @@ The wake press is consumed by the power driver, including a tap released
 before the first poll after resume. It does not appear as `KEY_POWER` in
 Deck, and does not queue another sleep. Two fresh presses after waking
 are required for the power menu. Holding the wake press for 3 s still
-powers off. `build_nzeus_gui.sh` runs `test_power_button.py` against the
+powers off. `scripts/build_nzeus_gui.sh` runs `test_power_button.py` against the
 driver's IRQ and poll functions with fake GPIO and workqueue APIs.
 
 ## Brightness (in `../avp-rpc/nzeus-avp-rpc.c`, same build)

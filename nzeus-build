@@ -1,0 +1,170 @@
+#!/bin/bash
+# nzeus-build: one place to start every build of this repository.
+#
+#   ./nzeus-build                 a menu (needs whiptail or dialog; otherwise this help)
+#   ./nzeus-build list            the consoles (ports) and what each can build
+#   ./nzeus-build setup           LVGL 8.3.1 + the PC copy of Dropbear (once per PC)
+#   ./nzeus-build deck [--arch mips|arm64] [test]
+#                                 the console program (scripts/build_nzeus_modern.sh)
+#   ./nzeus-build gui [MODE] [test options]
+#                                 the PC tests (scripts/build_nzeus_gui.sh). MODE: pc (default), tests, fake,
+#                                 pdf-reader, car-recovery. Test options (see docs/BUILD.md):
+#                                 --from X  --until X  --match TEXT  --numbers  --frame-us N
+#   ./nzeus-build release PORT    the download of one console: runs ports/PORT/make-release*.sh
+#                                 (PORT is a folder name under ports/, see `list`)
+#
+# It only CHOOSES and STARTS the scripts; each one still runs on its own (bash scripts/...).
+# Like them it never uploads, flashes or reboots anything, and it never uses sudo itself:
+# a script that needs it (the Debian system image) asks for it, as before.
+set -euo pipefail
+R=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+
+die() { echo "nzeus-build: $*" >&2; exit 2; }
+usage() { sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
+
+# the release script of a port: ports/PORT/make-release*.sh (one per port)
+release_script() {
+    local port=${1%/}; port=${port#ports/}
+    [ -d "$R/ports/$port" ] || die "no port '$port' (see: ./nzeus-build list)"
+    local f
+    for f in "$R/ports/$port"/make-release*.sh; do
+        [ -f "$f" ] && { echo "$f"; return 0; }
+    done
+    die "ports/$port has no make-release*.sh"
+}
+
+cmd_list() {
+    local d name rel title
+    echo "Consoles (ports/):"
+    for d in "$R"/ports/*/; do
+        name=$(basename "$d")
+        rel=$(ls "$d"make-release*.sh 2>/dev/null | head -1 || true)
+        [ -n "$rel" ] && rel=${rel#"$R"/} || rel=none
+        title=$(sed -n 's/^# *Port: *//p' "$d/PORT.md" 2>/dev/null | head -1)
+        printf '  %-16s %s\n' "$name" "${title:-(no PORT.md)}"
+        printf '  %-16s release: %s\n' "" "$rel"
+    done
+    echo
+    echo "Shared scripts (scripts/): deck, gui, setup. Everything else is in a port's folder."
+}
+
+cmd_setup() {
+    bash "$R/scripts/setup_lvgl.sh"
+    bash "$R/scripts/setup_test_tools.sh"
+}
+
+cmd_deck() {
+    local arch=""
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --arch) [ $# -ge 2 ] || die "--arch needs mips or arm64"; arch=$2; shift 2 ;;
+            --arch=*) arch=${1#--arch=}; shift ;;
+            *) break ;;
+        esac
+    done
+    case $arch in ""|mips|arm64) ;; *) die "--arch must be mips or arm64" ;; esac
+    [ -n "$arch" ] && export NZ_ARCH=$arch
+    bash "$R/scripts/build_nzeus_modern.sh" "$@"
+}
+
+cmd_gui() {
+    # test options -> the NZ_TEST_* variables that tests/fake_frontend.c reads
+    local args=()
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --from)     [ $# -ge 2 ] || die "--from needs a value"; export NZ_TEST_FROM=$2; shift 2 ;;
+            --until)    [ $# -ge 2 ] || die "--until needs a value"; export NZ_TEST_UNTIL=$2; shift 2 ;;
+            --match)    [ $# -ge 2 ] || die "--match needs a value"; export NZ_TEST_MATCH=$2; shift 2 ;;
+            --frame-us) [ $# -ge 2 ] || die "--frame-us needs a value"; export NZ_TEST_FRAME_US=$2; shift 2 ;;
+            --numbers)  export NZ_TEST_NUMBERS=1; shift ;;
+            *) args+=("$1"); shift ;;
+        esac
+    done
+    # "gui fake" is short for "gui pc fake"
+    case ${args[0]:-} in
+        "") args=(pc) ;;
+        tests|fake|pdf-reader|car-recovery|claude-chain) args=(pc "${args[@]}") ;;
+    esac
+    bash "$R/scripts/build_nzeus_gui.sh" "${args[@]}"
+}
+
+cmd_release() {
+    [ $# -ge 1 ] || die "release needs a port (see: ./nzeus-build list)"
+    local script port=$1; shift
+    script=$(release_script "$port")
+    bash "$script" "$@"
+}
+
+# ---- the menu --------------------------------------------------------------------------------------------
+tui_backend() {          # (the caller checks that the terminal is interactive: here stdout is a pipe)
+    command -v whiptail >/dev/null 2>&1 && { echo whiptail; return 0; }
+    command -v dialog >/dev/null 2>&1 && { echo dialog; return 0; }
+    return 1
+}
+
+# ask TITLE TEXT tag item [tag item ...]  -> prints the chosen tag; returns 1 on Cancel
+ask() {
+    local title=$1 text=$2; shift 2
+    local n=$(( $# / 2 ))
+    "$TUI" --title "$title" --backtitle "NZEUS Deck build" --menu "$text" $(( n + 8 )) 72 "$n" "$@" 3>&1 1>&2 2>&3
+}
+tui_run() {   # shows the command that runs, then runs it
+    clear
+    echo "\$ ./nzeus-build $*"
+    echo
+    "$0" "$@"
+}
+
+cmd_menu() {
+    [ -t 0 ] && [ -t 1 ] || { usage; return 0; }
+    TUI=$(tui_backend) || { usage; return 0; }
+    local choice arch mode port ports=() p
+    while true; do
+        choice=$(ask "What to build" "Choose with the arrows and Enter. Cancel to leave." \
+            deck    "The console program (NZEUS Deck)" \
+            gui     "The PC tests of the Deck" \
+            release "The download for one console" \
+            setup   "Get LVGL and the test tools (once per PC)" \
+            list    "Show the consoles") || return 0
+        case $choice in
+            deck)
+                arch=$(ask "Deck: which console's CPU" "mips = the HiChip console, arm64 = the RK3326 console." \
+                    mips "HiChip (MIPS, the default)" arm64 "Rockchip RK3326 (64-bit ARM)") || continue
+                mode=$(ask "Deck: also test?" "'test' runs the self-test under qemu after the build." \
+                    build "Only build" test "Build and run the self-test") || continue
+                if [ "$mode" = test ]; then tui_run deck --arch "$arch" test; else tui_run deck --arch "$arch"; fi
+                return $? ;;
+            gui)
+                mode=$(ask "PC tests" "The full run takes about ten minutes." \
+                    pc "Everything: previews + all tests" \
+                    tests "All tests, no previews" \
+                    fake "Only the fake-frontend tests (quick rerun)" \
+                    pdf-reader "Only the PDF reader" \
+                    car-recovery "Only the Car app recovery") || continue
+                tui_run gui "$mode"
+                return $? ;;
+            release)
+                ports=()
+                for p in "$R"/ports/*/; do
+                    ls "$p"make-release*.sh >/dev/null 2>&1 && ports+=("$(basename "$p")" "$(sed -n 's/^# *Port: *//p' "$p/PORT.md" 2>/dev/null | head -1)")
+                done
+                [ ${#ports[@]} -gt 0 ] || { echo "no port has a release script"; return 1; }
+                port=$(ask "Release" "The script asks for what it needs (the private word list, ...)." "${ports[@]}") || continue
+                tui_run release "$port"
+                return $? ;;
+            setup) tui_run setup; return $? ;;
+            list) tui_run list; return $? ;;
+        esac
+    done
+}
+
+case ${1:-} in
+    "")           cmd_menu ;;
+    -h|--help|help) usage ;;
+    list)         shift; cmd_list "$@" ;;
+    setup)        shift; cmd_setup "$@" ;;
+    deck)         shift; cmd_deck "$@" ;;
+    gui)          shift; cmd_gui "$@" ;;
+    release)      shift; cmd_release "$@" ;;
+    *)            die "unknown command '$1' (try: ./nzeus-build --help)" ;;
+esac

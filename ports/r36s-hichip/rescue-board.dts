@@ -9,7 +9,7 @@
 // This file holds ONLY those 7 numbers. No maker content. NZEUS's own kernel brings its own
 // board description (kernel-public/board.dts), so this file only has to satisfy the bootloader.
 //
-// make-release.sh turns it into installer/rescue-board.scr:
+// ports/r36s-hichip/make-release.sh turns it into installer/rescue-board.scr:
 //     dtc -q -I dts -O dtb -o rescue-board.scr rescue-board.dts
 // and checks the result's sha256. The node and property order below matches the PC proof
 // (cardless-rescue research), so dtc gives exactly that tested 410-byte file.

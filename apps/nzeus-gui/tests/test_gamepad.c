@@ -1,7 +1,7 @@
 /* test_gamepad.c - gamepad.c against fake /dev/input devices (PC test).
  *
  * gamepad.c is compiled with open/read/close/ioctl/poll/clock_gettime renamed
- * to the t_ versions below (see build_nzeus_gui.sh), so it talks to up to 12
+ * to the t_ versions below (see scripts/build_nzeus_gui.sh), so it talks to up to 12
  * pretend eventN devices and a fake clock instead of real hardware: a
  * keyboard, a mouse, a touch screen, the console's own buttons, and game
  * controllers that can be plugged in, pressed, overflow (SYN_DROPPED) and be

@@ -1,9 +1,9 @@
 #!/bin/bash
-# make-release.sh [WORK_DIR] - builds the NZEUS Deck release zip people download.
+# ports/r36s-hichip/make-release.sh [WORK_DIR] - builds the NZEUS Deck release zip people download.
 # Runs in WSL on the maintainer's PC. Builds files only: never touches a card,
 # the console, GitHub or anything online except the pinned source downloads.
 #
-#   NZ_BOOTLOADER=.../factory-bootloader.bin bash make-release.sh
+#   NZ_BOOTLOADER=.../factory-bootloader.bin bash ports/r36s-hichip/make-release.sh
 #
 # Needs (env):
 #   NZ_BOOTLOADER          your console's factory bootloader (from your own NOR backup):
@@ -16,7 +16,7 @@
 # Tools: dtc (device tree compiler, for the rescue board file) on top of the build's own.
 # Result: dist/NZEUS-Deck-<version>.zip + dist/SHA256SUMS (not in git).
 set -euo pipefail
-R=$(cd "$(dirname "$0")" && pwd)
+R=$(cd "$(dirname "$0")/../.." && pwd)      # the repository folder
 : "${NZ_BOOTLOADER:?set NZ_BOOTLOADER to your factory bootloader file}"
 : "${NZ_KERNEL_TREE:?set NZ_KERNEL_TREE to the pinned kernel checkout}"
 WORK=${1:-$HOME/nzeus-release}
@@ -33,7 +33,7 @@ echo "2/5 kernel + AVP stand-in packages"
 python3 "$R/ports/r36s-hichip/kernel-public/package.py" --elf "$WORK/kernel/nzeus-kernel.elf" \
     --bootloader "$NZ_BOOTLOADER" --out "$WORK/package" > "$WORK/package.log"
 echo "3/5 NZEUS Deck program"
-(cd "$R" && bash build_nzeus_modern.sh > "$WORK/deck.log" 2>&1) || { tail -20 "$WORK/deck.log"; exit 1; }
+(cd "$R" && bash scripts/build_nzeus_modern.sh > "$WORK/deck.log" 2>&1) || { tail -20 "$WORK/deck.log"; exit 1; }
 echo "3b/5 rescue board file (for \"I don't have the original card\")"
 # Our own 410-byte board file, built from its source; its SHA-256 must be the one the
 # installer checks (NzeusCard.psm1), so the tested file is exactly the one that ships.

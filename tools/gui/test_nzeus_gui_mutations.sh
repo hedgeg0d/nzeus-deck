@@ -2,10 +2,10 @@
 # Proves the NZEUS tests can actually catch mistakes: each mutant breaks one
 # source file on purpose; the test run on the broken copy must report failures.
 # Mutants are built and run in parallel. Each run gets its own private /tmp
-# (unshare), so they can't disturb each other. The flags are build_nzeus_gui.sh's
+# (unshare), so they can't disturb each other. The flags are scripts/build_nzeus_gui.sh's
 # (gcc, -DNZ_TESTING, the same core: hw.c + hw_modern.c with fake files).
-# Run `bash build_nzeus_gui.sh pc` first (it builds the LVGL objects used here).
-NZ_BUILD=${NZ_BUILD:-$HOME/r36s/build}       # the same folder build_nzeus_gui.sh used
+# Run `bash scripts/build_nzeus_gui.sh pc` first (it builds the LVGL objects used here).
+NZ_BUILD=${NZ_BUILD:-$HOME/r36s/build}       # the same folder scripts/build_nzeus_gui.sh used
 S=$NZ_BUILD/nzeus-gui/src
 B=$NZ_BUILD/nzeus-gui/pc
 L=~/r36s/src/lvgl

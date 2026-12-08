@@ -3,31 +3,31 @@
 # as ONE static program (apps/frontend-modern/nzeus-modern.c + the NZEUS core
 # from apps/nzeus-gui). See apps/frontend-modern/README.md.
 #
-#   bash build_nzeus_modern.sh         this PC (WSL), the buildroot toolchain the
+#   bash scripts/build_nzeus_modern.sh         this PC (WSL), the buildroot toolchain the
 #                                      other console builds use
 #                                      -> apps/frontend-modern/mips/nzeus-modern
-#   CC=mipsel-linux-gnu-gcc bash build_nzeus_modern.sh
+#   CC=mipsel-linux-gnu-gcc bash scripts/build_nzeus_modern.sh
 #                                      Ubuntu's cross compiler (the cloud box): a
 #                                      compile check / qemu test build
 #                                      -> apps/frontend-modern/mips/nzeus-modern-cloud
-#   NZ_ARCH=arm64 bash build_nzeus_modern.sh
+#   NZ_ARCH=arm64 bash scripts/build_nzeus_modern.sh
 #                                      the RK3326 console (ports/r36s-rk3326): 64-bit ARM,
 #                                      Ubuntu's aarch64-linux-gnu-gcc
 #                                      -> apps/frontend-modern/arm64/nzeus-modern
-#   ... build_nzeus_modern.sh test     also: the hw_modern.c test on the PC (gcc), and the
+#   ... scripts/build_nzeus_modern.sh test     also: the hw_modern.c test on the PC (gcc), and the
 #                                      self-test under qemu (qemu-mipsel, or qemu-aarch64 for
 #                                      arm64), which saves the home screen as
 #                                      reports/gui/modern-home.ppm (modern-home-arm64.ppm)
 #                                      (+ .png when python3 has PIL). PC side only: proves
 #                                      nothing about the console.
 #
-# LVGL: official LVGL 8.3.1 in ~/r36s/src/lvgl (setup_lvgl.sh), or LVGL=/path/to/lvgl.
+# LVGL: official LVGL 8.3.1 in ~/r36s/src/lvgl (scripts/setup_lvgl.sh), or LVGL=/path/to/lvgl.
 # Sources are copied to ~/r36s/build/nzeus-modern first, because the space in
 # "nzeus lab" breaks compiler include paths.
 # Like every build script here: it only makes the file. It never uploads,
 # flashes or reboots anything.
 set -e
-WIN="$(cd "$(dirname "$0")" && pwd)"
+WIN="$(cd "$(dirname "$0")/.." && pwd)"      # the repository folder
 L=${LVGL:-$HOME/r36s/src/lvgl}
 NZ_BUILD=${NZ_BUILD:-$HOME/r36s/build}         # another build folder: NZ_BUILD=/path
 S=$NZ_BUILD/nzeus-modern/src

@@ -147,7 +147,7 @@ int app_settings_bt_row_greyed(int i);
 #include "usbmode.h"                      /* Settings > USB (app_settings.c + usbmode.c) */
 #include "nzlist.h"
 #ifndef NZ_REPO
-#define NZ_REPO "."                               /* the project folder (build_nzeus_gui.sh passes it) */
+#define NZ_REPO "."                               /* the project folder (scripts/build_nzeus_gui.sh passes it) */
 #endif                       /* WhatsApp (app_whatsapp.c): its chat list */
 int app_whatsapp_state(void);             /* 0 no PIN, 1 locked, 2 making the key, 3 setup page, 4 ready */
 int app_whatsapp_page(void);              /* 0 the chats, 1 a chat, 2 photos, 3 a photo, 4 pictures to send, 5 voice messages */

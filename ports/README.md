@@ -27,6 +27,7 @@ Each console gets its own folder here:
 | `usbnet/`, `usbhost/` | USB networking and USB host mode |
 | `fatroot/`, `sdroot/` | How the console starts Linux from the SD card |
 | `rootfs/` | Builds the Debian system image; copies in `../core/deck-modern/` |
+| `make-release*.sh` | Builds the download for this console. `../nzeus-build release <port>` finds it by this name |
 | `upstream/` | The pinned upstream kernel work this port builds on |
 
 Not every console needs every part. A console that already boots Linux the
@@ -43,6 +44,9 @@ normal way won't need `fatroot/`, for example.
 4. **Keep shared code shared.** If something in `core/` or `apps/` needs to behave
    differently on the new console, add a setting for it instead of copying the file
    into the port.
+   The same goes for build scripts: those that serve every console are in `../scripts/`
+   (started through `../nzeus-build`); a script about one console stays in that
+   console's folder, and a release script there is named `make-release*.sh`.
 5. **Add the port to the table above** and to the main [README](../README.md).
 
 Some files in `r36s-hichip/rootfs/debian/` are not really specific to this console

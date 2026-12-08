@@ -22,7 +22,7 @@ NZEUS Deck builds on other people's work. Thank you to all of them.
 ## Downloaded at build time (not included)
 | Part | Licence |
 |---|---|
-| LVGL 8.3 and its Montserrat font (`setup_lvgl.sh`) | MIT, `licenses/LVGL-MIT.txt`; font: OFL 1.1, `licenses/Montserrat-OFL-1.1.txt` |
+| LVGL 8.3 and its Montserrat font (`scripts/setup_lvgl.sh`) | MIT, `licenses/LVGL-MIT.txt`; font: OFL 1.1, `licenses/Montserrat-OFL-1.1.txt` |
 | Linux kernel (linux-hichip) | GPL-2.0 |
 | BusyBox 1.37.0 (rescue shell; checksum in `ports/r36s-hichip/upstream/`) | GPL-2.0 |
 | Dropbear SSH | MIT-style, `licenses/Dropbear-MIT.txt` |

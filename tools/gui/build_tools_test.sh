@@ -77,10 +77,10 @@ mkdir -p "$WIN/reports/gui"
 "/mnt/c/Program Files/Python313/python.exe" "$(wslpath -w $B/ppm2png.py)" "$(wslpath -w $B/shots)" "$(wslpath -w "$WIN/reports/gui")"
 ls "$WIN/reports/gui" | grep -c '^tools_' | sed 's/^/tools pictures: /'
 
-# 5) the console build of our files: the MIPS cross compiler, same flags as build_nzeus_modern.sh
+# 5) the console build of our files: the MIPS cross compiler, same flags as scripts/build_nzeus_modern.sh
 T=~/r36s/mipsel-buildroot-linux-gnu_sdk-buildroot
 MCC=$T/opt/ext-toolchain/bin/mips-mti-linux-gnu-gcc
-# the console program's flags (build_nzeus_modern.sh: MIPS 74Kc, hardware FPU, one static program)
+# the console program's flags (scripts/build_nzeus_modern.sh: MIPS 74Kc, hardware FPU, one static program)
 MFLAGS="-O2 -march=mips32r2 -mtune=74kc -mhard-float -EL -ffunction-sections -fdata-sections -mfp32 \
         --sysroot=$T/mipsel-buildroot-linux-gnu/sysroot"
 rm -f $B/mips/warnings.txt

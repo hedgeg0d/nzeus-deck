@@ -40,7 +40,7 @@ OUT=$R/dist/$NAME
 echo "== $NAME ($(date +%T))"
 
 echo "1/5 NZEUS Deck program (arm64)"
-(cd "$R" && NZ_ARCH=arm64 bash build_nzeus_modern.sh > /tmp/rk-release-deck.log 2>&1) || { tail -20 /tmp/rk-release-deck.log; exit 1; }
+(cd "$R" && NZ_ARCH=arm64 bash scripts/build_nzeus_modern.sh > /tmp/rk-release-deck.log 2>&1) || { tail -20 /tmp/rk-release-deck.log; exit 1; }
 
 echo "2/5 the public system (no owner SSH key)"
 # (NZ_APPSTORE_UNTESTED=1: a test release whose App Store list has fewer than 10

@@ -1,5 +1,5 @@
 /* test_console_conf.c - PC test of console_conf.c (per-console device names),
- * with fake files in /tmp/nzconftest. Built by `build_nzeus_modern.sh test`
+ * with fake files in /tmp/nzconftest. Built by `scripts/build_nzeus_modern.sh test`
  * with the PC's gcc and -DNZ_TESTING. */
 #include <stdio.h>
 #include <stdlib.h>
