@@ -454,10 +454,45 @@ static void make_tone(const char *path) { make_tone_at(path, 22050, 2); }
 /* heap memory in use right now (LVGL uses malloc here, so this counts the GUI too) */
 static long heap_used(void) { struct mallinfo2 m = mallinfo2(); return (long)m.uordblks; }
 
+/* ---- running a part of the tests (the whole run takes ~10 minutes; most of it is the 16 ms pause
+ * of every frame) ----
+ *   NZ_TEST_NUMBERS=1     print "[n]" before every check, to know the numbers for the others
+ *   NZ_TEST_FROM=n|text   the checks before it (a number, or part of its text) are not printed and the
+ *                         frames run faster (NZ_TEST_SKIP_US, default 2000 us instead of 16000), then the
+ *                         normal speed from it on. The code before it still runs: the later checks need
+ *                         what it set up.
+ *   NZ_TEST_UNTIL=n|text  stop (and print the result) after that check
+ *   NZ_TEST_MATCH=text    print only the checks with this text in them (failures are always printed)
+ *   NZ_TEST_FRAME_US=us   the pause of every frame (default 16000)
+ * Example: NZ_TEST_NUMBERS=1 and then NZ_TEST_FROM="Power: Sleep is hidden" NZ_TEST_UNTIL="Power: wake support also requires". */
+static int frame_us = 16000, normal_frame_us = 16000;
+/* the pause of a frame, and the clock scaled to match (display.c) */
+static void set_pace(int us) { frame_us = us; nzeus_test_set_time_scale(16000 / (us < 100 ? 100 : us)); }
+static int check_n;
+static const char *test_from, *test_until, *test_match;
+static int test_numbers, test_started = 1;
+
+static int test_hit(const char *spec, int n, const char *what)
+{
+    char *end;
+    long v = strtol(spec, &end, 10);
+    return *spec && !*end ? v == n : strstr(what, spec) != NULL;
+}
+
 static void check(int ok, const char *what)
 {
-    printf("%s  %s\n", ok ? "PASS" : "FAIL", what);
+    check_n++;
+    if (!test_started && test_hit(test_from, check_n, what)) { test_started = 1; set_pace(normal_frame_us); }
     if (!ok) failures++;
+    if ((test_started && (!test_match || strstr(what, test_match))) || !ok) {
+        if (test_numbers) printf("[%d] ", check_n);
+        printf("%s  %s\n", ok ? "PASS" : "FAIL", what);
+    }
+    if (test_until && test_hit(test_until, check_n, what)) {
+        printf("(stopped after check %d: %d failed so far)\n", check_n, failures);
+        fflush(stdout);
+        exit(failures ? 1 : 0);
+    }
 }
 
 /* the newest output line that is exactly `text`, or -1 */
@@ -489,7 +524,20 @@ static long long clock_file(void)
 static void (*frame_hook)(void);
 
 /* run n frames at ~60 per second (real time, because key repeat uses time) */
-static void frames(int n) { while (n--) { retro_run(); if (frame_hook) frame_hook(); usleep(16000); } }
+/* a helper script or program started by the core is still running (it needs real time) */
+static int children_running(void)
+{
+    char path[64], buf[16];
+    FILE *f;
+    int any = 0;
+    snprintf(path, sizeof path, "/proc/self/task/%d/children", (int)getpid());
+    if ((f = fopen(path, "r"))) { any = fgets(buf, sizeof buf, f) != NULL && buf[0] > ' '; fclose(f); }
+    return any;
+}
+/* One frame's pause: 16 ms like the console's 60 fps; shorter when NZ_TEST_FRAME_US / NZ_TEST_FROM ask for it,
+ * but never while a helper process runs (the tests wait for those in real time). */
+static void frame_pause(void) { usleep(frame_us < 16000 && children_running() ? 16000 : frame_us); }
+static void frames(int n) { while (n--) { retro_run(); if (frame_hook) frame_hook(); frame_pause(); } }
 /* frames without waiting (for the long stability test) */
 static void fast_frames(int n) { while (n--) { retro_run(); if (frame_hook) frame_hook(); } }
 /* the power driver's levels file (fake): the battery and charger readings */
@@ -1949,6 +1997,16 @@ static void test_arabic(const char *pics)
 
 int main(int argc, char **argv)
 {
+    {   /* running a part of the tests: see check() */
+        const char *e;
+        test_from = getenv("NZ_TEST_FROM"); test_until = getenv("NZ_TEST_UNTIL"); test_match = getenv("NZ_TEST_MATCH");
+        test_numbers = getenv("NZ_TEST_NUMBERS") != NULL;
+        if ((e = getenv("NZ_TEST_FRAME_US"))) { normal_frame_us = atoi(e); set_pace(normal_frame_us); }
+        if (test_from && test_from[0]) {
+            test_started = 0;
+            set_pace((e = getenv("NZ_TEST_SKIP_US")) ? atoi(e) : 2000);
+        }
+    }
     /* glibc keeps a few freed blocks in a per-thread cache that still counts
      * as "in use"; switch it off (by starting again) so leak checks are exact */
     if (!getenv("NZ_REEXEC")) {

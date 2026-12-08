@@ -3,6 +3,10 @@
 #   bash build_nzeus_gui.sh pc               -> the theme previews (reports/gui/t*_*.ppm)
 #                                               + the full regression (fake frontend)
 #   bash build_nzeus_gui.sh pc tests         -> the full regression only (no theme previews)
+#   bash build_nzeus_gui.sh pc fake          -> only the fake-frontend tests: no theme previews, none of
+#                                               the small test programs (the quick way to rerun after a change).
+#                                               Part of them: NZ_TEST_FROM / NZ_TEST_UNTIL / NZ_TEST_MATCH /
+#                                               NZ_TEST_NUMBERS / NZ_TEST_FRAME_US (see tests/fake_frontend.c, check())
 #   bash build_nzeus_gui.sh pc pdf-reader    -> only the PDF reader's tests
 #   bash build_nzeus_gui.sh pc car-recovery  -> only the Car app's recovery tests
 # The same core as on the console (core.c, hw.c, hw_modern.c ...), built with gcc:
@@ -22,8 +26,11 @@ B=$NZ_BUILD/nzeus-gui/$MODE
 mkdir -p $S $B/lvgl
 rsync -a --delete "$WIN/apps/nzeus-gui/" $S/
 
+QUICK=0; [ "${2:-}" = fake ] && QUICK=1          # (only the fake-frontend tests)
+if [ $QUICK = 0 ]; then
 bash "$WIN/apps/nzeus-gui/tests/test_obd_identity.sh"
 python3 "$WIN/ports/r36s-hichip/power/test_power_button.py"
+fi
 CC=gcc
 CFLAGS="-O2 -g -Wall -DNZ_TESTING"           # NZ_TESTING: never reboot/power off the PC
 # LV_KCONFIG_IGNORE: HiChip's copy of LVGL reads its settings from their own
@@ -52,6 +59,7 @@ art/hill.jpg wallpaper_hill_data.c
 art/retro-icons.png retroicons_data.c
 ART
 echo "PASS  built-in pictures match art/hill.jpg and art/retro-icons.png"
+if [ $QUICK = 0 ]; then
 # Verify component ordering without a graphical frontend.
 $CC $CFLAGS $INC -DNZ_SDCARD='"/tmp/nzeus-appstore-sort-test"' -o "$B/test_appstore_sort" \
     "$S/tests/test_appstore_sort.c" "$S/appstore.c"
@@ -65,6 +73,7 @@ $CC -O0 -g -Wall -DNZ_TESTING -U_FORTIFY_SOURCE -DNZ_SDCARD='"/tmp/nzeus-gamepad
 $CC -O0 -g -Wall -DNZ_TESTING -DNZ_SDCARD='"/tmp/nzeus-gamepad-test"' -I$S -o "$B/test_gamepad" \
     "$S/tests/test_gamepad.c" "$S/settings.c" "$S/console_conf.c" "$S/hw.c" "$S/hw_modern.c" "$S/btcopy.c" "$B/gamepad_fake.o"
 "$B/test_gamepad"
+fi
 # other people's libraries (libvterm, libmad): compiled once, without our warning checks
 mkdir -p $B/third
 for f in $THIRD_FILES; do
@@ -82,6 +91,7 @@ if [ "${2:-}" = claude-chain ]; then
     exit 0
 fi
 
+if [ $QUICK = 0 ]; then
 # 3) the theme previews: every screen in every theme (pc_preview.c)
 $CC $CFLAGS $INC -DNZ_SDCARD='"/tmp/nz_preview_sd"' -o $B/pc_preview $S/pc_preview.c $UI_SRC $B/third/*.o $B/lvgl/*.o -lm
 # a small fake NZEUS folder for the pictures
@@ -112,6 +122,7 @@ echo "Shopping: resistors, LEDs, solder" > $P/docs/notes.txt
 cp $S/tests/sample.py /tmp/sample.py            # (a copy: the preview must not change the original)
 if [ -z "${2:-}" ]; then $B/pc_preview "$OUT" /tmp/sample.py; fi
 
+fi
 # 4) the core, driven by a fake frontend with fake buttons and fake devices
 $CC $CFLAGS $INC -DNZ_SDCARD='"/tmp/fake_sdcard"' "-DNZ_REPO=\"$WIN\"" -o $B/fake_frontend \
     $S/tests/fake_frontend.c $CORE_SRC $B/third/*.o $B/lvgl/*.o -lm

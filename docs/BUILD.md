@@ -43,3 +43,29 @@ to add a new console.
 ## Focused GUI tests
 
 Individual checks for the PDF report, electronics tools, pictures and terminal are under [tools/gui/](../tools/gui/). The main GUI build commands above are still the entry points for the full PC suite and console build.
+
+### Rerunning part of the GUI tests
+
+The full PC suite (`bash build_nzeus_gui.sh pc tests`) takes about ten minutes, most of it the 16 ms pause
+of every frame. To try one change quickly:
+
+```sh
+bash build_nzeus_gui.sh pc fake      # only the fake-frontend tests: no theme previews, no small test programs
+```
+
+and, in the same command, any of these variables (they are read by `tests/fake_frontend.c`, see `check()`):
+
+| Variable | What it does |
+|---|---|
+| `NZ_TEST_NUMBERS=1` | prints `[n]` before every check, so you can name one by its number |
+| `NZ_TEST_FROM=n or text` | the checks before it are not printed and its frames run faster (2 ms instead of 16 ms; `NZ_TEST_SKIP_US` changes that); normal speed from it on. The code before it still runs: the later checks need what it set up |
+| `NZ_TEST_UNTIL=n or text` | stops after that check and prints how many failed so far |
+| `NZ_TEST_MATCH=text` | prints only the checks with that text in them (a failed check is always printed) |
+| `NZ_TEST_FRAME_US=us` | the pause of every frame for the whole run (default 16000) |
+
+For example, `NZ_TEST_FROM="Power: Sleep is hidden" NZ_TEST_UNTIL="Power: wake support also requires" bash build_nzeus_gui.sh pc fake`
+runs only the Power menu checks (add `NZ_TEST_NUMBERS=1` first to see every check's number).
+
+Short frames are a speed-up for development, not a replacement for the full run: the clock the timers use runs
+faster by the same factor, and a frame still takes 16 ms while a helper program started by the core is running,
+but a few timing-dependent checks (Car, App Store, terminal history) can fail only in the fast prefix.

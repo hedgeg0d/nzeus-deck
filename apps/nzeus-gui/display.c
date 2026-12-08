@@ -17,12 +17,39 @@ static lv_color_t draw_rows[NZ_W * DRAW_ROWS];
 static lv_disp_draw_buf_t draw_buf;
 static lv_disp_drv_t disp_drv;
 
+#ifndef NZ_TESTING
 uint32_t nzeus_tick_ms(void)
 {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
 }
+#else
+/* The PC tests may run their frames faster than 16 ms each (tests/fake_frontend.c, NZ_TEST_FRAME_US):
+ * then this clock runs that many times faster, so the timers and waits that count its milliseconds
+ * (LVGL's, the Bluetooth search, ...) see the same number of milliseconds per frame as at full speed. */
+static int test_scale = 1;
+static uint64_t test_real0, test_virtual0;
+static uint64_t real_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+uint32_t nzeus_tick_ms(void)
+{
+    uint64_t r = real_ms();
+    if (!test_real0) { test_real0 = r; test_virtual0 = r; }
+    return (uint32_t)(test_virtual0 + (r - test_real0) * test_scale);
+}
+void nzeus_test_set_time_scale(int scale)
+{
+    uint32_t now = nzeus_tick_ms();         /* (keeps the clock continuous over the change) */
+    test_real0 = real_ms();
+    test_virtual0 = now;
+    test_scale = scale < 1 ? 1 : scale;
+}
+#endif
 
 static int crt;                                       /* old-monitor look on/off */
 void nzeus_display_set_crt(int on) { crt = on; }
